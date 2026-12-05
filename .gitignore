@@ -42,3 +42,6 @@ htmlcov/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Cache de Packer (au cas où il serait créé dans le dépôt)
+packer_cache/
