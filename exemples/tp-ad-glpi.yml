@@ -1,0 +1,38 @@
+# Lab de référence de la v1 : 4 zones, un DC Windows, GLPI publié en HTTPS
+lab: tp-ad-glpi
+profil: 16go
+mode: examen
+site:
+  id: 1                      # plan 10.1.x.x
+  domaine: vertex.internal
+  netbios: VERTEX
+zones:                       # le VLAN donne le 3e octet, passerelle en .254
+  serveurs: { vlan: 10 }
+  clients:  { vlan: 20, dhcp: { plage: [100, 200], serveur: SRV-DC01 } }
+  dmz:      { vlan: 30 }
+  admin:    { vlan: 99 }
+pare-feu:
+  type: opnsense
+  regles: base
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns, dhcp]
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services:
+      - glpi: { ldap: SRV-DC01, publier: { via: reverse-proxy, https: true } }
+  - nom: SRV-RP
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
+  - nom: CLI-W11-01
+    modele: win11
+    zone: clients
+    ip: dhcp
+    domaine: true

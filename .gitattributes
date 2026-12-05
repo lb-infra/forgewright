@@ -1,0 +1,14 @@
+# Fins de ligne LF dans le dépôt, pour que VForge tourne pareil sous Windows et Linux
+* text=auto eol=lf
+
+# Scripts Windows : fins de ligne CRLF
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Fichiers binaires
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
