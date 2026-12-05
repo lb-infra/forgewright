@@ -122,3 +122,90 @@ def recuperer(params: Parametres, nom_modele: str, afficher=print, ouvrir=urllib
         raise ErreurDepot(f"Empreinte incorrecte pour {nom} : fichier supprimé, relancer le téléchargement.")
     afficher(f"{nom} téléchargé et conforme.")
     return iso
+
+
+# --- ISO sans fichier de sommes officiel (Microsoft) -----------------------
+#
+# Microsoft ne publie pas de fichier de sommes pour les ISO d'évaluation. À
+# l'import, VForge vérifie la signature numérique Microsoft des programmes
+# d'installation contenus dans l'ISO, puis enregistre son empreinte SHA-256
+# comme référence : toute modification ultérieure du fichier sera détectée.
+
+FICHIER_REFERENCES = "references-sha256.json"
+PROGRAMMES_SIGNES = ("setup.exe", "sources\\setup.exe")
+
+
+def sha256(chemin: Path) -> str:
+    import hashlib
+
+    empreinte = hashlib.sha256()
+    with chemin.open("rb") as fichier:
+        for bloc in iter(lambda: fichier.read(TAILLE_BLOC), b""):
+            empreinte.update(bloc)
+    return empreinte.hexdigest()
+
+
+def _references(params: Parametres) -> dict:
+    import json
+
+    fichier = params.iso / FICHIER_REFERENCES
+    return json.loads(fichier.read_text(encoding="utf-8")) if fichier.exists() else {}
+
+
+def signatures_microsoft(iso: Path) -> dict[str, str]:
+    """Monte l'ISO (Windows), lit la signature des programmes d'installation, démonte."""
+    import json
+    import subprocess
+
+    fichiers = ",".join(f"'{p}'" for p in PROGRAMMES_SIGNES)
+    script = (
+        f"$iso = '{iso}'; $img = Mount-DiskImage -ImagePath $iso -PassThru -StorageType ISO; "
+        "try { $lettre = ($img | Get-Volume).DriveLetter; $res = @{}; "
+        f"foreach ($f in @({fichiers})) {{ $s = Get-AuthenticodeSignature (\"$($lettre):\\\" + $f); "
+        "$res[$f] = \"$($s.Status)|$($s.SignerCertificate.Subject)\" }; $res | ConvertTo-Json -Compress } "
+        "finally { Dismount-DiskImage -ImagePath $iso | Out-Null }"
+    )
+    resultat = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=180)
+    if resultat.returncode != 0:
+        raise ErreurDepot(f"Lecture de l'ISO impossible : {resultat.stderr.strip()}")
+    return json.loads(resultat.stdout)
+
+
+def signature_valide(etat: str) -> bool:
+    statut, _, sujet = etat.partition("|")
+    return statut == "Valid" and "O=Microsoft Corporation" in sujet
+
+
+def enregistrer(params: Parametres, iso: Path, afficher=print, lire_signatures=signatures_microsoft) -> str:
+    """Vérifie la signature Microsoft de l'ISO et enregistre son empreinte de référence."""
+    import json
+
+    if not iso.exists():
+        raise ErreurDepot(f"Fichier introuvable : {iso}")
+    if iso.parent.resolve() != params.iso.resolve():
+        raise ErreurDepot(f"Placer d'abord l'ISO dans {params.iso}.")
+    afficher("Vérification de la signature Microsoft des programmes d'installation...")
+    signatures = lire_signatures(iso)
+    for fichier, etat in signatures.items():
+        afficher(f"  {fichier} : {etat.split('|')[0]}")
+        if not signature_valide(etat):
+            raise ErreurDepot(f"Signature Microsoft absente ou invalide sur {fichier} : ISO refusé.")
+    afficher("Calcul de l'empreinte SHA-256...")
+    empreinte = sha256(iso)
+    references = _references(params)
+    references[iso.name] = {"sha256": empreinte, "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "signatures": signatures}
+    (params.iso / FICHIER_REFERENCES).write_text(json.dumps(references, indent=2, ensure_ascii=False),
+                                                 encoding="utf-8")
+    return empreinte
+
+
+def verifier_reference(params: Parametres, iso: Path) -> str:
+    reference = _references(params).get(iso.name)
+    if not reference:
+        raise ErreurDepot(f"{iso.name} n'est pas encore enregistré : lancer « vforge depot enregistrer {iso.name} ».")
+    empreinte = sha256(iso)
+    if empreinte != reference["sha256"]:
+        raise ErreurDepot(f"{iso.name} a été modifié depuis son enregistrement : fichier refusé.")
+    return empreinte
