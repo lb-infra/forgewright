@@ -1,0 +1,72 @@
+from pathlib import Path
+
+import pytest
+
+from vforge.topologie import Topologie, charger, valider
+
+EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
+
+
+def base() -> dict:
+    return {
+        "lab": "test",
+        "site": {"id": 1, "domaine": "vertex.internal", "netbios": "VERTEX"},
+        "zones": {"serveurs": {"vlan": 10}, "clients": {"vlan": 20}},
+        "machines": [
+            {"nom": "SRV-DC01", "modele": "winserver2025-core", "zone": "serveurs", "ip": 1, "roles": ["ad-foret"]},
+        ],
+    }
+
+
+def test_exemple_valide():
+    topo, erreurs = charger(EXEMPLE)
+    assert erreurs == []
+    dc = topo.machines[0]
+    assert topo.adresse(dc) == "10.1.10.1"
+
+
+def test_domaine_local_refuse():
+    donnees = base()
+    donnees["site"]["domaine"] = "vertex.local"
+    assert any(".local" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_ip_en_double():
+    donnees = base()
+    donnees["machines"].append({"nom": "SRV-GLPI", "modele": "debian13", "zone": "serveurs", "ip": 1})
+    assert any("déjà attribuée" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_passerelle_reservee():
+    donnees = base()
+    donnees["machines"][0]["ip"] = 254
+    assert any("hors plage" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_nom_trop_long():
+    donnees = base()
+    donnees["machines"][0]["nom"] = "SERVEUR-BEAUCOUP-TROP-LONG"
+    assert any("nom invalide" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_jonction_sans_dc():
+    donnees = base()
+    donnees["machines"] = [{"nom": "CLI-01", "modele": "win11", "zone": "clients", "ip": 10, "domaine": True}]
+    assert any("aucun contrôleur" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_serveur_dhcp_sans_role():
+    donnees = base()
+    donnees["zones"]["clients"]["dhcp"] = {"plage": [100, 200], "serveur": "SRV-DC01"}
+    assert any("rôle dhcp" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+@pytest.mark.parametrize("cle", ["inconnue", "profil"])
+def test_structure_invalide(cle, tmp_path):
+    donnees = base()
+    donnees[cle] = "n'importe quoi"
+    fichier = tmp_path / "t.yml"
+    import yaml
+    fichier.write_text(yaml.safe_dump(donnees), encoding="utf-8")
+    topo, erreurs = charger(fichier)
+    assert topo is None and erreurs

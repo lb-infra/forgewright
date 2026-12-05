@@ -1,0 +1,44 @@
+# --- Données VForge : ne jamais versionner ---
+*.iso
+*.vmdk
+*.vdi
+*.vhd
+*.vhdx
+*.ova
+*.ovf
+*.qcow2
+*.nvram
+*.vmem
+*.vmsn
+*.lck
+labs/
+coffre/
+journaux/
+depot/
+modeles/
+
+# --- Secrets ---
+.env
+*.env
+*.key
+*.pem
+*.pfx
+secrets.*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Éditeurs et système ---
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
