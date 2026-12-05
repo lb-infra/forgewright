@@ -24,14 +24,29 @@ Sous Linux : `source .venv/bin/activate` à la place de la 3e ligne.
 
 ## Utilisation
 
+VForge se lance avec `python -m vforge` (compatible avec Smart App Control sous Windows).
+
 ```powershell
-vforge valider exemples\tp-ad-glpi.yml
+python -m vforge init                                # crée C:\VForge et ses sous-dossiers
+python -m vforge infos                               # état des dossiers, ISO présents, coffre
+python -m vforge valider exemples\tp-ad-glpi.yml     # vérifie une topologie et affiche l'adressage
+python -m vforge coffre creer                        # crée le coffre de secrets chiffré
+python -m vforge coffre ajouter lab1/admin --generer # ajoute un mot de passe généré
+python -m vforge coffre liste                        # liste les noms des secrets
 ```
+
+Le dossier des données peut être changé avec la variable d'environnement `VFORGE_RACINE`.
+
+## Sécurité
+
+- Les secrets sont stockés dans un coffre chiffré (scrypt + Fernet : AES-128-CBC et HMAC-SHA256). Le mot de passe maître (12 caractères minimum) n'est enregistré nulle part.
+- Le journal des actions (`journaux/vforge-AAAA-MM.log`) ne contient jamais de secret.
+- ISO, disques de VM et secrets sont exclus du dépôt Git par `.gitignore`.
 
 ## Tests
 
 ```powershell
-pytest
+python -m pytest
 ```
 
 ## Organisation
