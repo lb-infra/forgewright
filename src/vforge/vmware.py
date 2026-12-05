@@ -1,0 +1,161 @@
+"""Pilote VMware Workstation, par l'outil officiel vmrun (signé par VMware).
+
+Les VM sont des clones liés d'un modèle : le clone ne stocke que ses
+différences avec un instantané du modèle, d'où une création en quelques
+secondes et quelques Mo sur le disque. Le modèle ne doit donc jamais être
+modifié ni supprimé tant qu'un clone en dépend.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from vforge.diagnostic import trouver_vmrun
+
+INSTANTANE_BASE = "vforge-base"
+BAUX_WINDOWS = Path(r"C:\ProgramData\VMware\vmnetdhcp.leases")
+
+
+def fichiers_baux_dhcp() -> list[Path]:
+    """Fichiers de baux du serveur DHCP intégré à VMware (réseaux NAT et privés)."""
+    if os.name == "nt":
+        return [BAUX_WINDOWS] if BAUX_WINDOWS.exists() else []
+    return sorted(Path("/etc/vmware").glob("vmnet*/dhcpd/dhcpd.leases"))
+
+
+def mac_de_la_vm(vmx: Path) -> str | None:
+    """Adresse MAC de la première carte réseau, telle que VMware l'a générée au démarrage."""
+    if not vmx.exists():
+        return None
+    valeurs = {}
+    for ligne in vmx.read_text(encoding="utf-8", errors="replace").splitlines():
+        if "=" in ligne:
+            cle, valeur = ligne.split("=", 1)
+            valeurs[cle.strip().lower()] = valeur.strip().strip('"').lower()
+    return valeurs.get("ethernet0.generatedaddress") or valeurs.get("ethernet0.address")
+
+
+def ip_par_bail(mac: str, fichiers: list[Path]) -> str | None:
+    """Dernière adresse attribuée à cette MAC par le DHCP de VMware."""
+    meilleure, debut_max = None, ""
+    for fichier in fichiers:
+        texte = fichier.read_text(encoding="utf-8", errors="replace")
+        for ip, corps in re.findall(r"lease\s+([\d.]+)\s*\{(.*?)\}", texte, flags=re.S):
+            if f"hardware ethernet {mac};" not in corps.lower():
+                continue
+            debut = re.search(r"starts\s+\d\s+([\d/: ]+);", corps)
+            cle = debut.group(1) if debut else ""
+            if cle >= debut_max:
+                meilleure, debut_max = ip, cle
+    return meilleure
+
+
+class ErreurVMware(Exception):
+    """Erreur renvoyée par vmrun ou délai dépassé."""
+
+
+class VMware:
+    def __init__(self, vmrun: Path | None = None) -> None:
+        chemin = vmrun or trouver_vmrun()
+        if not chemin:
+            raise ErreurVMware("vmrun introuvable : VMware Workstation est-il installé ?")
+        self.vmrun = str(chemin)
+
+    def _vmrun(self, *arguments: str, delai: int = 120) -> str:
+        commande = [self.vmrun, "-T", "ws", *arguments]
+        # La sortie passe par un fichier temporaire et non par un tube : au
+        # démarrage, vmrun lance le processus de la VM, qui hérite des tubes et
+        # les garderait ouverts, ce qui bloquerait la lecture indéfiniment.
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sortie_fichier:
+            try:
+                resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, stdout=sortie_fichier,
+                                          stderr=subprocess.STDOUT, timeout=delai)
+            except subprocess.TimeoutExpired:
+                raise ErreurVMware(f"vmrun {arguments[0]} : pas de réponse après {delai} s") from None
+            sortie_fichier.seek(0)
+            sortie = sortie_fichier.read().strip()
+        if resultat.returncode != 0 or sortie.startswith("Error"):
+            raise ErreurVMware(f"vmrun {arguments[0]} : {sortie or 'échec'}")
+        return sortie
+
+    def en_marche(self) -> list[Path]:
+        lignes = self._vmrun("list").splitlines()[1:]
+        return [Path(ligne.strip()) for ligne in lignes if ligne.strip()]
+
+    def instantanes(self, vmx: Path) -> list[str]:
+        return [l.strip() for l in self._vmrun("listSnapshots", str(vmx)).splitlines()[1:] if l.strip()]
+
+    def assurer_instantane_base(self, vmx: Path) -> None:
+        """Crée l'instantané du modèle dont dépendent les clones liés, s'il manque."""
+        if INSTANTANE_BASE not in self.instantanes(vmx):
+            self._vmrun("snapshot", str(vmx), INSTANTANE_BASE)
+
+    def cloner(self, modele_vmx: Path, clone_vmx: Path, nom: str) -> None:
+        if clone_vmx.exists():
+            raise ErreurVMware(f"Une VM existe déjà : {clone_vmx}")
+        clone_vmx.parent.mkdir(parents=True, exist_ok=True)
+        self._vmrun("clone", str(modele_vmx), str(clone_vmx), "linked",
+                    f"-snapshot={INSTANTANE_BASE}", f"-cloneName={nom}")
+
+    def demarrer(self, vmx: Path, interface: bool = False) -> None:
+        self._vmrun("start", str(vmx), "gui" if interface else "nogui", delai=180)
+
+    def adresse_ip(self, vmx: Path, delai: int = 300, afficher=lambda _: None) -> str:
+        """Attend l'adresse IP de la VM.
+
+        Deux sources : les outils VMware de la VM (vmrun getGuestIPAddress), et à
+        défaut le serveur DHCP de VMware, en cherchant le bail de la MAC de la VM.
+        """
+        debut = time.monotonic()
+        limite = debut + delai
+        prochain = debut + 30
+        derniere_erreur = ""
+        while time.monotonic() < limite:
+            if time.monotonic() >= prochain:
+                afficher(f"  toujours en attente de l'adresse IP ({time.monotonic() - debut:.0f} s)"
+                         + (f" - vmrun : {derniere_erreur}" if derniere_erreur else ""))
+                prochain += 30
+            try:
+                ip = self._vmrun("getGuestIPAddress", str(vmx), delai=30)
+                if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip):
+                    return ip
+            except ErreurVMware as exc:
+                derniere_erreur = str(exc)
+            mac = mac_de_la_vm(vmx)
+            ip = ip_par_bail(mac, fichiers_baux_dhcp()) if mac else None
+            if ip:
+                afficher(f"  adresse trouvée par le DHCP de VMware (MAC {mac})"
+                         + (f" - vmrun : {derniere_erreur}" if derniere_erreur else ""))
+                return ip
+            time.sleep(3)
+        raise ErreurVMware(f"Pas d'adresse IP pour {vmx.name} après {delai} s ({derniere_erreur})")
+
+    def arreter(self, vmx: Path, force: bool = False) -> None:
+        self._vmrun("stop", str(vmx), "hard" if force else "soft", delai=180)
+
+    def supprimer(self, vmx: Path, racine_autorisee: Path | None = None) -> None:
+        """Supprime la VM et ses fichiers.
+
+        Si vmrun refuse (VM encore ouverte dans l'interface de VMware, droits),
+        et seulement si la VM est éteinte et rangée sous racine_autorisee, son
+        dossier est supprimé directement.
+        """
+        try:
+            if vmx in self.en_marche():
+                self.arreter(vmx, force=True)
+            self._vmrun("deleteVM", str(vmx), delai=180)
+        except ErreurVMware as exc:
+            if vmx in self.en_marche():
+                raise ErreurVMware(f"{exc}. Fermer la VM dans VMware Workstation puis relancer.") from None
+            if racine_autorisee is None or racine_autorisee.resolve() not in vmx.resolve().parents:
+                raise
+            shutil.rmtree(vmx.parent)
+        dossier = vmx.parent
+        if dossier.exists() and not any(dossier.iterdir()):
+            dossier.rmdir()

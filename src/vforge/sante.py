@@ -1,0 +1,147 @@
+"""Tests de santé d'une VM Linux par SSH.
+
+Sert d'abord à vérifier un modèle : on en fait un clone lié jetable, on le
+démarre, et on contrôle que le scellement a bien fonctionné (connexion par clé
+seulement, mots de passe verrouillés, identité propre au clone).
+"""
+
+from __future__ import annotations
+
+import io
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from logging import Logger
+from pathlib import Path
+
+import paramiko
+
+from vforge.coffre import Coffre
+from vforge.config import Parametres
+from vforge.modeles import SECRET_CLE_SSH, Modele, versions
+from vforge.vmware import VMware
+
+UTILISATEUR = "vforge"
+
+
+@dataclass
+class Resultat:
+    nom: str
+    reussi: bool
+    detail: str
+
+
+def methodes_acceptees(ip: str, port: int = 22) -> list[str]:
+    """Demande au serveur SSH quelles méthodes d'authentification il accepte."""
+    transport = paramiko.Transport((ip, port))
+    try:
+        transport.start_client(timeout=15)
+        try:
+            transport.auth_none(UTILISATEUR)
+            return ["none"]
+        except paramiko.BadAuthenticationType as exc:
+            return list(exc.allowed_types)
+    finally:
+        transport.close()
+
+
+def connecter(ip: str, cle_privee: str, delai: int = 180) -> paramiko.SSHClient:
+    """Connexion par clé. La clé d'hôte, toute neuve, est affichée pour traçabilité."""
+    cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee))
+    limite = time.monotonic() + delai
+    while True:
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            client.connect(ip, username=UTILISATEUR, pkey=cle, timeout=15,
+                           look_for_keys=False, allow_agent=False)
+            return client
+        except (paramiko.SSHException, OSError):
+            client.close()
+            if time.monotonic() > limite:
+                raise
+            time.sleep(5)
+
+
+def executer(client: paramiko.SSHClient, commande: str) -> tuple[int, str]:
+    _, sortie, erreur = client.exec_command(commande, timeout=60)
+    code = sortie.channel.recv_exit_status()
+    return code, (sortie.read() + erreur.read()).decode("utf-8", errors="replace").strip()
+
+
+def controles(client: paramiko.SSHClient, ip: str) -> list[Resultat]:
+    resultats = []
+    methodes = methodes_acceptees(ip)
+    resultats.append(Resultat("Connexion par clé uniquement", methodes == ["publickey"],
+                              f"méthodes acceptées : {', '.join(methodes)}"))
+
+    code, etat = executer(client, "sudo -n passwd -S vforge; sudo -n passwd -S root")
+    verrouilles = code == 0 and all(l.split()[1] == "L" for l in etat.splitlines() if l.strip())
+    resultats.append(Resultat("Mots de passe verrouillés", verrouilles, etat.replace("\n", " | ")))
+
+    code, machine_id = executer(client, "cat /etc/machine-id")
+    resultats.append(Resultat("Identifiant machine régénéré", code == 0 and len(machine_id) == 32, machine_id))
+
+    code, empreinte = executer(client, "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
+    resultats.append(Resultat("Clés d'hôte SSH propres au clone", code == 0, empreinte))
+
+    code, sortie = executer(client, (
+        "f=$(ls /var/lib/dhcpcd/duid /etc/dhcpcd.duid 2>/dev/null | head -1); "
+        "if [ -z \"$f\" ]; then echo 'pas de DUID'; "
+        "elif [ -n \"$(find \"$f\" -newermt \"$(uptime -s)\")\" ]; then echo 'créé à ce démarrage'; "
+        "else echo 'hérité du modèle'; fi"))
+    resultats.append(Resultat("Identifiant DHCP propre au clone", sortie != "hérité du modèle", sortie))
+
+    code, sortie = executer(client, "sudo -n true && echo ok")
+    resultats.append(Resultat("sudo pour l'automatisation", sortie == "ok", sortie))
+
+    code, sortie = executer(client, "systemctl is-active open-vm-tools")
+    resultats.append(Resultat("Outils VMware actifs", sortie == "active", sortie))
+
+    code, sortie = executer(client, "test -e /usr/local/sbin/vforge-scellement && echo present || echo absent")
+    resultats.append(Resultat("Script de scellement supprimé", sortie == "absent", sortie))
+    return resultats
+
+
+def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: str,
+                  garder: bool = False, afficher=print) -> list[Resultat]:
+    construits = versions(params, modele)
+    if not construits:
+        raise RuntimeError(f"Aucune version construite du modèle {modele.nom}.")
+    version = construits[-1]
+    modele_vmx = version / f"{modele.nom}.vmx"
+    cle_privee = Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH)
+
+    vmware = VMware()
+    nom = f"essai-{modele.nom}-{datetime.now():%Y%m%d-%H%M%S}"
+    clone_vmx = params.labs / "_essais" / nom / f"{nom}.vmx"
+    journal.info("Test du modèle %s (version %s) avec le clone %s", modele.nom, version.name, nom)
+
+    afficher(f"Modèle : {modele.nom} version {version.name}")
+    afficher("Instantané de base du modèle...")
+    vmware.assurer_instantane_base(modele_vmx)
+    debut = time.monotonic()
+    afficher(f"Clone lié : {nom}")
+    vmware.cloner(modele_vmx, clone_vmx, nom)
+    afficher(f"  créé en {time.monotonic() - debut:.1f} s")
+    try:
+        afficher("Démarrage...")
+        vmware.demarrer(clone_vmx)
+        ip = vmware.adresse_ip(clone_vmx, afficher=afficher)
+        afficher(f"  adresse IP : {ip} ({time.monotonic() - debut:.0f} s depuis le clonage)")
+        afficher("Connexion SSH par la clé du coffre...")
+        client = connecter(ip, cle_privee)
+        try:
+            resultats = controles(client, ip)
+        finally:
+            client.close()
+    finally:
+        if garder:
+            afficher(f"Clone conservé : {clone_vmx}")
+            afficher("  pour le voir : VMware Workstation > File > Open, puis ce fichier .vmx")
+        else:
+            afficher("Suppression du clone d'essai...")
+            vmware.supprimer(clone_vmx, racine_autorisee=params.labs)
+    reussis = sum(r.reussi for r in resultats)
+    journal.info("Test du modèle %s : %d/%d contrôles réussis", modele.nom, reussis, len(resultats))
+    return resultats

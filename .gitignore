@@ -45,3 +45,6 @@ Thumbs.db
 
 # Cache de Packer (au cas où il serait créé dans le dépôt)
 packer_cache/
+
+# Fichiers de diagnostic temporaires
+diag/
