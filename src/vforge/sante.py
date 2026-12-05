@@ -31,13 +31,13 @@ class Resultat:
     detail: str
 
 
-def methodes_acceptees(ip: str, port: int = 22) -> list[str]:
+def methodes_acceptees(ip: str, utilisateur: str = UTILISATEUR, port: int = 22) -> list[str]:
     """Demande au serveur SSH quelles méthodes d'authentification il accepte."""
     transport = paramiko.Transport((ip, port))
     try:
         transport.start_client(timeout=15)
         try:
-            transport.auth_none(UTILISATEUR)
+            transport.auth_none(utilisateur)
             return ["none"]
         except paramiko.BadAuthenticationType as exc:
             return list(exc.allowed_types)
@@ -45,7 +45,7 @@ def methodes_acceptees(ip: str, port: int = 22) -> list[str]:
         transport.close()
 
 
-def connecter(ip: str, cle_privee: str, delai: int = 180) -> paramiko.SSHClient:
+def connecter(ip: str, cle_privee: str, delai: int = 180, utilisateur: str = UTILISATEUR) -> paramiko.SSHClient:
     """Connexion par clé. La clé d'hôte, toute neuve, est affichée pour traçabilité."""
     cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee))
     limite = time.monotonic() + delai
@@ -53,7 +53,7 @@ def connecter(ip: str, cle_privee: str, delai: int = 180) -> paramiko.SSHClient:
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
-            client.connect(ip, username=UTILISATEUR, pkey=cle, timeout=15,
+            client.connect(ip, username=utilisateur, pkey=cle, timeout=15,
                            look_for_keys=False, allow_agent=False)
             return client
         except (paramiko.SSHException, OSError):
@@ -67,6 +67,42 @@ def executer(client: paramiko.SSHClient, commande: str) -> tuple[int, str]:
     _, sortie, erreur = client.exec_command(commande, timeout=60)
     code = sortie.channel.recv_exit_status()
     return code, (sortie.read() + erreur.read()).decode("utf-8", errors="replace").strip()
+
+
+# Les réponses de PowerShell restent en ASCII : l'encodage de la console Windows
+# peut varier d'une machine à l'autre.
+def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str) -> list[Resultat]:
+    resultats = []
+    methodes = methodes_acceptees(ip, utilisateur)
+    resultats.append(Resultat("Connexion par clé uniquement", methodes == ["publickey"],
+                              f"méthodes acceptées : {', '.join(methodes)}"))
+
+    _, etat = executer(client, "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State).ImageState")
+    resultats.append(Resultat("Sysprep effectué (SID neuf)", etat == "IMAGE_STATE_COMPLETE", etat))
+
+    _, sid = executer(client, "(Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' }).SID.Value")
+    resultats.append(Resultat("SID de la machine", sid.startswith("S-1-5-21-"), sid))
+
+    _, sortie = executer(client, (
+        "$regle = Get-NetFirewallRule -Name VForge-WinRM-Construction -ErrorAction SilentlyContinue; "
+        "$basic = (Get-Item WSMan:\\localhost\\Service\\Auth\\Basic).Value; "
+        "if (-not $regle -and $basic -eq 'false') { 'ferme' } else { \"regle=$([bool]$regle) basic=$basic\" }"))
+    resultats.append(Resultat("WinRM de construction refermé", sortie == "ferme", sortie))
+
+    _, sortie = executer(client, (
+        "if ((Test-Path C:\\VForge\\scellement.ps1) -or (Test-Path C:\\Windows\\System32\\Sysprep\\vforge-unattend.xml)) "
+        "{ 'present' } else { 'absent' }"))
+    resultats.append(Resultat("Scellement et réponses sysprep supprimés", sortie == "absent", sortie))
+
+    _, sortie = executer(client, "if (Test-Path C:\\VForge\\premier-demarrage.log) { 'execute' } else { 'non execute' }")
+    resultats.append(Resultat("Premier démarrage exécuté", sortie == "execute", sortie))
+
+    _, sortie = executer(client, "(Get-Service VMTools).Status")
+    resultats.append(Resultat("Outils VMware actifs", sortie == "Running", sortie))
+
+    _, sortie = executer(client, "$env:COMPUTERNAME")
+    resultats.append(Resultat("Nom de machine généré", bool(sortie), sortie))
+    return resultats
 
 
 def controles(client: paramiko.SSHClient, ip: str) -> list[Resultat]:
@@ -130,9 +166,12 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         ip = vmware.adresse_ip(clone_vmx, afficher=afficher)
         afficher(f"  adresse IP : {ip} ({time.monotonic() - debut:.0f} s depuis le clonage)")
         afficher("Connexion SSH par la clé du coffre...")
-        client = connecter(ip, cle_privee)
+        windows = modele.systeme == "windows"
+        if windows:
+            afficher("  Windows termine sa personnalisation (sysprep), cela peut prendre quelques minutes")
+        client = connecter(ip, cle_privee, delai=900 if windows else 180, utilisateur=modele.utilisateur)
         try:
-            resultats = controles(client, ip)
+            resultats = controles_windows(client, ip, modele.utilisateur) if windows else controles(client, ip)
         finally:
             client.close()
     finally:

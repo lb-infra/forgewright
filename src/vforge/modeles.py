@@ -45,15 +45,34 @@ class ErreurModele(Exception):
 class Modele:
     nom: str
     description: str
-    motif_iso: str
+    motifs_iso: tuple[str, ...]
+    systeme: str = "linux"
+    utilisateur: str = "vforge"
+    gabarit: str = ""
+    variables: tuple[tuple[str, str], ...] = ()
 
     @property
     def dossier_packer(self) -> Path:
-        return DOSSIER_PACKER / self.nom
+        return DOSSIER_PACKER / (self.gabarit or self.nom)
 
+    @property
+    def verification(self) -> str:
+        """« sommes » : fichier de sommes officiel de l'éditeur ; « reference » : empreinte enregistrée."""
+        return "sommes" if self.systeme == "linux" else "reference"
+
+
+ISO_SERVEUR_2025 = ("*SERVER_EVAL_x64FRE_fr-fr*.iso", "winserver2025*.iso")
 
 CATALOGUE = {
-    "debian13": Modele("debian13", "Debian 13 (trixie), base des serveurs Linux", "debian-13*-amd64-netinst.iso"),
+    "debian13": Modele("debian13", "Debian 13 (trixie), base des serveurs Linux", ("debian-13*-amd64-netinst.iso",)),
+    "winserver2025-core": Modele(
+        "winserver2025-core", "Windows Server 2025 Standard évaluation, sans interface graphique (Core)",
+        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="winserver2025",
+        variables=(("image_index", "1"), ("vm_name", "winserver2025-core"))),
+    "winserver2025-gui": Modele(
+        "winserver2025-gui", "Windows Server 2025 Standard évaluation, avec expérience de bureau",
+        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="winserver2025",
+        variables=(("image_index", "2"), ("vm_name", "winserver2025-gui"))),
 }
 
 
@@ -69,10 +88,11 @@ def _cle_version(chemin: Path) -> tuple[int, ...]:
 
 def trouver_iso(params: Parametres, modele: Modele) -> Path:
     """Renvoie l'ISO le plus récent correspondant au modèle (13.10 passe après 13.9)."""
-    isos = sorted(params.iso.glob(modele.motif_iso), key=_cle_version)
+    isos = sorted({iso for motif in modele.motifs_iso for iso in params.iso.glob(motif)}, key=_cle_version)
     if not isos:
-        raise ErreurModele(f"Aucun ISO « {modele.motif_iso} » dans {params.iso}. "
-                           f"Le télécharger avec « vforge depot telecharger {modele.nom} ».")
+        conseil = (f"Le télécharger avec « vforge depot telecharger {modele.nom} »." if modele.systeme == "linux"
+                   else "Le télécharger sur le Microsoft Evaluation Center, puis « vforge depot enregistrer ».")
+        raise ErreurModele(f"Aucun ISO « {' ou '.join(modele.motifs_iso)} » dans {params.iso}. {conseil}")
     return isos[-1]
 
 
@@ -82,6 +102,14 @@ def sha512(chemin: Path) -> str:
         for bloc in iter(lambda: fichier.read(1024 * 1024), b""):
             empreinte.update(bloc)
     return empreinte.hexdigest()
+
+
+def verifier(params: Parametres, modele: Modele, iso: Path) -> str:
+    """Vérifie l'ISO et renvoie l'empreinte au format attendu par Packer (algo:valeur)."""
+    if modele.verification == "sommes":
+        return "sha512:" + verifier_iso(iso)
+    from vforge.depot import verifier_reference
+    return "sha256:" + verifier_reference(params, iso)
 
 
 def verifier_iso(iso: Path) -> str:
@@ -144,7 +172,7 @@ def environnement_packer(params: Parametres, iso: Path, empreinte: str, sortie: 
         "PACKER_CACHE_DIR": str(params.racine / "depot" / "packer-cache"),
         "CHECKPOINT_DISABLE": "1",
         "PKR_VAR_iso_url": iso.as_posix(),
-        "PKR_VAR_iso_checksum": f"sha512:{empreinte}",
+        "PKR_VAR_iso_checksum": empreinte if ":" in empreinte else f"sha512:{empreinte}",
         "PKR_VAR_output_directory": sortie.as_posix(),
         "PKR_VAR_build_password": mot_de_passe,
         "PKR_VAR_ssh_public_key": cle_publique,
@@ -182,9 +210,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     """Construit une nouvelle version du modèle et renvoie son dossier."""
     packer = trouver_packer()
     iso = trouver_iso(params, modele)
-    afficher(f"ISO : {iso.name} - vérification de l'empreinte SHA-512...")
-    empreinte = verifier_iso(iso)
-    afficher("Empreinte conforme à la somme officielle.")
+    afficher(f"ISO : {iso.name} - vérification de l'empreinte...")
+    empreinte = verifier(params, modele, iso)
+    afficher("Empreinte conforme.")
 
     coffre = Coffre(params.coffre)
     cle_publique = cle_publique_ssh(params, coffre, maitre)
@@ -198,6 +226,7 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     journal_packer = params.journaux / f"packer-{modele.nom}-{version}.log"
 
     env = environnement_packer(params, iso, empreinte, sortie, generer_mot_de_passe(24), cle_publique, headless)
+    env.update({f"PKR_VAR_{cle}": valeur for cle, valeur in modele.variables})
     journal.info("Modèle %s : construction de la version %s depuis %s", modele.nom, version, iso.name)
     dossier = str(modele.dossier_packer)
     for etape in (["init", dossier], ["validate", dossier], ["build", "-timestamp-ui", dossier]):
@@ -212,9 +241,63 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
         "version": version,
         "date": datetime.now().isoformat(timespec="seconds"),
         "iso": iso.name,
-        "sha512": empreinte,
+        "empreinte": empreinte,
+        "systeme": modele.systeme,
+        "utilisateur": modele.utilisateur,
         "vforge": __version__,
     }
     (sortie / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
     journal.info("Modèle %s : version %s construite dans %s", modele.nom, version, sortie)
     return sortie
+
+
+def _normaliser(chemin: str, base: Path) -> str:
+    chemin = chemin.replace("\\", "/")
+    complet = Path(chemin) if (Path(chemin).is_absolute() or re.match(r"^[A-Za-z]:/", chemin)) else base / chemin
+    return os.path.normcase(os.path.normpath(str(complet))).replace("\\", "/").lower()
+
+
+def clones_dependants(params: Parametres, version: Path) -> list[Path]:
+    """Disques de VM (sous labs/) dont le disque parent est dans cette version du modèle.
+
+    Un clone lié note le chemin de son disque parent (parentFileNameHint) dans
+    l'en-tête de son fichier .vmdk : on le lit sans charger tout le disque.
+    Par prudence, un disque illisible (VM allumée, verrou) compte comme dépendant.
+    """
+    cible = _normaliser(str(version.resolve()), version) + "/"
+    dependants = []
+    if not params.labs.exists():
+        return dependants
+    for disque in params.labs.rglob("*.vmdk"):
+        try:
+            with disque.open("rb") as fichier:
+                entete = fichier.read(65536).decode("latin-1", errors="replace")
+        except OSError:
+            dependants.append(disque)
+            continue
+        for ligne in entete.splitlines():
+            if ligne.lower().startswith("parentfilenamehint"):
+                parent = _normaliser(ligne.split("=", 1)[1].strip().strip('"'), disque.parent)
+                if parent.startswith(cible):
+                    dependants.append(disque)
+    return dependants
+
+
+def nettoyer(params: Parametres, journal: Logger, modele: Modele, appliquer: bool = False,
+             afficher=print) -> list[Path]:
+    """Supprime les anciennes versions qu'aucun clone n'utilise. La plus récente est toujours gardée."""
+    construites = versions(params, modele)
+    supprimables = []
+    for version in construites[:-1]:
+        dependants = clones_dependants(params, version)
+        if dependants:
+            afficher(f"  {version.name} : gardée, utilisée par {len(dependants)} disque(s) de VM")
+            continue
+        supprimables.append(version)
+        afficher(f"  {version.name} : inutilisée" + (" - supprimée" if appliquer else " - à supprimer"))
+        if appliquer:
+            shutil.rmtree(version)
+            journal.info("Modèle %s : version %s supprimée", modele.nom, version.name)
+    if construites:
+        afficher(f"  {construites[-1].name} : version actuelle, gardée")
+    return supprimables

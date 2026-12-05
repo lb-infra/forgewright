@@ -85,3 +85,36 @@ def test_diagnostic_signale_les_manques(params, monkeypatch):
     assert controles["Packer"].etat == diagnostic.ERREUR
     assert controles["ISO debian13"].solution == "vforge depot telecharger debian13"
     assert controles["Coffre de secrets"].solution == "vforge coffre creer"
+
+
+SIGNE = "Valid|CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+
+
+def test_enregistrer_iso_windows(params):
+    iso = params.iso / "winserver2025-eval-fr.iso"
+    iso.write_bytes(b"iso windows")
+    signatures = lambda _: {"setup.exe": SIGNE, "sources\\setup.exe": SIGNE}
+    empreinte = depot.enregistrer(params, iso, afficher=lambda _: None, lire_signatures=signatures)
+    assert depot.verifier_reference(params, iso) == empreinte
+    iso.write_bytes(b"iso modifiee")
+    with pytest.raises(depot.ErreurDepot, match="modifié"):
+        depot.verifier_reference(params, iso)
+
+
+def test_iso_windows_non_signe_refuse(params):
+    iso = params.iso / "winserver2025-eval-fr.iso"
+    iso.write_bytes(b"iso windows")
+    signatures = lambda _: {"setup.exe": "NotSigned|", "sources\\setup.exe": SIGNE}
+    with pytest.raises(depot.ErreurDepot, match="Signature"):
+        depot.enregistrer(params, iso, afficher=lambda _: None, lire_signatures=signatures)
+    with pytest.raises(depot.ErreurDepot, match="pas encore enregistré"):
+        depot.verifier_reference(params, iso)
+
+
+def test_modele_windows_trouve_son_iso(params):
+    from vforge import modeles
+    (params.iso / "winserver2025-eval-fr.iso").write_bytes(b"x")
+    modele = modeles.obtenir("winserver2025-core")
+    assert modeles.trouver_iso(params, modele).name == "winserver2025-eval-fr.iso"
+    assert modele.dossier_packer.name == "winserver2025" and modele.verification == "reference"
+    assert (modele.dossier_packer / "winserver2025.pkr.hcl").exists()

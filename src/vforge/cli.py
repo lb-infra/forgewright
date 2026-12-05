@@ -207,6 +207,20 @@ def depot_telecharger(nom: str = typer.Argument(..., help="Nom du modèle, par e
     journal.info("Dépôt : %s disponible et vérifié", iso.name)
 
 
+@depot_app.command("enregistrer")
+def depot_enregistrer(fichier: str = typer.Argument(..., help="Nom de l'ISO dans le dépôt, par exemple winserver2025-eval-fr.iso")) -> None:
+    """Vérifie la signature Microsoft d'un ISO Windows et enregistre son empreinte de référence."""
+    params, journal = _contexte()
+    iso = params.iso / Path(fichier).name
+    try:
+        empreinte = depot.enregistrer(params, iso, afficher=typer.echo)
+    except depot.ErreurDepot as exc:
+        journal.error("Dépôt : enregistrement de %s refusé : %s", iso.name, exc)
+        _erreur(exc)
+    journal.info("Dépôt : %s enregistré (SHA-256 %s)", iso.name, empreinte)
+    typer.secho(f"{iso.name} enregistré. SHA-256 : {empreinte}", fg=typer.colors.GREEN)
+
+
 @modele_app.command("liste")
 def modele_liste() -> None:
     """Liste les modèles disponibles et leurs versions construites."""
@@ -230,9 +244,25 @@ def modele_construire(
     try:
         modele = modeles.obtenir(nom)
         dossier = modeles.construire(params, journal, modele, _maitre(), headless=not afficher, afficher=typer.echo)
-    except (modeles.ErreurModele, ErreurCoffre) as exc:
+    except (modeles.ErreurModele, ErreurCoffre, depot.ErreurDepot) as exc:
         _erreur(exc)
     typer.secho(f"Modèle {nom} construit : {dossier}", fg=typer.colors.GREEN, bold=True)
+
+
+@modele_app.command("nettoyer")
+def modele_nettoyer(
+    nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13"),
+    appliquer: bool = typer.Option(False, "--appliquer", help="Supprimer vraiment (sinon simple aperçu)"),
+) -> None:
+    """Supprime les anciennes versions d'un modèle qu'aucun clone n'utilise."""
+    params, journal = _contexte()
+    try:
+        modele = modeles.obtenir(nom)
+    except modeles.ErreurModele as exc:
+        _erreur(exc)
+    supprimables = modeles.nettoyer(params, journal, modele, appliquer=appliquer, afficher=typer.echo)
+    if supprimables and not appliquer:
+        typer.echo("Aperçu seulement : relancer avec --appliquer pour supprimer.")
 
 
 @modele_app.command("tester")

@@ -89,3 +89,28 @@ def test_packer_absent(params, monkeypatch):
     monkeypatch.setattr(modeles.shutil, "which", lambda _: None)
     with pytest.raises(modeles.ErreurModele, match="Packer est introuvable"):
         modeles.construire(params, None, DEBIAN, MAITRE)
+
+
+def _version(params, nom):
+    dossier = params.modeles / "debian13" / nom
+    dossier.mkdir(parents=True)
+    (dossier / "modele.json").write_text("{}")
+    (dossier / "disk-000001.vmdk").write_text("disque")
+    return dossier
+
+
+def test_nettoyage_garde_les_versions_utilisees(params):
+    ancienne = _version(params, "20261205-2233")
+    utilisee = _version(params, "20261205-2317")
+    actuelle = _version(params, "20261206-1000")
+    clone = params.labs / "lab1" / "srv"
+    clone.mkdir(parents=True)
+    (clone / "srv-cl1.vmdk").write_text(
+        f'# Disk DescriptorFile\nparentFileNameHint="{utilisee / "disk-000001.vmdk"}"\n')
+    apercu = modeles.nettoyer(params, None, DEBIAN, appliquer=False, afficher=lambda _: None)
+    assert apercu == [ancienne] and ancienne.exists()
+
+    class Journal:
+        def info(self, *a): pass
+    modeles.nettoyer(params, Journal(), DEBIAN, appliquer=True, afficher=lambda _: None)
+    assert not ancienne.exists() and utilisee.exists() and actuelle.exists()
