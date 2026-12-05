@@ -37,6 +37,7 @@ python -m vforge coffre liste                        # liste les noms des secret
 python -m vforge depot telecharger debian13          # télécharge et vérifie l'ISO officiel
 python -m vforge modele liste                        # modèles disponibles et versions construites
 python -m vforge modele construire debian13          # construit le modèle Debian 13 avec Packer
+python -m vforge modele tester debian13              # vérifie le modèle sur un clone lié jetable
 ```
 
 Le dossier des données peut être changé avec la variable d'environnement `VFORGE_RACINE`.

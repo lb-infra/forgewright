@@ -48,6 +48,10 @@ CONF
 rm -f /etc/ssh/ssh_host_*
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
+# Identifiant DHCP (DUID) : sinon tous les clones se présentent comme le même
+# client auprès du serveur DHCP et se disputent la même adresse.
+rm -f /var/lib/dhcpcd/duid /var/lib/dhcpcd/secret /var/lib/dhcpcd/*.lease* /etc/dhcpcd.duid /etc/dhcpcd.secret
+rm -f /var/lib/dhcp/*.leases
 rm -rf /var/log/installer /tmp/* /var/tmp/*
 find /var/log -type f -exec truncate -s 0 {} +
 rm -f /root/.bash_history /home/vforge/.bash_history

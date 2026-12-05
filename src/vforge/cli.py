@@ -235,5 +235,30 @@ def modele_construire(
     typer.secho(f"Modèle {nom} construit : {dossier}", fg=typer.colors.GREEN, bold=True)
 
 
+@modele_app.command("tester")
+def modele_tester(
+    nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13"),
+    garder: bool = typer.Option(False, "--garder", help="Garder le clone d'essai après le test"),
+) -> None:
+    """Teste la dernière version d'un modèle sur un clone lié jetable."""
+    from vforge import sante
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    try:
+        modele = modeles.obtenir(nom)
+        resultats = sante.tester_modele(params, journal, modele, _maitre(), garder=garder, afficher=typer.echo)
+    except (modeles.ErreurModele, ErreurCoffre, ErreurVMware, RuntimeError, OSError) as exc:
+        journal.error("Test du modèle %s : %s", nom, exc)
+        _erreur(exc)
+    typer.echo("")
+    for r in resultats:
+        typer.secho("[  ok  ] " if r.reussi else "[ ÉCHEC ] ", fg=typer.colors.GREEN if r.reussi else typer.colors.RED, nl=False)
+        typer.echo(f"{r.nom:<36}{r.detail}")
+    if not all(r.reussi for r in resultats):
+        raise typer.Exit(code=1)
+    typer.secho("Modèle conforme.", fg=typer.colors.GREEN, bold=True)
+
+
 if __name__ == "__main__":
     app()
