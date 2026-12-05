@@ -8,11 +8,16 @@ from vforge import __version__
 from vforge.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
 from vforge.config import Parametres
 from vforge.journal import obtenir_journal
+from vforge import depot, diagnostic, modeles
 from vforge.topologie import charger
 
 app = typer.Typer(help="VForge : déploiement automatisé de labs réseau.", no_args_is_help=True)
 coffre_app = typer.Typer(help="Gérer le coffre de secrets chiffré.", no_args_is_help=True)
 app.add_typer(coffre_app, name="coffre")
+modele_app = typer.Typer(help="Construire et lister les modèles de VM (Packer).", no_args_is_help=True)
+app.add_typer(modele_app, name="modele")
+depot_app = typer.Typer(help="Gérer le dépôt local d'ISO.", no_args_is_help=True)
+app.add_typer(depot_app, name="depot")
 
 
 def _contexte():
@@ -161,6 +166,73 @@ def coffre_supprimer(nom: str = typer.Argument(..., help="Nom du secret")) -> No
         _erreur(exc)
     journal.info("Coffre : secret « %s » supprimé", nom)
     typer.secho(f"Secret « {nom} » supprimé.", fg=typer.colors.GREEN)
+
+
+@app.command("diagnostic")
+def diagnostic_cmd(
+    corriger: bool = typer.Option(False, "--corriger", help="Appliquer les corrections automatiques sûres"),
+) -> None:
+    """Vérifie que tout est prêt : Python, dossiers, coffre, Packer, VMware, ISO, pare-feu."""
+    params, journal = _contexte()
+    if corriger:
+        try:
+            diagnostic.corriger(params, afficher=typer.echo)
+        except RuntimeError as exc:
+            typer.secho(f"Correction impossible : {exc}", fg=typer.colors.RED)
+        journal.info("Diagnostic : corrections appliquées")
+    couleurs = {diagnostic.OK: typer.colors.GREEN, diagnostic.ATTENTION: typer.colors.YELLOW,
+                diagnostic.ERREUR: typer.colors.RED}
+    controles = diagnostic.controler(params)
+    for c in controles:
+        typer.secho(f"[{c.etat:^9}] ", fg=couleurs[c.etat], nl=False)
+        typer.echo(f"{c.nom:<22}{c.message}")
+        if c.solution:
+            typer.echo(f"{'':12}{'':<22}-> {c.solution}")
+    erreurs = sum(c.etat == diagnostic.ERREUR for c in controles)
+    journal.info("Diagnostic : %d erreur(s)", erreurs)
+    if erreurs:
+        raise typer.Exit(code=1)
+    typer.secho("Tout est prêt.", fg=typer.colors.GREEN, bold=True)
+
+
+@depot_app.command("telecharger")
+def depot_telecharger(nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13")) -> None:
+    """Télécharge l'ISO officiel le plus récent et vérifie son empreinte."""
+    params, journal = _contexte()
+    try:
+        iso = depot.recuperer(params, nom, afficher=typer.echo)
+    except depot.ErreurDepot as exc:
+        journal.error("Dépôt : échec pour %s : %s", nom, exc)
+        _erreur(exc)
+    journal.info("Dépôt : %s disponible et vérifié", iso.name)
+
+
+@modele_app.command("liste")
+def modele_liste() -> None:
+    """Liste les modèles disponibles et leurs versions construites."""
+    params = Parametres.charger()
+    for modele in modeles.CATALOGUE.values():
+        typer.secho(f"{modele.nom} - {modele.description}", bold=True)
+        construites = modeles.versions(params, modele)
+        for dossier in construites:
+            typer.echo(f"  version {dossier.name}")
+        if not construites:
+            typer.echo("  aucune version construite")
+
+
+@modele_app.command("construire")
+def modele_construire(
+    nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13"),
+    afficher: bool = typer.Option(False, "--afficher", help="Ouvrir la console de la VM dans VMware pendant la construction"),
+) -> None:
+    """Construit une nouvelle version d'un modèle avec Packer."""
+    params, journal = _contexte()
+    try:
+        modele = modeles.obtenir(nom)
+        dossier = modeles.construire(params, journal, modele, _maitre(), headless=not afficher, afficher=typer.echo)
+    except (modeles.ErreurModele, ErreurCoffre) as exc:
+        _erreur(exc)
+    typer.secho(f"Modèle {nom} construit : {dossier}", fg=typer.colors.GREEN, bold=True)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Déploiement automatisé d'infrastructures réseau virtuelles pour les labs BTS SIO SISR : pare-feu OPNsense multi-zones, Active Directory, postes clients et services (GLPI, reverse proxy, HTTPS), à partir d'un simple fichier de topologie.
 
-> **Statut :** lot 0 en cours (fondations). Le projet n'est pas encore utilisable pour déployer un lab.
+> **Statut :** lot 1 en cours (modèles de VM). Le projet n'est pas encore utilisable pour déployer un lab.
 
 ## Principe
 
@@ -27,12 +27,16 @@ Sous Linux : `source .venv/bin/activate` à la place de la 3e ligne.
 VForge se lance avec `python -m vforge` (compatible avec Smart App Control sous Windows).
 
 ```powershell
+python -m vforge diagnostic --corriger               # vérifie tout et corrige ce qui peut l'être
 python -m vforge init                                # crée C:\VForge et ses sous-dossiers
 python -m vforge infos                               # état des dossiers, ISO présents, coffre
 python -m vforge valider exemples\tp-ad-glpi.yml     # vérifie une topologie et affiche l'adressage
 python -m vforge coffre creer                        # crée le coffre de secrets chiffré
 python -m vforge coffre ajouter lab1/admin --generer # ajoute un mot de passe généré
 python -m vforge coffre liste                        # liste les noms des secrets
+python -m vforge depot telecharger debian13          # télécharge et vérifie l'ISO officiel
+python -m vforge modele liste                        # modèles disponibles et versions construites
+python -m vforge modele construire debian13          # construit le modèle Debian 13 avec Packer
 ```
 
 Le dossier des données peut être changé avec la variable d'environnement `VFORGE_RACINE`.

@@ -1,0 +1,87 @@
+import hashlib
+import io
+
+import pytest
+
+from vforge import depot, diagnostic
+from vforge.config import Parametres
+
+CONTENU = b"contenu iso " * 50000
+NOM = "debian-13.8.0-amd64-netinst.iso"
+SOMMES = f"{hashlib.sha512(CONTENU).hexdigest()}  {NOM}\n{'0' * 128}  debian-13.8.0-amd64-DVD-1.iso\n"
+
+
+class Reponse(io.BytesIO):
+    def __init__(self, donnees, status=200):
+        super().__init__(donnees)
+        self.status = status
+        self.headers = {"Content-Length": str(len(donnees))}
+
+
+def serveur(coupure_au_premier=False):
+    etat = {"appels": 0}
+
+    def ouvrir(requete, timeout=None):
+        url = requete.full_url
+        if url.endswith("SHA512SUMS"):
+            return Reponse(SOMMES.encode())
+        etat["appels"] += 1
+        plage = requete.get_header("Range")
+        if plage:
+            debut = int(plage.split("=")[1].rstrip("-"))
+            return Reponse(CONTENU[debut:], status=206)
+        if coupure_au_premier and etat["appels"] == 1:
+            reponse = Reponse(CONTENU[:100000])
+            reponse.headers = {"Content-Length": str(len(CONTENU))}
+            return reponse
+        return Reponse(CONTENU)
+    return ouvrir, etat
+
+
+@pytest.fixture
+def params(tmp_path, monkeypatch):
+    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setattr(depot.time, "sleep", lambda _: None)
+    p = Parametres.charger()
+    p.initialiser()
+    return p
+
+
+def test_nom_iso_unique():
+    assert depot.nom_iso(depot.lire_sommes(SOMMES), depot.SOURCES["debian13"]) == NOM
+
+
+def test_recuperer(params):
+    ouvrir, _ = serveur()
+    iso = depot.recuperer(params, "debian13", afficher=lambda _: None, ouvrir=ouvrir)
+    assert iso.read_bytes() == CONTENU
+    assert (params.iso / "debian-13-SHA512SUMS").exists()
+    assert not list(params.iso.glob("*.part"))
+
+
+def test_reprise_apres_coupure(params):
+    ouvrir, etat = serveur(coupure_au_premier=True)
+    iso = depot.recuperer(params, "debian13", afficher=lambda _: None, ouvrir=ouvrir)
+    assert iso.read_bytes() == CONTENU and etat["appels"] == 2
+
+
+def test_deja_present(params):
+    (params.iso / NOM).write_bytes(CONTENU)
+    ouvrir, etat = serveur()
+    depot.recuperer(params, "debian13", afficher=lambda _: None, ouvrir=ouvrir)
+    assert etat["appels"] == 0
+
+
+def test_fichier_tronque_remplace(params):
+    (params.iso / NOM).write_bytes(CONTENU[:1000])
+    ouvrir, _ = serveur()
+    assert depot.recuperer(params, "debian13", afficher=lambda _: None, ouvrir=ouvrir).read_bytes() == CONTENU
+
+
+def test_diagnostic_signale_les_manques(params, monkeypatch):
+    monkeypatch.setattr(diagnostic.shutil, "which", lambda _: None)
+    monkeypatch.setattr(diagnostic, "regle_pare_feu_presente", lambda: False)
+    controles = {c.nom: c for c in diagnostic.controler(params)}
+    assert controles["Packer"].etat == diagnostic.ERREUR
+    assert controles["ISO debian13"].solution == "vforge depot telecharger debian13"
+    assert controles["Coffre de secrets"].solution == "vforge coffre creer"
