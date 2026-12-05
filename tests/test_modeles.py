@@ -82,6 +82,7 @@ def test_mot_de_passe_hors_ligne_de_commande(params):
     assert env["PKR_VAR_build_password"] == "Secret!1"
     assert env["PKR_VAR_iso_checksum"] == "sha512:abc"
     assert env["PKR_VAR_headless"] == "true"
+    assert env["PACKER_CACHE_DIR"].startswith(str(params.racine))
 
 
 def test_packer_absent(params, monkeypatch):

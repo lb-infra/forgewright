@@ -141,6 +141,7 @@ def environnement_packer(params: Parametres, iso: Path, empreinte: str, sortie: 
     env = dict(os.environ)
     env.update({
         "PACKER_PLUGIN_PATH": str(params.plugins_packer),
+        "PACKER_CACHE_DIR": str(params.racine / "depot" / "packer-cache"),
         "CHECKPOINT_DISABLE": "1",
         "PKR_VAR_iso_url": iso.as_posix(),
         "PKR_VAR_iso_checksum": f"sha512:{empreinte}",
