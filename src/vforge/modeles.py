@@ -150,6 +150,19 @@ def cle_publique_ssh(params: Parametres, coffre: Coffre, maitre: str) -> str:
     return texte_public
 
 
+def iso_outils_windows() -> Path:
+    """ISO des VMware Tools pour Windows, livré dans le dossier de VMware Workstation."""
+    from vforge.diagnostic import trouver_vmrun
+
+    vmrun = trouver_vmrun()
+    if vmrun:
+        for candidat in (vmrun.parent / "windows.iso", vmrun.parent / "isoimages" / "windows.iso"):
+            if candidat.exists():
+                return candidat
+    raise ErreurModele("ISO des VMware Tools pour Windows (windows.iso) introuvable dans le dossier de "
+                       "VMware Workstation : réparer ou mettre à jour l'installation de VMware Workstation.")
+
+
 def trouver_packer() -> str:
     chemin = shutil.which("packer")
     if not chemin:
@@ -227,6 +240,8 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
 
     env = environnement_packer(params, iso, empreinte, sortie, generer_mot_de_passe(24), cle_publique, headless)
     env.update({f"PKR_VAR_{cle}": valeur for cle, valeur in modele.variables})
+    if modele.systeme == "windows":
+        env["PKR_VAR_tools_iso"] = iso_outils_windows().as_posix()
     journal.info("Modèle %s : construction de la version %s depuis %s", modele.nom, version, iso.name)
     dossier = str(modele.dossier_packer)
     for etape in (["init", dossier], ["validate", dossier], ["build", "-timestamp-ui", dossier]):

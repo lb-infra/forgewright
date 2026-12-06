@@ -284,7 +284,7 @@ def modele_tester(
     typer.echo("")
     for r in resultats:
         typer.secho("[  ok  ] " if r.reussi else "[ ÉCHEC ] ", fg=typer.colors.GREEN if r.reussi else typer.colors.RED, nl=False)
-        typer.echo(f"{r.nom:<36}{r.detail}")
+        typer.echo(f"{r.nom:<44}{r.detail}")
     if not all(r.reussi for r in resultats):
         raise typer.Exit(code=1)
     typer.secho("Modèle conforme.", fg=typer.colors.GREEN, bold=True)

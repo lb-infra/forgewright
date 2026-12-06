@@ -10,13 +10,13 @@ from __future__ import annotations
 import io
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from logging import Logger
 from pathlib import Path
 
 import paramiko
 
-from vforge.coffre import Coffre
+from vforge.coffre import Coffre, generer_mot_de_passe
 from vforge.config import Parametres
 from vforge.modeles import SECRET_CLE_SSH, Modele, versions
 from vforge.vmware import VMware
@@ -71,7 +71,7 @@ def executer(client: paramiko.SSHClient, commande: str) -> tuple[int, str]:
 
 # Les réponses de PowerShell restent en ASCII : l'encodage de la console Windows
 # peut varier d'une machine à l'autre.
-def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str) -> list[Resultat]:
+def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, debut_utc: datetime) -> list[Resultat]:
     resultats = []
     methodes = methodes_acceptees(ip, utilisateur)
     resultats.append(Resultat("Connexion par clé uniquement", methodes == ["publickey"],
@@ -99,6 +99,14 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str) -> 
 
     _, sortie = executer(client, "(Get-Service VMTools).Status")
     resultats.append(Resultat("Outils VMware actifs", sortie == "Running", sortie))
+
+    _, cree = executer(client, "(Get-Item C:\\ProgramData\\ssh\\ssh_host_ed25519_key).CreationTimeUtc.ToString('o')")
+    neuve = False
+    try:
+        neuve = datetime.fromisoformat(cree.replace("Z", "+00:00")) >= debut_utc
+    except ValueError:
+        pass
+    resultats.append(Resultat("Clés d'hôte SSH propres au clone", neuve, f"créées le {cree}"))
 
     _, sortie = executer(client, "$env:COMPUTERNAME")
     resultats.append(Resultat("Nom de machine généré", bool(sortie), sortie))
@@ -149,6 +157,7 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
     cle_privee = Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH)
 
     vmware = VMware()
+    debut_utc = datetime.now(timezone.utc) - timedelta(minutes=2)
     nom = f"essai-{modele.nom}-{datetime.now():%Y%m%d-%H%M%S}"
     clone_vmx = params.labs / "_essais" / nom / f"{nom}.vmx"
     journal.info("Test du modèle %s (version %s) avec le clone %s", modele.nom, version.name, nom)
@@ -160,6 +169,13 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
     afficher(f"Clone lié : {nom}")
     vmware.cloner(modele_vmx, clone_vmx, nom)
     afficher(f"  créé en {time.monotonic() - debut:.1f} s")
+    if modele.systeme == "windows":
+        # Mot de passe administrateur propre à ce clone, transmis par guestinfo et
+        # appliqué par le script de premier démarrage (utile pour ouvrir la console).
+        mot_de_passe = generer_mot_de_passe()
+        vmware.definir_guestinfo(clone_vmx, {"vforge.mdp": mot_de_passe})
+        if garder:
+            afficher(f"  mot de passe de {modele.utilisateur} sur ce clone : {mot_de_passe}")
     try:
         afficher("Démarrage...")
         vmware.demarrer(clone_vmx)
@@ -171,7 +187,7 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
             afficher("  Windows termine sa personnalisation (sysprep), cela peut prendre quelques minutes")
         client = connecter(ip, cle_privee, delai=900 if windows else 180, utilisateur=modele.utilisateur)
         try:
-            resultats = controles_windows(client, ip, modele.utilisateur) if windows else controles(client, ip)
+            resultats = controles_windows(client, ip, modele.utilisateur, debut_utc) if windows else controles(client, ip)
         finally:
             client.close()
     finally:
