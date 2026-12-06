@@ -248,7 +248,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     env = environnement_packer(params, iso, empreinte, sortie, generer_mot_de_passe(24), cle_publique, headless)
     env.update({f"PKR_VAR_{cle}": valeur for cle, valeur in modele.variables})
     if modele.systeme == "windows":
+        from vforge.depot import preparer_openssh
         env["PKR_VAR_tools_iso"] = iso_outils_windows().as_posix()
+        env["PKR_VAR_openssh_msi"] = preparer_openssh(params, afficher=afficher).as_posix()
     journal.info("Modèle %s : construction de la version %s depuis %s", modele.nom, version, iso.name)
     dossier = str(modele.dossier_packer)
     for etape in (["init", dossier], ["validate", dossier], ["build", "-timestamp-ui", dossier]):

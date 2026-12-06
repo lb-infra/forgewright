@@ -49,6 +49,16 @@
     </component>
   </settings>
   <settings pass="specialize">
+%{ if poste_client ~}
+    <!-- Windows 11 : le compte administrateur intégré est désactivé par défaut. On
+         l'active (repéré par son SID, car son nom dépend de la langue) pour la
+         construction ; les clones n'y accèdent que par la clé SSH de VForge. -->
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>powershell -NoProfile -Command "Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' } | Enable-LocalUser"</Path></RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+%{ endif ~}
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <ComputerName>*</ComputerName>
       <TimeZone>Romance Standard Time</TimeZone>

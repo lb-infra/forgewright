@@ -120,3 +120,26 @@ def test_modele_windows_trouve_son_iso(params):
     assert (modele.dossier_packer / "windows.pkr.hcl").exists()
     (params.iso / "win11-enterprise-eval-26h2-fr.iso").write_bytes(b"x")
     assert modeles.trouver_iso(params, modeles.obtenir("win11")).name.startswith("win11")
+
+
+def test_openssh_telecharge_et_verifie(params):
+    import json
+
+    contenu = b"msi openssh"
+    version = {"assets": [
+        {"name": "OpenSSH-Win64-v10.0.0.0.msi", "browser_download_url": "https://exemple/msi",
+         "digest": "sha256:" + hashlib.sha256(contenu).hexdigest()},
+        {"name": "OpenSSH-Win32-v10.0.0.0.msi", "browser_download_url": "https://exemple/32"},
+    ]}
+
+    def ouvrir(requete, timeout=None):
+        if requete.full_url.startswith("https://api.github.com"):
+            return Reponse(json.dumps(version).encode())
+        return Reponse(contenu)
+
+    msi = depot.preparer_openssh(params, afficher=lambda _: None, ouvrir=ouvrir, lire_signature=lambda _: SIGNE)
+    assert msi.name == "OpenSSH-Win64-v10.0.0.0.msi" and msi.read_bytes() == contenu
+
+    def hors_ligne(requete, timeout=None):
+        raise OSError("pas de réseau")
+    assert depot.preparer_openssh(params, afficher=lambda _: None, ouvrir=hors_ligne) == msi

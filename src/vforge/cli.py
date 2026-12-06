@@ -313,6 +313,8 @@ def modele_tester(
     garder: bool = typer.Option(False, "--garder", help="Garder le clone d'essai après le test"),
 ) -> None:
     """Teste la dernière version d'un modèle sur un clone lié jetable."""
+    from paramiko import SSHException
+
     from vforge import sante
     from vforge.vmware import ErreurVMware
 
@@ -320,7 +322,7 @@ def modele_tester(
     try:
         modele = modeles.obtenir(nom)
         resultats = sante.tester_modele(params, journal, modele, _maitre(), garder=garder, afficher=typer.echo)
-    except (modeles.ErreurModele, ErreurCoffre, ErreurVMware, RuntimeError, OSError) as exc:
+    except (modeles.ErreurModele, ErreurCoffre, ErreurVMware, RuntimeError, OSError, SSHException) as exc:
         journal.error("Test du modèle %s : %s", nom, exc)
         _erreur(exc)
     typer.echo("")
