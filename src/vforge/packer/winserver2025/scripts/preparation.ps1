@@ -1,4 +1,4 @@
-# Préparation du modèle Windows Server 2025 VForge (lancé par Packer en WinRM).
+﻿# Préparation du modèle Windows Server 2025 VForge (lancé par Packer en WinRM).
 # 1. SSH par clé (OpenSSH, intégré à Windows Server 2025)
 # 2. Script de premier démarrage des clones (lit sa configuration dans guestinfo)
 # 3. Script de scellement (lancé par Packer juste avant l'arrêt)
@@ -14,6 +14,9 @@ if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction Silentl
     New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" `
         -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow | Out-Null
 }
+# La règle livrée avec Windows peut être désactivée ou limitée à un profil réseau :
+# après sysprep, le réseau d'un clone repart en profil Public.
+Set-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -Enabled True -Profile Any
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -PropertyType String -Force `
     -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null
 
@@ -41,6 +44,13 @@ function Lire($nom) {
 }
 "$(Get-Date -Format s) premier démarrage" | Out-File $journal -Append
 Remove-Item C:\Windows\System32\Sysprep\vforge-unattend.xml -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path C:\ProgramData\ssh\ssh_host_ed25519_key)) {
+    Push-Location C:\ProgramData\ssh
+    & C:\Windows\System32\OpenSSH\ssh-keygen.exe -A
+    Pop-Location
+    Restart-Service sshd
+    "clés d'hôte SSH générées" | Out-File $journal -Append
+}
 $admin = (Get-LocalUser | Where-Object { $_.SID -like "S-1-5-21-*-500" }).Name
 $mdp = Lire "mdp"
 if ($mdp) {
@@ -68,9 +78,13 @@ Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
 Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false
 $config = "C:\ProgramData\ssh\sshd_config"
 $texte = Get-Content $config -Raw
-$texte = $texte -replace "(?m)^#?\s*PasswordAuthentication\s+\w+", "PasswordAuthentication no"
-if ($texte -notmatch "(?m)^PasswordAuthentication no") { $texte = "PasswordAuthentication no`r`n" + $texte }
+foreach ($option in "PasswordAuthentication", "KbdInteractiveAuthentication") {
+    $texte = $texte -replace "(?m)^#?\s*$option\s+\w+", "$option no"
+    if ($texte -notmatch "(?m)^$option no") { $texte = "$option no`r`n" + $texte }
+}
 Set-Content -Path $config -Value $texte -Encoding ascii
+# Clés d'hôte SSH : régénérées au premier démarrage de chaque clone.
+Remove-Item C:\ProgramData\ssh\ssh_host_* -Force -ErrorAction SilentlyContinue
 $alphabet = [char[]]"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_!@#%+="
 $aleatoire = -join (1..32 | ForEach-Object { $alphabet | Get-Random })
 $reponses = @"

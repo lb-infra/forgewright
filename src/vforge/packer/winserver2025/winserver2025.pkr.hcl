@@ -43,6 +43,11 @@ variable "admin_user" {
   description = "Nom du compte administrateur intégré (localisé : Administrateur sur un ISO français)"
 }
 
+variable "tools_iso" {
+  type        = string
+  description = "ISO des VMware Tools pour Windows, fourni avec VMware Workstation (windows.iso)"
+}
+
 variable "headless" {
   type    = bool
   default = true
@@ -88,8 +93,8 @@ source "vmware-iso" "winserver2025" {
   }
   floppy_files = ["${path.root}/scripts/activer-winrm.ps1"]
 
-  tools_mode          = "attach"
-  tools_upload_flavor = "windows"
+  tools_mode        = "attach"
+  tools_source_path = var.tools_iso
 
   boot_wait    = "2s"
   boot_command = ["<spacebar><wait1><spacebar><wait1><spacebar><wait1><spacebar>"]

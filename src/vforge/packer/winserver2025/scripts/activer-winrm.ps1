@@ -1,4 +1,4 @@
-# Ouvre WinRM le temps de la construction du modèle (refermé au scellement).
+﻿# Ouvre WinRM le temps de la construction du modèle (refermé au scellement).
 $ErrorActionPreference = "Stop"
 Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
 Enable-PSRemoting -Force -SkipNetworkProfileCheck

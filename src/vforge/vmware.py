@@ -103,6 +103,14 @@ class VMware:
         self._vmrun("clone", str(modele_vmx), str(clone_vmx), "linked",
                     f"-snapshot={INSTANTANE_BASE}", f"-cloneName={nom}")
 
+    @staticmethod
+    def definir_guestinfo(vmx: Path, valeurs: dict[str, str]) -> None:
+        """Ajoute des variables guestinfo au .vmx (VM éteinte), lues par la VM au démarrage."""
+        lignes = [l for l in vmx.read_text(encoding="utf-8").splitlines()
+                  if not any(l.lower().startswith(f"guestinfo.{cle}".lower()) for cle in valeurs)]
+        lignes += [f'guestinfo.{cle} = "{valeur}"' for cle, valeur in valeurs.items()]
+        vmx.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+
     def demarrer(self, vmx: Path, interface: bool = False) -> None:
         self._vmrun("start", str(vmx), "gui" if interface else "nogui", delai=180)
 

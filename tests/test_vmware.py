@@ -108,3 +108,11 @@ def test_suppression_de_secours_limitee_aux_labs(pilote, tmp_path):
         v.supprimer(vmx)
     v.supprimer(vmx, racine_autorisee=labs)
     assert not vmx.parent.exists()
+
+
+def test_guestinfo_ajoute_au_vmx(tmp_path):
+    vmx = tmp_path / "a.vmx"
+    vmx.write_text('displayname = "a"\nguestinfo.vforge.mdp = "ancien"\n')
+    VMware.definir_guestinfo(vmx, {"vforge.mdp": "Nouveau1!"})
+    texte = vmx.read_text()
+    assert 'guestinfo.vforge.mdp = "Nouveau1!"' in texte and "ancien" not in texte
