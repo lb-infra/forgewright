@@ -116,3 +116,23 @@ def test_guestinfo_ajoute_au_vmx(tmp_path):
     VMware.definir_guestinfo(vmx, {"vforge.mdp": "Nouveau1!"})
     texte = vmx.read_text()
     assert 'guestinfo.vforge.mdp = "Nouveau1!"' in texte and "ancien" not in texte
+
+
+def test_nettoyer_essais(pilote, tmp_path, monkeypatch):
+    from vforge import sante
+    from vforge.config import Parametres
+
+    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    params = Parametres.charger()
+    for nom in ("essai-a", "essai-b"):
+        dossier = params.labs / "_essais" / nom
+        dossier.mkdir(parents=True)
+        (dossier / f"{nom}.vmx").write_text("x")
+        (dossier / f"{nom}.vmxf").write_text("x")
+    (params.labs / "_essais" / "vide").mkdir()
+    v, faux = pilote({"deleteVM": (255, "Error: Insufficient permissions"), "list": (0, "Total running VMs: 0\n")})
+
+    class Journal:
+        def info(self, *a): pass
+    assert sante.nettoyer_essais(params, Journal(), afficher=lambda _: None, vmware=v) == 2
+    assert list((params.labs / "_essais").iterdir()) == []

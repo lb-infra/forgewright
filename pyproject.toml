@@ -30,3 +30,6 @@ vforge = ["packer/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Dossier temporaire des tests dans le projet : indépendant des droits du
+# dossier Temp de Windows (créé en Administrateur, il bloquait les tests).
+addopts = "--basetemp=.tests-tmp"

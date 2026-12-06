@@ -40,6 +40,7 @@ python -m vforge modele liste                        # modèles disponibles et v
 python -m vforge modele construire debian13          # construit le modèle Debian 13 avec Packer
 python -m vforge modele tester debian13              # vérifie le modèle sur un clone lié jetable
 python -m vforge modele nettoyer debian13            # aperçu des anciennes versions inutilisées (--appliquer)
+python -m vforge essais nettoyer                     # éteint et supprime les clones d'essai restants
 ```
 
 Le dossier des données peut être changé avec la variable d'environnement `VFORGE_RACINE`.

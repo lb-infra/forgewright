@@ -66,16 +66,24 @@ if ($nom) {
 '@
 
 Write-Output "==> Script de scellement"
-Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value @'
+$oobeClient = ""
+if ($env:VFORGE_CLIENT -eq "true") {
+    $oobeClient = "<HideLocalAccountScreen>true</HideLocalAccountScreen><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>"
+}
+$scellement = @'
 # Scelle le modèle : WinRM refermé, SSH par clé seulement, puis sysprep.
 # Le mot de passe administrateur posé par sysprep est aléatoire et jamais
 # enregistré : les clones reçoivent le leur par guestinfo, sinon seule la clé
 # SSH de VForge permet de s'y connecter.
 $ErrorActionPreference = "Stop"
+function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\VForge\scellement.log -Append -Encoding utf8 }
+Etape "début du scellement"
 schtasks /delete /tn VForgeScellement /f | Out-Null
+Etape "fermeture de WinRM"
 Remove-NetFirewallRule -Name "VForge-WinRM-Construction" -ErrorAction SilentlyContinue
 Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
 Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false
+Etape "configuration SSH"
 $config = "C:\ProgramData\ssh\sshd_config"
 $texte = Get-Content $config -Raw
 foreach ($option in "PasswordAuthentication", "KbdInteractiveAuthentication") {
@@ -84,6 +92,7 @@ foreach ($option in "PasswordAuthentication", "KbdInteractiveAuthentication") {
 }
 Set-Content -Path $config -Value $texte -Encoding ascii
 # Clés d'hôte SSH : régénérées au premier démarrage de chaque clone.
+Etape "suppression des clés d'hôte SSH"
 Remove-Item C:\ProgramData\ssh\ssh_host_* -Force -ErrorAction SilentlyContinue
 $alphabet = [char[]]"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_!@#%+="
 $aleatoire = -join (1..32 | ForEach-Object { $alphabet | Get-Random })
@@ -95,16 +104,28 @@ $reponses = @"
       <InputLocale>040c:0000040c</InputLocale><SystemLocale>fr-FR</SystemLocale><UILanguage>fr-FR</UILanguage><UserLocale>fr-FR</UserLocale>
     </component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>
+      <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>__OOBE_CLIENT__<ProtectYourPC>3</ProtectYourPC></OOBE>
       <UserAccounts><AdministratorPassword><Value>$aleatoire</Value><PlainText>true</PlainText></AdministratorPassword></UserAccounts>
       <TimeZone>Romance Standard Time</TimeZone>
     </component>
   </settings>
 </unattend>
 "@
+# Poste client : sysprep refuse de généraliser si une application du Store a été
+# installée ou mise à jour pour un seul utilisateur sans être provisionnée.
+Etape "nettoyage des applications (poste client)"
+if ("__CLIENT__" -eq "true" -and (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
+    try {
+        $provisionnees = (Get-AppxProvisionedPackage -Online).PackageName
+        Get-AppxPackage -AllUsers | Where-Object { $_.PackageFullName -notin $provisionnees -and -not $_.IsFramework -and $_.SignatureKind -eq "Store" } |
+            ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction SilentlyContinue }
+    } catch { }
+}
 $fichier = "C:\Windows\System32\Sysprep\vforge-unattend.xml"
 Set-Content -Path $fichier -Value $reponses -Encoding utf8
 Remove-Item C:\VForge\scellement.ps1 -Force
+Etape "lancement de sysprep"
 & C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /quiet /mode:vm "/unattend:$fichier"
 '@
+Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value ($scellement -replace "__OOBE_CLIENT__", $oobeClient -replace "__CLIENT__", $env:VFORGE_CLIENT)
 Write-Output "==> Préparation terminée"

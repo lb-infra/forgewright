@@ -62,17 +62,24 @@ class Modele:
 
 
 ISO_SERVEUR_2025 = ("*SERVER_EVAL_x64FRE_fr-fr*.iso", "winserver2025*.iso")
+ISO_WINDOWS_11 = ("*CLIENTENTERPRISEEVAL*fr-fr*.iso", "win11*.iso")
+SERVEUR = (("guest_os_type", "windows2019srvnext-64"), ("poste_client", "false"))
 
 CATALOGUE = {
     "debian13": Modele("debian13", "Debian 13 (trixie), base des serveurs Linux", ("debian-13*-amd64-netinst.iso",)),
     "winserver2025-core": Modele(
         "winserver2025-core", "Windows Server 2025 Standard évaluation, sans interface graphique (Core)",
-        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="winserver2025",
-        variables=(("image_index", "1"), ("vm_name", "winserver2025-core"))),
+        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="windows",
+        variables=(("image_index", "1"), ("vm_name", "winserver2025-core")) + SERVEUR),
     "winserver2025-gui": Modele(
         "winserver2025-gui", "Windows Server 2025 Standard évaluation, avec expérience de bureau",
-        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="winserver2025",
-        variables=(("image_index", "2"), ("vm_name", "winserver2025-gui"))),
+        ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="windows",
+        variables=(("image_index", "2"), ("vm_name", "winserver2025-gui")) + SERVEUR),
+    "win11": Modele(
+        "win11", "Windows 11 Entreprise évaluation (lab : contrôles TPM et Secure Boot contournés)",
+        ISO_WINDOWS_11, systeme="windows", utilisateur="Administrateur", gabarit="windows",
+        variables=(("image_index", "1"), ("vm_name", "win11"), ("guest_os_type", "windows11-64"),
+                   ("poste_client", "true"))),
 }
 
 

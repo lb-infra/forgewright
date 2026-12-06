@@ -8,6 +8,7 @@ seulement, mots de passe verrouillés, identité propre au clone).
 from __future__ import annotations
 
 import io
+import shutil
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -77,7 +78,14 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
     resultats.append(Resultat("Connexion par clé uniquement", methodes == ["publickey"],
                               f"méthodes acceptées : {', '.join(methodes)}"))
 
-    _, etat = executer(client, "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State).ImageState")
+    # SSH répond parfois avant que Windows ait fini sa personnalisation : on
+    # attend que l'image passe à l'état « terminé » (5 minutes au plus).
+    limite = time.monotonic() + 300
+    while True:
+        _, etat = executer(client, "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State).ImageState")
+        if etat == "IMAGE_STATE_COMPLETE" or time.monotonic() > limite:
+            break
+        time.sleep(10)
     resultats.append(Resultat("Sysprep effectué (SID neuf)", etat == "IMAGE_STATE_COMPLETE", etat))
 
     _, sid = executer(client, "(Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' }).SID.Value")
@@ -200,3 +208,21 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
     reussis = sum(r.reussi for r in resultats)
     journal.info("Test du modèle %s : %d/%d contrôles réussis", modele.nom, reussis, len(resultats))
     return resultats
+
+
+def nettoyer_essais(params: Parametres, journal: Logger, afficher=print, vmware: VMware | None = None) -> int:
+    """Éteint et supprime tous les clones d'essai (labs/_essais), même laissés par un test interrompu."""
+    dossier = params.labs / "_essais"
+    if not dossier.exists():
+        return 0
+    vmware = vmware or VMware()
+    supprimes = 0
+    for vmx in sorted(p for p in dossier.rglob("*") if p.is_file() and p.suffix.lower() == ".vmx"):
+        afficher(f"  {vmx.parent.name}")
+        vmware.supprimer(vmx, racine_autorisee=params.labs)
+        journal.info("Clone d'essai supprimé : %s", vmx.parent.name)
+        supprimes += 1
+    for reste in sorted(dossier.iterdir()):
+        if reste.is_dir():
+            shutil.rmtree(reste)
+    return supprimes
