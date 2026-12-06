@@ -60,6 +60,11 @@ variable "poste_client" {
   description = "Windows 11 : contourne les contrôles TPM et Secure Boot de l'installation (labs uniquement)"
 }
 
+variable "openssh_msi" {
+  type        = string
+  description = "Paquet MSI officiel OpenSSH pour Windows (dépôt VForge), installé si Windows ne l'intègre pas"
+}
+
 variable "headless" {
   type    = bool
   default = true
@@ -138,12 +143,21 @@ build {
     restart_timeout = "20m"
   }
 
+  provisioner "file" {
+    source      = var.openssh_msi
+    destination = "C:/Windows/Temp/openssh.msi"
+  }
+
   provisioner "powershell" {
     environment_vars = [
       "VFORGE_ADMIN=${var.admin_user}",
       "VFORGE_CLE_SSH=${var.ssh_public_key}",
       "VFORGE_CLIENT=${var.poste_client}"
     ]
-    script = "${path.root}/scripts/preparation.ps1"
+    # Exécution dans une tâche planifiée locale plutôt que dans la session WinRM :
+    # Windows Update (installation d'OpenSSH sur Windows 11) refuse les sessions distantes.
+    elevated_user     = var.admin_user
+    elevated_password = var.build_password
+    script            = "${path.root}/scripts/preparation.ps1"
   }
 }

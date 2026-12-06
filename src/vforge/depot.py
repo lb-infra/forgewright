@@ -209,3 +209,67 @@ def verifier_reference(params: Parametres, iso: Path) -> str:
     if empreinte != reference["sha256"]:
         raise ErreurDepot(f"{iso.name} a été modifié depuis son enregistrement : fichier refusé.")
     return empreinte
+
+
+# --- OpenSSH pour Windows ---------------------------------------------------
+#
+# Windows Server 2025 intègre le serveur OpenSSH ; Windows 11 doit le télécharger
+# depuis Windows Update, ce qui est lent et peu fiable pendant une construction
+# automatique. VForge utilise donc le paquet MSI officiel de Microsoft
+# (github.com/PowerShell/Win32-OpenSSH), gardé dans le dépôt local pour
+# fonctionner aussi hors ligne. Il est vérifié par son empreinte publiée par
+# GitHub et, sous Windows, par la signature numérique de Microsoft.
+
+API_OPENSSH = "https://api.github.com/repos/PowerShell/Win32-OpenSSH/releases/latest"
+MOTIF_MSI_OPENSSH = r"^OpenSSH-Win64-v[\d.]+\.msi$"
+
+
+def _signature_fichier(chemin: Path) -> str:
+    import subprocess
+
+    script = (f"$s = Get-AuthenticodeSignature '{chemin}'; "
+              "\"$($s.Status)|$($s.SignerCertificate.Subject)\"")
+    resultat = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=60)
+    return resultat.stdout.strip()
+
+
+def preparer_openssh(params: Parametres, afficher=print, ouvrir=urllib.request.urlopen,
+                     lire_signature=None) -> Path:
+    """Renvoie le MSI OpenSSH du dépôt, en téléchargeant la dernière version si possible."""
+    import json
+    import os
+
+    dossier = params.paquets / "openssh"
+    dossier.mkdir(parents=True, exist_ok=True)
+    locaux = sorted(dossier.glob("OpenSSH-Win64-v*.msi"), key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
+    try:
+        requete = urllib.request.Request(API_OPENSSH, headers={"User-Agent": "VForge",
+                                                              "Accept": "application/vnd.github+json"})
+        with ouvrir(requete, timeout=30) as reponse:
+            version = json.loads(reponse.read().decode("utf-8"))
+    except OSError as exc:
+        if locaux:
+            afficher(f"OpenSSH : hors ligne ({exc}), utilisation de {locaux[-1].name}")
+            return locaux[-1]
+        raise ErreurDepot(f"OpenSSH : téléchargement impossible et aucun paquet dans {dossier}.") from None
+
+    actifs = [a for a in version.get("assets", []) if re.match(MOTIF_MSI_OPENSSH, a.get("name", ""))]
+    if not actifs:
+        raise ErreurDepot("OpenSSH : aucun paquet MSI 64 bits dans la dernière version publiée.")
+    actif = actifs[0]
+    msi = dossier / actif["name"]
+    attendue = (actif.get("digest") or "").removeprefix("sha256:").lower()
+    if not msi.exists():
+        afficher(f"OpenSSH : téléchargement de {msi.name}")
+        telecharger(actif["browser_download_url"], msi, afficher=afficher, ouvrir=ouvrir)
+    if attendue and sha256(msi) != attendue:
+        msi.unlink()
+        raise ErreurDepot(f"OpenSSH : empreinte incorrecte pour {msi.name}, fichier supprimé.")
+    if lire_signature is None and os.name == "nt":
+        lire_signature = _signature_fichier
+    if lire_signature and not signature_valide(lire_signature(msi)):
+        msi.unlink()
+        raise ErreurDepot(f"OpenSSH : signature Microsoft absente ou invalide sur {msi.name}, fichier supprimé.")
+    afficher(f"OpenSSH : {msi.name} vérifié")
+    return msi

@@ -54,24 +54,48 @@ def connecter(ip: str, cle_privee: str, delai: int = 180, utilisateur: str = UTI
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
-            client.connect(ip, username=utilisateur, pkey=cle, timeout=15,
-                           look_for_keys=False, allow_agent=False)
+            client.connect(ip, username=utilisateur, pkey=cle, timeout=15, banner_timeout=15,
+                           auth_timeout=15, channel_timeout=15, look_for_keys=False, allow_agent=False)
             return client
-        except (paramiko.SSHException, OSError):
+        except (paramiko.SSHException, OSError, EOFError):
             client.close()
             if time.monotonic() > limite:
-                raise
+                raise TimeoutError(f"SSH sans réponse sur {ip} après {delai} s") from None
             time.sleep(5)
 
 
-def executer(client: paramiko.SSHClient, commande: str) -> tuple[int, str]:
-    _, sortie, erreur = client.exec_command(commande, timeout=60)
-    code = sortie.channel.recv_exit_status()
+def executer(client: paramiko.SSHClient, commande: str, delai: int = 120) -> tuple[int, str]:
+    """Exécute une commande ; une commande qui ne rend pas la main est abandonnée après delai."""
+    _, sortie, erreur = client.exec_command(commande, timeout=delai)
+    canal = sortie.channel
+    if not canal.status_event.wait(delai):
+        canal.close()
+        return -1, f"pas de réponse après {delai} s"
+    code = canal.recv_exit_status()
     return code, (sortie.read() + erreur.read()).decode("utf-8", errors="replace").strip()
 
 
 # Les réponses de PowerShell restent en ASCII : l'encodage de la console Windows
 # peut varier d'une machine à l'autre.
+def attendre_premier_demarrage(client: paramiko.SSHClient, ip: str, cle_privee: str, utilisateur: str,
+                               afficher=print, delai: int = 900) -> paramiko.SSHClient:
+    """Attend la fin du script de premier démarrage, qui peut redémarrer la VM (renommage)."""
+    limite = time.monotonic() + delai
+    while time.monotonic() < limite:
+        try:
+            _, sortie = executer(client, "Test-Path C:\\VForge\\premier-demarrage.fait", delai=30)
+            if sortie == "True":
+                return client
+        except (paramiko.SSHException, OSError, EOFError):
+            afficher("  redémarrage du clone (nom de machine), reconnexion...")
+            client.close()
+            time.sleep(15)
+            client = connecter(ip, cle_privee, delai=max(60, int(limite - time.monotonic())), utilisateur=utilisateur)
+            continue
+        time.sleep(10)
+    return client
+
+
 def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, debut_utc: datetime) -> list[Resultat]:
     resultats = []
     methodes = methodes_acceptees(ip, utilisateur)
@@ -91,10 +115,13 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
     _, sid = executer(client, "(Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' }).SID.Value")
     resultats.append(Resultat("SID de la machine", sid.startswith("S-1-5-21-"), sid))
 
+    # Lecture dans le registre et non par le lecteur WSMan:, qui demande
+    # interactivement de démarrer WinRM quand le service est arrêté (Windows 11).
     _, sortie = executer(client, (
         "$regle = Get-NetFirewallRule -Name VForge-WinRM-Construction -ErrorAction SilentlyContinue; "
-        "$basic = (Get-Item WSMan:\\localhost\\Service\\Auth\\Basic).Value; "
-        "if (-not $regle -and $basic -eq 'false') { 'ferme' } else { \"regle=$([bool]$regle) basic=$basic\" }"))
+        "$cle = Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WSMAN\\Service -ErrorAction SilentlyContinue; "
+        "$basic = [int]$cle.auth_basic; $clair = [int]$cle.allow_unencrypted; "
+        "if (-not $regle -and $basic -eq 0 -and $clair -eq 0) { 'ferme' } else { \"regle=$([bool]$regle) basic=$basic clair=$clair\" }"))
     resultats.append(Resultat("WinRM de construction refermé", sortie == "ferme", sortie))
 
     _, sortie = executer(client, (
@@ -102,7 +129,7 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
         "{ 'present' } else { 'absent' }"))
     resultats.append(Resultat("Scellement et réponses sysprep supprimés", sortie == "absent", sortie))
 
-    _, sortie = executer(client, "if (Test-Path C:\\VForge\\premier-demarrage.log) { 'execute' } else { 'non execute' }")
+    _, sortie = executer(client, "if (Test-Path C:\\VForge\\premier-demarrage.fait) { 'execute' } else { 'non execute' }")
     resultats.append(Resultat("Premier démarrage exécuté", sortie == "execute", sortie))
 
     _, sortie = executer(client, "(Get-Service VMTools).Status")
@@ -116,8 +143,10 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
         pass
     resultats.append(Resultat("Clés d'hôte SSH propres au clone", neuve, f"créées le {cree}"))
 
-    _, sortie = executer(client, "$env:COMPUTERNAME")
-    resultats.append(Resultat("Nom de machine généré", bool(sortie), sortie))
+    _, sortie = executer(client, "\"$env:COMPUTERNAME|$(Get-Content C:\\VForge\\nom-modele.txt -ErrorAction SilentlyContinue)\"")
+    nom, _, nom_modele = sortie.partition("|")
+    resultats.append(Resultat("Nom de machine propre au clone", bool(nom) and nom != nom_modele,
+                              f"{nom} (modèle : {nom_modele or 'inconnu'})"))
     return resultats
 
 
@@ -194,6 +223,8 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         if windows:
             afficher("  Windows termine sa personnalisation (sysprep), cela peut prendre quelques minutes")
         client = connecter(ip, cle_privee, delai=900 if windows else 180, utilisateur=modele.utilisateur)
+        if windows:
+            client = attendre_premier_demarrage(client, ip, cle_privee, modele.utilisateur, afficher)
         try:
             resultats = controles_windows(client, ip, modele.utilisateur, debut_utc) if windows else controles(client, ip)
         finally:

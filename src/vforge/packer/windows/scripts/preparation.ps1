@@ -6,8 +6,14 @@ $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force C:\VForge | Out-Null
 
 Write-Output "==> Serveur OpenSSH"
-$capacite = Get-WindowsCapability -Online -Name "OpenSSH.Server*" | Select-Object -First 1
-if ($capacite.State -ne "Installed") { Add-WindowsCapability -Online -Name $capacite.Name | Out-Null }
+# Windows Server 2025 l'intègre ; sinon (Windows 11), paquet MSI officiel de
+# Microsoft fourni par VForge, plutôt qu'un téléchargement par Windows Update.
+if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+    Write-Output "    installation depuis le paquet MSI officiel"
+    $p = Start-Process msiexec.exe -ArgumentList '/i C:\Windows\Temp\openssh.msi /qn /norestart' -Wait -PassThru
+    if ($p.ExitCode -notin 0, 3010) { throw "Échec de l'installation d'OpenSSH (code $($p.ExitCode))." }
+}
+Remove-Item C:\Windows\Temp\openssh.msi -Force -ErrorAction SilentlyContinue
 Set-Service sshd -StartupType Automatic
 Start-Service sshd
 if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue)) {
@@ -28,46 +34,91 @@ Set-Content -Path $cles -Value $env:VFORGE_CLE_SSH -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 
 Write-Output "==> Script de premier démarrage des clones"
-New-Item -ItemType Directory -Force C:\Windows\Setup\Scripts | Out-Null
-Set-Content -Path C:\Windows\Setup\Scripts\SetupComplete.cmd -Encoding ascii -Value `
-    "powershell -NoProfile -ExecutionPolicy Bypass -File C:\VForge\premier-demarrage.ps1"
+# Tâche planifiée au démarrage (en SYSTEM) plutôt que SetupComplete.cmd, que
+# Windows 11 n'exécute pas toujours après un sysprep. Elle s'efface après usage.
 Set-Content -Path C:\VForge\premier-demarrage.ps1 -Encoding utf8 -Value @'
-# Premier démarrage d'un clone VForge (lancé par SetupComplete.cmd, en SYSTEM).
+# Premier démarrage d'un clone VForge (tâche planifiée VForgePremierDemarrage, en SYSTEM).
 # VForge peut transmettre un mot de passe et un nom par les variables VMware
 # guestinfo.vforge.mdp et guestinfo.vforge.nom ; elles sont effacées après lecture.
 $journal = "C:\VForge\premier-demarrage.log"
 $rpc = "C:\Program Files\VMware\VMware Tools\rpctool.exe"
+function Ecrire($texte) { "$(Get-Date -Format s) $texte" | Out-File $journal -Append -Encoding utf8 }
 function Lire($nom) {
     $valeur = & $rpc "info-get guestinfo.vforge.$nom" 2>$null
     if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.vforge.$nom " | Out-Null; return $valeur }
     return $null
 }
-"$(Get-Date -Format s) premier démarrage" | Out-File $journal -Append
+Ecrire "premier démarrage"
 Remove-Item C:\Windows\System32\Sysprep\vforge-unattend.xml -Force -ErrorAction SilentlyContinue
+
+# 1. Clés d'hôte SSH propres au clone (tout de suite : SSH en dépend)
 if (-not (Test-Path C:\ProgramData\ssh\ssh_host_ed25519_key)) {
+    $keygen = @("C:\Windows\System32\OpenSSH\ssh-keygen.exe", "C:\Program Files\OpenSSH\ssh-keygen.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
     Push-Location C:\ProgramData\ssh
-    & C:\Windows\System32\OpenSSH\ssh-keygen.exe -A
+    & $keygen -A
     Pop-Location
     Restart-Service sshd
-    "clés d'hôte SSH générées" | Out-File $journal -Append
+    Ecrire "clés d'hôte SSH générées"
 }
+
+# 2. Attendre la fin de la personnalisation de Windows, sinon le mot de passe
+#    posé ici serait écrasé par celui des réponses automatiques du sysprep.
+$limite = (Get-Date).AddMinutes(30)
+while ((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State).ImageState -ne "IMAGE_STATE_COMPLETE" -and (Get-Date) -lt $limite) {
+    Start-Sleep -Seconds 10
+}
+Ecrire "personnalisation de Windows terminée"
+
+# 3. Compte administrateur intégré (sysprep peut le désactiver sur Windows 11)
 $admin = (Get-LocalUser | Where-Object { $_.SID -like "S-1-5-21-*-500" }).Name
+Enable-LocalUser -Name $admin
 $mdp = Lire "mdp"
 if ($mdp) {
     Set-LocalUser -Name $admin -Password (ConvertTo-SecureString $mdp -AsPlainText -Force)
-    "mot de passe de $admin défini" | Out-File $journal -Append
+    Ecrire "mot de passe de $admin défini"
 }
+
+# 4. Nom de machine : celui transmis par VForge, sinon un nom aléatoire s'il est
+#    encore celui du modèle (Windows 11 ne le change pas toujours au sysprep).
+#    Le renommage impose un redémarrage ; la tâche se relance alors et termine.
+$nomModele = Get-Content C:\VForge\nom-modele.txt -ErrorAction SilentlyContinue
 $nom = Lire "nom"
-if ($nom) {
-    Rename-Computer -NewName $nom -Force
-    "nom défini : $nom (redémarrage)" | Out-File $journal -Append
-    shutdown /r /t 10 /c "VForge : nouveau nom de machine"
+if (-not $nom -and $env:COMPUTERNAME -eq $nomModele) {
+    $nom = "WIN-" + -join ((48..57) + (65..90) | Get-Random -Count 11 | ForEach-Object { [char]$_ })
 }
+if ($nom -and $nom -ne $env:COMPUTERNAME) {
+    Rename-Computer -NewName $nom -Force
+    Ecrire "nom défini : $nom (redémarrage)"
+    shutdown /r /t 5 /c "VForge : nouveau nom de machine"
+    exit 0
+}
+
+# 5. Fin : marqueur pour VForge, puis la tâche s'efface
+Ecrire "premier démarrage terminé ($env:COMPUTERNAME)"
+New-Item -ItemType File -Force C:\VForge\premier-demarrage.fait | Out-Null
+Unregister-ScheduledTask -TaskName VForgePremierDemarrage -Confirm:$false -ErrorAction SilentlyContinue
 '@
+$action = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\VForge\premier-demarrage.ps1"
+$declencheur = New-ScheduledTaskTrigger -AtStartup
+$compte = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
+$reglages = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -AllowStartIfOnBatteries
+Register-ScheduledTask -TaskName VForgePremierDemarrage -Action $action -Trigger $declencheur `
+    -Principal $compte -Settings $reglages -Force | Out-Null
+# La tâche ne doit pas tourner sur le modèle lui-même : elle est activée au scellement.
+Disable-ScheduledTask -TaskName VForgePremierDemarrage | Out-Null
 
 Write-Output "==> Script de scellement"
+# Nom du modèle, pour vérifier que chaque clone reçoit bien un nom à lui.
+Set-Content -Path C:\VForge\nom-modele.txt -Value $env:COMPUTERNAME -Encoding ascii
 $oobeClient = ""
+$deploiementClient = ""
 if ($env:VFORGE_CLIENT -eq "true") {
+    # Windows 11 : sysprep désactive à nouveau l'administrateur intégré ; sans compte
+    # actif, le premier démarrage du clone resterait bloqué sur la création d'un compte.
+    $deploiementClient = '<component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><RunSynchronous><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Path>powershell -NoProfile -Command "Get-LocalUser | Where-Object { `$_.SID -like ''S-1-5-21-*-500'' } | Enable-LocalUser"</Path></RunSynchronousCommand></RunSynchronous></component>'
+
     $oobeClient = "<HideLocalAccountScreen>true</HideLocalAccountScreen><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>"
 }
 $scellement = @'
@@ -99,6 +150,7 @@ $aleatoire = -join (1..32 | ForEach-Object { $alphabet | Get-Random })
 $reponses = @"
 <?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
+__SPECIALIZE_CLIENT__
   <settings pass="oobeSystem">
     <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <InputLocale>040c:0000040c</InputLocale><SystemLocale>fr-FR</SystemLocale><UILanguage>fr-FR</UILanguage><UserLocale>fr-FR</UserLocale>
@@ -124,8 +176,12 @@ if ("__CLIENT__" -eq "true" -and (Get-Command Get-AppxPackage -ErrorAction Silen
 $fichier = "C:\Windows\System32\Sysprep\vforge-unattend.xml"
 Set-Content -Path $fichier -Value $reponses -Encoding utf8
 Remove-Item C:\VForge\scellement.ps1 -Force
+Enable-ScheduledTask -TaskName VForgePremierDemarrage | Out-Null
 Etape "lancement de sysprep"
 & C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /quiet /mode:vm "/unattend:$fichier"
 '@
-Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value ($scellement -replace "__OOBE_CLIENT__", $oobeClient -replace "__CLIENT__", $env:VFORGE_CLIENT)
+# Nom de machine aléatoire pour chaque clone (Windows 11 garderait sinon celui du modèle).
+$specialize = '<settings pass="specialize">' + $deploiementClient +
+    '<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>*</ComputerName></component></settings>'
+Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value $scellement.Replace("__OOBE_CLIENT__", $oobeClient).Replace("__SPECIALIZE_CLIENT__", $specialize).Replace("__CLIENT__", "$env:VFORGE_CLIENT")
 Write-Output "==> Préparation terminée"
