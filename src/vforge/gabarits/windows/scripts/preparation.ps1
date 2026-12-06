@@ -1,7 +1,7 @@
-﻿# Préparation du modèle Windows Server 2025 VForge (lancé par Packer en WinRM).
+﻿# Préparation du modèle Windows Server 2025 VForge (lancé par VForge en SSH).
 # 1. SSH par clé (OpenSSH, intégré à Windows Server 2025)
 # 2. Script de premier démarrage des clones (lit sa configuration dans guestinfo)
-# 3. Script de scellement (lancé par Packer juste avant l'arrêt)
+# 3. Script de scellement (lancé par VForge juste avant l'arrêt)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force C:\VForge | Out-Null
 
@@ -122,7 +122,7 @@ if ($env:VFORGE_CLIENT -eq "true") {
     $oobeClient = "<HideLocalAccountScreen>true</HideLocalAccountScreen><HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>"
 }
 $scellement = @'
-# Scelle le modèle : WinRM refermé, SSH par clé seulement, puis sysprep.
+# Scelle le modèle : réglages WinRM sûrs, SSH par clé seulement, puis sysprep.
 # Le mot de passe administrateur posé par sysprep est aléatoire et jamais
 # enregistré : les clones reçoivent le leur par guestinfo, sinon seule la clé
 # SSH de VForge permet de s'y connecter.
@@ -130,10 +130,16 @@ $ErrorActionPreference = "Stop"
 function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\VForge\scellement.log -Append -Encoding utf8 }
 Etape "début du scellement"
 schtasks /delete /tn VForgeScellement /f | Out-Null
-Etape "fermeture de WinRM"
+Etape "réglages WinRM"
 Remove-NetFirewallRule -Name "VForge-WinRM-Construction" -ErrorAction SilentlyContinue
-Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
-Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false
+# WinRM n'est plus utilisé pour la construction : on s'assure seulement que ses
+# réglages restent sûrs, dans le registre (le lecteur WSMan: poserait une question
+# si le service est arrêté, ce qui bloquerait le scellement).
+$wsman = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Service"
+if (Test-Path $wsman) {
+    Set-ItemProperty -Path $wsman -Name auth_basic -Value 0 -Type DWord
+    Set-ItemProperty -Path $wsman -Name allow_unencrypted -Value 0 -Type DWord
+}
 Etape "configuration SSH"
 $config = "C:\ProgramData\ssh\sshd_config"
 $texte = Get-Content $config -Raw

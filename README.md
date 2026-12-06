@@ -37,8 +37,9 @@ python -m vforge coffre liste                        # liste les noms des secret
 python -m vforge depot telecharger debian13          # télécharge et vérifie l'ISO officiel
 python -m vforge depot enregistrer <iso Windows>     # vérifie la signature Microsoft et enregistre l'empreinte
 python -m vforge modele liste                        # modèles disponibles et versions construites
-python -m vforge modele construire debian13          # construit le modèle Debian 13 avec Packer
+python -m vforge modele construire debian13          # construit le modèle Debian 13 avec le constructeur VForge
 python -m vforge modele tester debian13              # vérifie le modèle sur un clone lié jetable
+python -m vforge modele preparer                     # construit et teste tous les modèles d'affilée (sans surveillance, bilan à la fin)
 python -m vforge modele nettoyer debian13            # aperçu des anciennes versions inutilisées (--appliquer)
 python -m vforge essais nettoyer                     # éteint et supprime les clones d'essai restants
 ```

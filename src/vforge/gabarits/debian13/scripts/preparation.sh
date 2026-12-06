@@ -1,5 +1,5 @@
 #!/bin/sh
-# Préparation du modèle Debian 13 VForge (lancé par Packer avec sudo).
+# Préparation du modèle Debian 13 VForge (lancé par VForge avec sudo).
 # 1. mises à jour  2. accès SSH par clé  3. script de scellement final
 set -eu
 export DEBIAN_FRONTEND=noninteractive
@@ -32,11 +32,11 @@ WantedBy=multi-user.target
 EOF
 systemctl enable vforge-cles-ssh.service
 
-echo "==> Script de scellement (lancé par Packer juste avant l'arrêt)"
+echo "==> Script de scellement (lancé par VForge juste avant l'arrêt)"
 cat > /usr/local/sbin/vforge-scellement <<'EOF'
 #!/bin/sh
 # Scelle le modèle : plus aucun mot de passe utilisable, identité machine vidée.
-# Lancé en dernier, car il coupe l'accès par mot de passe utilisé par Packer.
+# Lancé en dernier, car il coupe l'accès par mot de passe utilisé pour la construction.
 set -eu
 passwd -l vforge
 passwd -l root

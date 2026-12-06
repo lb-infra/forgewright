@@ -1,5 +1,5 @@
 #### Préconfiguration de l'installateur Debian 13 pour VForge.
-#### Servie par le serveur HTTP temporaire de Packer pendant la construction.
+#### Servie par le serveur web temporaire de VForge pendant la construction.
 
 # Langue, clavier, fuseau horaire
 d-i debian-installer/locale string fr_FR.UTF-8

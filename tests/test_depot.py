@@ -80,9 +80,10 @@ def test_fichier_tronque_remplace(params):
 
 def test_diagnostic_signale_les_manques(params, monkeypatch):
     monkeypatch.setattr(diagnostic.shutil, "which", lambda _: None)
+    monkeypatch.setattr(diagnostic, "VMRUN_WINDOWS", [])
     monkeypatch.setattr(diagnostic, "regle_pare_feu_presente", lambda: False)
     controles = {c.nom: c for c in diagnostic.controler(params)}
-    assert controles["Packer"].etat == diagnostic.ERREUR
+    assert controles["VMware Workstation"].etat == diagnostic.ERREUR
     assert controles["ISO debian13"].solution == "vforge depot telecharger debian13"
     assert controles["Coffre de secrets"].solution == "vforge coffre creer"
 
@@ -116,8 +117,8 @@ def test_modele_windows_trouve_son_iso(params):
     (params.iso / "winserver2025-eval-fr.iso").write_bytes(b"x")
     modele = modeles.obtenir("winserver2025-core")
     assert modeles.trouver_iso(params, modele).name == "winserver2025-eval-fr.iso"
-    assert modele.dossier_packer.name == "windows" and modele.verification == "reference"
-    assert (modele.dossier_packer / "windows.pkr.hcl").exists()
+    assert modele.dossier_gabarits.name == "windows" and modele.verification == "reference"
+    assert (modele.dossier_gabarits / "autounattend.pkrtpl").exists()
     (params.iso / "win11-enterprise-eval-26h2-fr.iso").write_bytes(b"x")
     assert modeles.trouver_iso(params, modeles.obtenir("win11")).name.startswith("win11")
 
