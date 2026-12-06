@@ -48,3 +48,4 @@ packer_cache/
 
 # Fichiers de diagnostic temporaires
 diag/
+.tests-tmp/

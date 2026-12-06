@@ -16,6 +16,8 @@ coffre_app = typer.Typer(help="Gérer le coffre de secrets chiffré.", no_args_i
 app.add_typer(coffre_app, name="coffre")
 modele_app = typer.Typer(help="Construire et lister les modèles de VM (Packer).", no_args_is_help=True)
 app.add_typer(modele_app, name="modele")
+essais_app = typer.Typer(help="Gérer les clones d'essai des tests de modèles.", no_args_is_help=True)
+app.add_typer(essais_app, name="essais")
 depot_app = typer.Typer(help="Gérer le dépôt local d'ISO.", no_args_is_help=True)
 app.add_typer(depot_app, name="depot")
 
@@ -219,6 +221,46 @@ def depot_enregistrer(fichier: str = typer.Argument(..., help="Nom de l'ISO dans
         _erreur(exc)
     journal.info("Dépôt : %s enregistré (SHA-256 %s)", iso.name, empreinte)
     typer.secho(f"{iso.name} enregistré. SHA-256 : {empreinte}", fg=typer.colors.GREEN)
+
+
+@essais_app.command("nettoyer")
+def essais_nettoyer() -> None:
+    """Éteint et supprime tous les clones d'essai restants."""
+    from vforge import sante
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    try:
+        nombre = sante.nettoyer_essais(params, journal, afficher=typer.echo)
+    except ErreurVMware as exc:
+        _erreur(exc)
+    typer.secho(f"{nombre} clone(s) d'essai supprimé(s)." if nombre else "Aucun clone d'essai.",
+                fg=typer.colors.GREEN)
+
+
+@app.command("ssh")
+def ssh_executer(
+    ip: str = typer.Argument(..., help="Adresse IP de la VM"),
+    commande: str = typer.Argument(..., help="Commande à exécuter (PowerShell sur Windows)"),
+    utilisateur: str = typer.Option("vforge", "--utilisateur", "-u", help="Compte (Administrateur sur Windows)"),
+) -> None:
+    """Exécute une commande sur une VM avec la clé SSH du coffre (diagnostic)."""
+    from vforge import sante
+    from vforge.modeles import SECRET_CLE_SSH
+
+    params, journal = _contexte()
+    try:
+        cle = Coffre(params.coffre).lire(_maitre(), SECRET_CLE_SSH)
+        client = sante.connecter(ip, cle, delai=20, utilisateur=utilisateur)
+    except (ErreurCoffre, OSError, Exception) as exc:
+        _erreur(exc)
+    try:
+        journal.info("SSH %s@%s : commande de diagnostic", utilisateur, ip)
+        code, sortie = sante.executer(client, commande)
+    finally:
+        client.close()
+    typer.echo(sortie)
+    raise typer.Exit(code=code)
 
 
 @modele_app.command("liste")

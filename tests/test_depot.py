@@ -116,5 +116,7 @@ def test_modele_windows_trouve_son_iso(params):
     (params.iso / "winserver2025-eval-fr.iso").write_bytes(b"x")
     modele = modeles.obtenir("winserver2025-core")
     assert modeles.trouver_iso(params, modele).name == "winserver2025-eval-fr.iso"
-    assert modele.dossier_packer.name == "winserver2025" and modele.verification == "reference"
-    assert (modele.dossier_packer / "winserver2025.pkr.hcl").exists()
+    assert modele.dossier_packer.name == "windows" and modele.verification == "reference"
+    assert (modele.dossier_packer / "windows.pkr.hcl").exists()
+    (params.iso / "win11-enterprise-eval-26h2-fr.iso").write_bytes(b"x")
+    assert modeles.trouver_iso(params, modeles.obtenir("win11")).name.startswith("win11")
