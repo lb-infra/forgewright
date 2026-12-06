@@ -7,10 +7,13 @@
 
 packer {
   required_version = ">= 1.11.0"
+  # Version figée : la 2.1.6 est acceptée par Smart App Control (Windows), alors
+  # qu'une version plus récente, pas encore « connue », est bloquée. À faire
+  # évoluer volontairement, après essai.
   required_plugins {
     vmware = {
       source  = "github.com/hashicorp/vmware"
-      version = "~> 1"
+      version = "= 2.1.6"
     }
   }
 }

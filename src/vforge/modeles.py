@@ -253,7 +253,13 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
         env["PKR_VAR_openssh_msi"] = preparer_openssh(params, afficher=afficher).as_posix()
     journal.info("Modèle %s : construction de la version %s depuis %s", modele.nom, version, iso.name)
     dossier = str(modele.dossier_packer)
-    for etape in (["init", dossier], ["validate", dossier], ["build", "-timestamp-ui", dossier]):
+    etapes = [["validate", dossier], ["build", "-timestamp-ui", dossier]]
+    # « packer init » seulement si le module VMware manque : sinon il cherche à chaque
+    # fois une version plus récente, que Smart App Control bloque (fichier non signé
+    # téléchargé dans Temp), et il exige Internet alors que VForge doit fonctionner hors ligne.
+    if not any(params.plugins_packer.rglob("packer-plugin-vmware_*")):
+        etapes.insert(0, ["init", dossier])
+    for etape in etapes:
         afficher(f"==> packer {etape[0]}")
         code = _executer([packer, *etape], env, journal_packer, afficher)
         if code != 0:
