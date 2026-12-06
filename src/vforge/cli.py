@@ -14,7 +14,7 @@ from vforge.topologie import charger
 app = typer.Typer(help="VForge : déploiement automatisé de labs réseau.", no_args_is_help=True)
 coffre_app = typer.Typer(help="Gérer le coffre de secrets chiffré.", no_args_is_help=True)
 app.add_typer(coffre_app, name="coffre")
-modele_app = typer.Typer(help="Construire et lister les modèles de VM (Packer).", no_args_is_help=True)
+modele_app = typer.Typer(help="Construire, tester et nettoyer les modèles de VM.", no_args_is_help=True)
 app.add_typer(modele_app, name="modele")
 essais_app = typer.Typer(help="Gérer les clones d'essai des tests de modèles.", no_args_is_help=True)
 app.add_typer(essais_app, name="essais")
@@ -174,7 +174,7 @@ def coffre_supprimer(nom: str = typer.Argument(..., help="Nom du secret")) -> No
 def diagnostic_cmd(
     corriger: bool = typer.Option(False, "--corriger", help="Appliquer les corrections automatiques sûres"),
 ) -> None:
-    """Vérifie que tout est prêt : Python, dossiers, coffre, Packer, VMware, ISO, pare-feu."""
+    """Vérifie que tout est prêt : Python, dossiers, coffre, VMware, ISO, pare-feu."""
     params, journal = _contexte()
     if corriger:
         try:
@@ -279,15 +279,18 @@ def modele_liste() -> None:
 @modele_app.command("construire")
 def modele_construire(
     nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13"),
-    afficher: bool = typer.Option(False, "--afficher", help="Ouvrir la console de la VM dans VMware pendant la construction"),
 ) -> None:
-    """Construit une nouvelle version d'un modèle avec Packer."""
+    """Construit une nouvelle version d'un modèle (installation automatique, préparation, scellement)."""
     params, journal = _contexte()
     try:
         modele = modeles.obtenir(nom)
-        dossier = modeles.construire(params, journal, modele, _maitre(), headless=not afficher, afficher=typer.echo)
+        dossier = modeles.construire(params, journal, modele, _maitre(), afficher=typer.echo)
     except (modeles.ErreurModele, ErreurCoffre, depot.ErreurDepot) as exc:
         _erreur(exc)
+    except KeyboardInterrupt:
+        typer.secho("Construction interrompue : la VM a été arrêtée et la version inachevée supprimée.",
+                    fg=typer.colors.YELLOW, err=True)
+        raise typer.Exit(code=130)
     typer.secho(f"Modèle {nom} construit : {dossier}", fg=typer.colors.GREEN, bold=True)
 
 
@@ -332,6 +335,76 @@ def modele_tester(
     if not all(r.reussi for r in resultats):
         raise typer.Exit(code=1)
     typer.secho("Modèle conforme.", fg=typer.colors.GREEN, bold=True)
+
+
+@modele_app.command("preparer")
+def modele_preparer(
+    noms: list[str] = typer.Argument(None, help="Modèles à préparer (tous si rien n'est indiqué)"),
+    tester_seulement: bool = typer.Option(False, "--tester-seulement", help="Ne pas reconstruire, tester les versions existantes"),
+) -> None:
+    """Construit puis teste un ou plusieurs modèles d'affilée : on lance, on peut partir.
+
+    Le mot de passe maître est demandé une seule fois, le PC ne se met pas en veille
+    pendant le travail, et un bilan est écrit dans C:\\VForge\\journaux à la fin.
+    Compter environ 1 h pour les quatre modèles.
+    """
+    from vforge import enchainement, sante
+
+    params, journal = _contexte()
+    try:
+        choisis = enchainement.choisir(noms or [])
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    maitre = _maitre()
+    try:
+        enchainement.verifier_maitre(params, maitre)
+    except ErreurCoffre as exc:
+        _erreur(exc)
+    typer.echo(f"C'est parti pour : {', '.join(m.nom for m in choisis)}. Tu peux faire autre chose, "
+               "le PC restera éveillé (garde-le branché).")
+    etapes, bilan = enchainement.enchainer(
+        params, journal, choisis, maitre,
+        construire=lambda m: modeles.construire(params, journal, m, maitre, afficher=typer.echo),
+        tester=lambda m: sante.tester_modele(params, journal, m, maitre, afficher=typer.echo),
+        tester_seulement=tester_seulement, afficher=typer.echo)
+    typer.echo("")
+    typer.secho("===== Bilan =====", bold=True)
+    for e in etapes:
+        typer.secho("[  ok  ] " if e.reussie else "[ À REVOIR ] ",
+                    fg=typer.colors.GREEN if e.reussie else typer.colors.RED, nl=False)
+        typer.echo(f"{e.modele:<22}construction : {e.construction:<26}test : {e.test} ({e.minutes:.0f} min)")
+    typer.echo(f"Bilan enregistré : {bilan}")
+    if not all(e.reussie for e in etapes):
+        raise typer.Exit(code=1)
+
+
+@app.command("ecran")
+def ecran() -> None:
+    """Capture l'écran des VM en cours de construction (sans interface) dans les journaux."""
+    from datetime import datetime
+
+    from vforge.vnc import ClientVNC, ErreurVNC
+
+    params = Parametres.charger()
+    trouvees = 0
+    for vmx in sorted(params.modeles.glob("*/*/*.vmx")):
+        reglages = dict(l.split(" = ", 1) for l in vmx.read_text(encoding="utf-8", errors="replace").splitlines() if " = " in l)
+        reglages = {k.strip().lower(): v.strip().strip('"') for k, v in reglages.items()}
+        if reglages.get("remotedisplay.vnc.enabled", "").upper() != "TRUE":
+            continue
+        trouvees += 1
+        destination = params.journaux / f"ecran-{vmx.parent.parent.name}-{datetime.now():%Y%m%d-%H%M%S}.png"
+        try:
+            console = ClientVNC("127.0.0.1", int(reglages["remotedisplay.vnc.port"]),
+                                reglages.get("remotedisplay.vnc.password", ""), delai=5)
+            console.capturer(destination)
+            console.fermer()
+            typer.secho(f"Capture enregistrée : {destination}", fg=typer.colors.GREEN)
+        except (ErreurVNC, OSError) as exc:
+            typer.secho(f"{vmx.parent.parent.name} : capture impossible ({exc})", fg=typer.colors.RED)
+    if not trouvees:
+        typer.echo("Aucune VM en cours de construction.")
 
 
 if __name__ == "__main__":

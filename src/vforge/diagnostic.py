@@ -19,7 +19,7 @@ from vforge.config import Parametres
 from vforge.modeles import CATALOGUE, trouver_iso, ErreurModele
 
 OK, ATTENTION, ERREUR = "ok", "attention", "erreur"
-REGLE_PARE_FEU = "VForge - Packer HTTP depuis VMnet8"
+REGLE_PARE_FEU = "VForge - Packer HTTP depuis VMnet8"  # nom historique, gardé pour les installations existantes
 CARTE_NAT = "VMware Network Adapter VMnet8"
 PORTS_PACKER = "8100-8150"
 VMRUN_WINDOWS = [
@@ -70,7 +70,7 @@ def regle_pare_feu_presente() -> bool:
 
 
 def creer_regle_pare_feu() -> None:
-    """Autorise le serveur HTTP de Packer, uniquement depuis le réseau NAT de VMware."""
+    """Autorise le serveur de préconfiguration de VForge, uniquement depuis le réseau NAT de VMware."""
     script = (
         f"$ip = (Get-NetIPAddress -InterfaceAlias '{CARTE_NAT}' -AddressFamily IPv4 -ErrorAction Stop).IPAddress; "
         "$reseau = $ip.Substring(0, $ip.LastIndexOf('.')) + '.0/24'; "
@@ -98,15 +98,15 @@ def controler(params: Parametres) -> list[Controle]:
     controles.append(Controle("Coffre de secrets", OK if coffre else ERREUR, "présent" if coffre else "absent",
                               "" if coffre else "vforge coffre creer"))
 
-    packer = shutil.which("packer")
-    controles.append(Controle("Packer", OK if packer else ERREUR,
-                              _version([packer, "version"]) if packer else "introuvable",
-                              "" if packer else "winget install Hashicorp.Packer (Windows) ou paquet packer (Linux)"))
-
     vmrun = trouver_vmrun()
     controles.append(Controle("VMware Workstation", OK if vmrun else ERREUR,
                               str(vmrun) if vmrun else "vmrun introuvable",
                               "" if vmrun else "Installer VMware Workstation Pro (gratuit)"))
+    if vmrun:
+        disques = vmrun.parent / ("vmware-vdiskmanager.exe" if os.name == "nt" else "vmware-vdiskmanager")
+        controles.append(Controle("Outil de disques VMware", OK if disques.exists() else ERREUR,
+                                  "présent" if disques.exists() else "vmware-vdiskmanager introuvable",
+                                  "" if disques.exists() else "Réparer l'installation de VMware Workstation"))
 
     for modele in CATALOGUE.values():
         try:
@@ -118,7 +118,7 @@ def controler(params: Parametres) -> list[Controle]:
 
     if os.name == "nt":
         presente = regle_pare_feu_presente()
-        controles.append(Controle("Pare-feu (Packer)", OK if presente else ERREUR,
+        controles.append(Controle("Pare-feu (préconfiguration)", OK if presente else ERREUR,
                                   "règle présente" if presente else "règle absente",
                                   "" if presente else "vforge diagnostic --corriger (PowerShell en Administrateur)"))
     return controles

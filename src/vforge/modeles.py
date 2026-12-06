@@ -1,4 +1,4 @@
-"""Construction des modèles de VM (golden images) avec Packer.
+"""Construction des modèles de VM (golden images) avec le constructeur VForge.
 
 Principes :
 - l'ISO doit être présent dans le dépôt local et son empreinte SHA-512 doit
@@ -19,7 +19,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from logging import Logger
@@ -32,7 +31,7 @@ from vforge import __version__
 from vforge.coffre import Coffre, generer_mot_de_passe
 from vforge.config import Parametres
 
-DOSSIER_PACKER = Path(__file__).parent / "packer"
+DOSSIER_GABARITS = Path(__file__).parent / "gabarits"
 SECRET_CLE_SSH = "ssh/vforge"
 FICHIER_CLE_PUBLIQUE = "vforge_ed25519.pub"
 
@@ -52,8 +51,8 @@ class Modele:
     variables: tuple[tuple[str, str], ...] = ()
 
     @property
-    def dossier_packer(self) -> Path:
-        return DOSSIER_PACKER / (self.gabarit or self.nom)
+    def dossier_gabarits(self) -> Path:
+        return DOSSIER_GABARITS / (self.gabarit or self.nom)
 
     @property
     def verification(self) -> str:
@@ -112,7 +111,7 @@ def sha512(chemin: Path) -> str:
 
 
 def verifier(params: Parametres, modele: Modele, iso: Path) -> str:
-    """Vérifie l'ISO et renvoie l'empreinte au format attendu par Packer (algo:valeur)."""
+    """Vérifie l'ISO et renvoie l'empreinte au format algo:valeur."""
     if modele.verification == "sommes":
         return "sha512:" + verifier_iso(iso)
     from vforge.depot import verifier_reference
@@ -170,13 +169,6 @@ def iso_outils_windows() -> Path:
                        "VMware Workstation : réparer ou mettre à jour l'installation de VMware Workstation.")
 
 
-def trouver_packer() -> str:
-    chemin = shutil.which("packer")
-    if not chemin:
-        raise ErreurModele("Packer est introuvable : vérifier son installation et la variable PATH.")
-    return chemin
-
-
 def versions(params: Parametres, modele: Modele) -> list[Path]:
     dossier = params.modeles / modele.nom
     if not dossier.exists():
@@ -184,51 +176,13 @@ def versions(params: Parametres, modele: Modele) -> list[Path]:
     return sorted(p for p in dossier.iterdir() if (p / "modele.json").exists())
 
 
-def environnement_packer(params: Parametres, iso: Path, empreinte: str, sortie: Path,
-                         mot_de_passe: str, cle_publique: str, headless: bool) -> dict[str, str]:
-    env = dict(os.environ)
-    env.update({
-        "PACKER_PLUGIN_PATH": str(params.plugins_packer),
-        "PACKER_CACHE_DIR": str(params.racine / "depot" / "packer-cache"),
-        "CHECKPOINT_DISABLE": "1",
-        "PKR_VAR_iso_url": iso.as_posix(),
-        "PKR_VAR_iso_checksum": empreinte if ":" in empreinte else f"sha512:{empreinte}",
-        "PKR_VAR_output_directory": sortie.as_posix(),
-        "PKR_VAR_build_password": mot_de_passe,
-        "PKR_VAR_ssh_public_key": cle_publique,
-        "PKR_VAR_headless": "true" if headless else "false",
-    })
-    return env
-
-
-def _executer(commande: list[str], env: dict[str, str], journal_packer: Path, afficher) -> int:
-    with journal_packer.open("a", encoding="utf-8") as sortie:
-        sortie.write(f"$ {' '.join(commande)}\n")
-        processus = subprocess.Popen(commande, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, encoding="utf-8", errors="replace")
-        interrompu = False
-        while True:
-            try:
-                for ligne in processus.stdout:
-                    sortie.write(ligne)
-                    sortie.flush()
-                    afficher(ligne.rstrip())
-                break
-            except KeyboardInterrupt:
-                # Ctrl+C est aussi reçu par Packer : on le laisse éteindre la VM
-                # et supprimer ses fichiers avant de rendre la main.
-                interrompu = True
-                afficher("Interruption demandée : Packer arrête la VM et nettoie, patienter...")
-        code = processus.wait()
-        if interrompu:
-            raise ErreurModele("Construction interrompue. La VM et ses fichiers ont été nettoyés par Packer.")
-        return code
-
-
 def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
-               headless: bool = True, afficher=print) -> Path:
-    """Construit une nouvelle version du modèle et renvoie son dossier."""
-    packer = trouver_packer()
+               afficher=print) -> Path:
+    """Construit une nouvelle version du modèle avec le constructeur VForge et renvoie son dossier."""
+    from vforge import constructeur
+    from vforge.vmware import VMware
+
+    vmware = VMware()
     iso = trouver_iso(params, modele)
     afficher(f"ISO : {iso.name} - vérification de l'empreinte...")
     empreinte = verifier(params, modele, iso)
@@ -236,45 +190,67 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
 
     coffre = Coffre(params.coffre)
     cle_publique = cle_publique_ssh(params, coffre, maitre)
+    cle_privee = coffre.lire(maitre, SECRET_CLE_SSH)
+    variables = dict(modele.variables)
+    msi_openssh = outils = None
+    if modele.systeme == "windows":
+        from vforge.depot import preparer_openssh
+        outils = iso_outils_windows()
+        msi_openssh = preparer_openssh(params, afficher=afficher)
 
     version = datetime.now().strftime("%Y%m%d-%H%M")
     sortie = params.modeles / modele.nom / version
     if sortie.exists():
         raise ErreurModele(f"La version {version} existe déjà : attendre une minute et relancer.")
-    params.plugins_packer.mkdir(parents=True, exist_ok=True)
     params.journaux.mkdir(parents=True, exist_ok=True)
-    journal_packer = params.journaux / f"packer-{modele.nom}-{version}.log"
+    journal_construction = params.journaux / f"construction-{modele.nom}-{version}.log"
 
-    env = environnement_packer(params, iso, empreinte, sortie, generer_mot_de_passe(24), cle_publique, headless)
-    env.update({f"PKR_VAR_{cle}": valeur for cle, valeur in modele.variables})
-    if modele.systeme == "windows":
-        from vforge.depot import preparer_openssh
-        env["PKR_VAR_tools_iso"] = iso_outils_windows().as_posix()
-        env["PKR_VAR_openssh_msi"] = preparer_openssh(params, afficher=afficher).as_posix()
+    def suivre(ligne: str) -> None:
+        horodatee = f"{datetime.now():%H:%M:%S} {ligne}"
+        afficher(horodatee)
+        with journal_construction.open("a", encoding="utf-8") as fichier:
+            fichier.write(horodatee + "\n")
+
     journal.info("Modèle %s : construction de la version %s depuis %s", modele.nom, version, iso.name)
-    dossier = str(modele.dossier_packer)
-    # La version du module VMware est figée dans les gabarits : « packer init » ne
-    # télécharge rien si elle est déjà dans le dépôt, et n'ira pas chercher une version
-    # plus récente (que Smart App Control bloquerait).
-    for etape in (["init", dossier], ["validate", dossier], ["build", "-timestamp-ui", dossier]):
-        afficher(f"==> packer {etape[0]}")
-        code = _executer([packer, *etape], env, journal_packer, afficher)
-        if code != 0:
-            journal.error("Modèle %s : échec de « packer %s » (code %d)", modele.nom, etape[0], code)
-            raise ErreurModele(f"Échec de « packer {etape[0]} ». Détails : {journal_packer}")
+    mot_de_passe = generer_mot_de_passe(24)
+    debut = datetime.now()
+    try:
+        if modele.systeme == "windows":
+            constructeur.construire_windows(sortie, iso, outils, msi_openssh, variables, mot_de_passe,
+                                            cle_publique, cle_privee, vmware, afficher=suivre)
+        else:
+            constructeur.construire_debian(sortie, iso, mot_de_passe, cle_publique, vmware, afficher=suivre)
+    except (constructeur.ErreurConstruction, KeyboardInterrupt, Exception) as exc:
+        suivre("Échec ou interruption : arrêt de la VM et suppression de la construction inachevée")
+        vmx = sortie / f"{variables.get('vm_name', modele.nom)}.vmx"
+        try:
+            if vmx in vmware.en_marche():
+                vmware.arreter(vmx, force=True)
+        except Exception:  # noqa: BLE001 - le nettoyage ne doit jamais masquer l'erreur d'origine
+            pass
+        shutil.rmtree(sortie, ignore_errors=True)
+        if isinstance(exc, KeyboardInterrupt):
+            journal.warning("Modèle %s : construction interrompue par l'utilisateur", modele.nom)
+            raise  # Ctrl+C arrête tout, y compris une série de modèles
+        journal.error("Modèle %s : échec de la construction : %s", modele.nom, exc)
+        raise ErreurModele(f"{exc} Détails : {journal_construction}") from None
 
+    duree = datetime.now() - debut
     infos = {
         "modele": modele.nom,
         "version": version,
         "date": datetime.now().isoformat(timespec="seconds"),
+        "duree_minutes": round(duree.total_seconds() / 60, 1),
         "iso": iso.name,
         "empreinte": empreinte,
         "systeme": modele.systeme,
         "utilisateur": modele.utilisateur,
+        "constructeur": "vforge",
         "vforge": __version__,
     }
     (sortie / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
-    journal.info("Modèle %s : version %s construite dans %s", modele.nom, version, sortie)
+    journal.info("Modèle %s : version %s construite en %.0f min dans %s", modele.nom, version,
+                 duree.total_seconds() / 60, sortie)
     return sortie
 
 

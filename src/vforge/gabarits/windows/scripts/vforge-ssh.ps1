@@ -1,0 +1,36 @@
+﻿# Lancé à la première ouverture de session de l'installation (FirstLogonCommands),
+# depuis le CD de configuration VForge : prépare l'accès SSH par clé qui sert
+# ensuite à toute la construction. Aucun WinRM, aucun mot de passe réseau.
+$ErrorActionPreference = "Stop"
+$ici = Split-Path -Parent $MyInvocation.MyCommand.Path
+New-Item -ItemType Directory -Force C:\VForge | Out-Null
+Start-Transcript -Path C:\VForge\vforge-ssh.log -Append | Out-Null
+
+Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+
+# Pas de mises à jour automatiques des applications du Store pendant la
+# construction : elles empêcheraient sysprep de généraliser un poste client.
+New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" -Name AutoDownload -Value 2 -Type DWord
+New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent" -Name DisableWindowsConsumerFeatures -Value 1 -Type DWord
+
+# Serveur OpenSSH : intégré à Windows Server 2025, paquet MSI officiel sinon.
+if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+    $p = Start-Process msiexec.exe -ArgumentList "/i `"$ici\openssh.msi`" /qn /norestart" -Wait -PassThru
+    if ($p.ExitCode -notin 0, 3010) { throw "Échec de l'installation d'OpenSSH (code $($p.ExitCode))." }
+}
+New-Item -ItemType Directory -Force C:\ProgramData\ssh | Out-Null
+$cles = "C:\ProgramData\ssh\administrators_authorized_keys"
+Copy-Item "$ici\vforge.pub" $cles -Force
+icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
+New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -PropertyType String -Force `
+    -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null
+if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -DisplayName "OpenSSH Server (sshd)" `
+        -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow | Out-Null
+}
+Set-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -Enabled True -Profile Any
+Set-Service sshd -StartupType Automatic
+Start-Service sshd
+Stop-Transcript | Out-Null

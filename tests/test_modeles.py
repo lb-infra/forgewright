@@ -27,9 +27,9 @@ def _iso(params, nom, contenu=b"iso de test", somme=True):
     return chemin
 
 
-def test_fichiers_packer_presents():
-    for fichier in ("debian13.pkr.hcl", "preseed.pkrtpl", "scripts/preparation.sh"):
-        assert (DEBIAN.dossier_packer / fichier).exists()
+def test_fichiers_de_gabarits_presents():
+    for fichier in ("preseed.pkrtpl", "scripts/preparation.sh"):
+        assert (DEBIAN.dossier_gabarits / fichier).exists()
 
 
 def test_modele_inconnu():
@@ -74,21 +74,6 @@ def test_cle_ssh_dans_le_coffre(params):
     assert "OPENSSH PRIVATE KEY" in coffre.lire(MAITRE, modeles.SECRET_CLE_SSH)
     assert modeles.cle_publique_ssh(params, coffre, MAITRE) == publique
     assert not list(params.coffre.glob("*ed25519")), "la clé privée ne doit pas être en clair"
-
-
-def test_mot_de_passe_hors_ligne_de_commande(params):
-    env = modeles.environnement_packer(params, params.iso / "a.iso", "abc", params.modeles / "x", "Secret!1",
-                                       "ssh-ed25519 AAAA vforge", headless=True)
-    assert env["PKR_VAR_build_password"] == "Secret!1"
-    assert env["PKR_VAR_iso_checksum"] == "sha512:abc"
-    assert env["PKR_VAR_headless"] == "true"
-    assert env["PACKER_CACHE_DIR"].startswith(str(params.racine))
-
-
-def test_packer_absent(params, monkeypatch):
-    monkeypatch.setattr(modeles.shutil, "which", lambda _: None)
-    with pytest.raises(modeles.ErreurModele, match="Packer est introuvable"):
-        modeles.construire(params, None, DEBIAN, MAITRE)
 
 
 def _version(params, nom):

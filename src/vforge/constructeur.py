@@ -1,0 +1,439 @@
+"""Constructeur de modèles VForge, sans Packer.
+
+Packer et son module VMware ne sont pas signés numériquement : sous Windows,
+Smart App Control peut les bloquer du jour au lendemain. Ce constructeur
+n'utilise que des outils signés : Python, et les outils fournis par VMware
+(vmrun, vmware-vdiskmanager).
+
+Déroulé d'une construction :
+1. création du disque (vmware-vdiskmanager) et du fichier .vmx ;
+2. démarrage sans interface, avec une console VNC locale et temporaire ;
+3. Debian : la commande d'installation est tapée au clavier virtuel, la
+   préconfiguration est servie par un petit serveur web local ;
+   Windows : les réponses automatiques sont sur un CD joint à la VM ;
+4. préparation par SSH (Debian : mot de passe de construction ; Windows : clé
+   SSH de VForge, installée dès la fin de l'installation) ;
+5. scellement, arrêt, retrait des CD et de la console VNC, compactage du disque.
+"""
+
+from __future__ import annotations
+
+import base64
+import functools
+import http.server
+import os
+import secrets
+import shlex
+import string
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import paramiko
+
+from vforge.gabarits import rendre
+from vforge.iso import creer_iso
+from vforge.vmware import VMware
+from vforge.vnc import ClientVNC
+
+DOSSIER_GABARITS = Path(__file__).parent / "gabarits"
+PORTS_HTTP = range(8100, 8151)
+
+
+class ErreurConstruction(Exception):
+    """Échec d'une étape de construction."""
+
+
+@dataclass
+class Materiel:
+    nom: str
+    systeme_invite: str
+    processeurs: int
+    memoire: int
+    disque_mo: int
+    carte_reseau: str
+
+
+# --- Outils VMware ------------------------------------------------------------
+
+def outil_vmware(nom: str, vmware: VMware) -> Path:
+    chemin = Path(vmware.vmrun).parent / (f"{nom}.exe" if os.name == "nt" else nom)
+    if not chemin.exists():
+        raise ErreurConstruction(f"Outil VMware introuvable : {chemin}")
+    return chemin
+
+
+def creer_disque(vmware: VMware, chemin: Path, taille_mo: int) -> None:
+    outil = outil_vmware("vmware-vdiskmanager", vmware)
+    resultat = subprocess.run([str(outil), "-c", "-s", f"{taille_mo}MB", "-a", "lsilogic", "-t", "0", str(chemin)],
+                              capture_output=True, text=True, timeout=120)
+    if resultat.returncode != 0:
+        raise ErreurConstruction(f"Création du disque impossible : {resultat.stdout} {resultat.stderr}".strip())
+
+
+def compacter_disque(vmware: VMware, chemin: Path) -> None:
+    outil = outil_vmware("vmware-vdiskmanager", vmware)
+    subprocess.run([str(outil), "-k", str(chemin)], capture_output=True, text=True, timeout=1800)
+
+
+def ip_hote_nat() -> str:
+    """Adresse de l'ordinateur sur le réseau NAT de VMware (VMnet8), vue par les VM."""
+    if os.name == "nt":
+        resultat = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "(Get-NetIPAddress -InterfaceAlias 'VMware Network Adapter VMnet8' -AddressFamily IPv4).IPAddress"],
+            capture_output=True, text=True, timeout=30)
+    else:
+        resultat = subprocess.run(["sh", "-c", "ip -4 -o addr show vmnet8 | awk '{print $4}' | cut -d/ -f1"],
+                                  capture_output=True, text=True, timeout=30)
+    adresse = resultat.stdout.strip().splitlines()[0] if resultat.stdout.strip() else ""
+    if not adresse:
+        raise ErreurConstruction("Réseau NAT de VMware (VMnet8) introuvable : vérifier l'installation de VMware.")
+    return adresse
+
+
+# --- Fichier .vmx -------------------------------------------------------------
+
+def texte_vmx(materiel: Materiel, cdroms: list[Path], port_vnc: int, mot_de_passe_vnc: str) -> str:
+    lignes = {
+        ".encoding": "UTF-8",
+        "config.version": "8",
+        "virtualHW.version": "19",
+        "displayName": materiel.nom,
+        "guestOS": materiel.systeme_invite,
+        "firmware": "efi",
+        "numvcpus": str(materiel.processeurs),
+        "memsize": str(materiel.memoire),
+        "nvme0.present": "TRUE",
+        "nvme0:0.present": "TRUE",
+        "nvme0:0.fileName": "disk.vmdk",
+        "sata0.present": "TRUE",
+        "ethernet0.present": "TRUE",
+        "ethernet0.connectionType": "nat",
+        "ethernet0.virtualDev": materiel.carte_reseau,
+        "ethernet0.addressType": "generated",
+        "pciBridge0.present": "TRUE",
+        "pciBridge4.present": "TRUE",
+        "pciBridge4.virtualDev": "pcieRootPort",
+        "pciBridge4.functions": "8",
+        "pciBridge5.present": "TRUE",
+        "pciBridge5.virtualDev": "pcieRootPort",
+        "pciBridge5.functions": "8",
+        "pciBridge6.present": "TRUE",
+        "pciBridge6.virtualDev": "pcieRootPort",
+        "pciBridge6.functions": "8",
+        "pciBridge7.present": "TRUE",
+        "pciBridge7.virtualDev": "pcieRootPort",
+        "pciBridge7.functions": "8",
+        "vmci0.present": "TRUE",
+        "hpet0.present": "TRUE",
+        "usb.present": "FALSE",
+        "sound.present": "FALSE",
+        "floppy0.present": "FALSE",
+        "tools.syncTime": "TRUE",
+        "RemoteDisplay.vnc.enabled": "TRUE",
+        "RemoteDisplay.vnc.ip": "127.0.0.1",
+        "RemoteDisplay.vnc.port": str(port_vnc),
+        "RemoteDisplay.vnc.password": mot_de_passe_vnc,
+    }
+    for numero, iso in enumerate(cdroms):
+        lignes[f"sata0:{numero}.present"] = "TRUE"
+        lignes[f"sata0:{numero}.deviceType"] = "cdrom-image"
+        lignes[f"sata0:{numero}.fileName"] = str(iso)
+    return "".join(f'{cle} = "{valeur}"\n' for cle, valeur in lignes.items())
+
+
+def nettoyer_vmx(vmx: Path) -> None:
+    """Après construction : plus de CD, plus de console VNC."""
+    gardees = []
+    for ligne in vmx.read_text(encoding="utf-8").splitlines():
+        cle = ligne.split("=", 1)[0].strip().lower()
+        if cle.startswith("remotedisplay.vnc") or cle.startswith("sata0:"):
+            continue
+        gardees.append(ligne)
+    vmx.write_text("\n".join(gardees) + "\n", encoding="utf-8")
+
+
+def port_libre(debut: int = 5950, fin: int = 6000) -> int:
+    import socket
+
+    for port in range(debut, fin):
+        with socket.socket() as prise:
+            if prise.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise ErreurConstruction("Aucun port libre pour la console VNC temporaire.")
+
+
+# --- Serveur web temporaire (préconfiguration Debian) ---------------------------
+
+class _Gestionnaire(http.server.BaseHTTPRequestHandler):
+    def __init__(self, *args, fichiers: dict[str, bytes], **kwargs):
+        self.fichiers = fichiers
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):  # noqa: N802 (nom imposé par http.server)
+        contenu = self.fichiers.get(self.path)
+        if contenu is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(contenu)))
+        self.end_headers()
+        self.wfile.write(contenu)
+
+    def log_message(self, *args):
+        pass
+
+
+def demarrer_serveur(ip: str, fichiers: dict[str, bytes]) -> http.server.ThreadingHTTPServer:
+    gestionnaire = functools.partial(_Gestionnaire, fichiers=fichiers)
+    for port in PORTS_HTTP:
+        try:
+            serveur = http.server.ThreadingHTTPServer((ip, port), gestionnaire)
+        except OSError:
+            continue
+        threading.Thread(target=serveur.serve_forever, daemon=True).start()
+        return serveur
+    raise ErreurConstruction("Aucun port libre entre 8100 et 8150 pour le serveur de préconfiguration.")
+
+
+# --- SSH ----------------------------------------------------------------------
+
+def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = None,
+              mot_de_passe: str | None = None, afficher=lambda _: None) -> paramiko.SSHClient:
+    import io
+
+    cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee)) if cle_privee else None
+    debut = time.monotonic()
+    limite = debut + delai
+    prochain = debut + 60
+    while True:
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        try:
+            client.connect(ip, username=utilisateur, pkey=cle, password=mot_de_passe, timeout=15,
+                           banner_timeout=15, auth_timeout=15, channel_timeout=15,
+                           look_for_keys=False, allow_agent=False)
+            return client
+        except paramiko.AuthenticationException:
+            client.close()
+            raise ErreurConstruction(f"SSH sur {ip} : identifiants refusés pour {utilisateur}") from None
+        except (paramiko.SSHException, OSError, EOFError) as exc:
+            client.close()
+            if time.monotonic() > limite:
+                raise ErreurConstruction(f"SSH sans réponse sur {ip} après {delai // 60} min ({exc})") from None
+            if time.monotonic() >= prochain:
+                afficher(f"  SSH pas encore prêt sur {ip} ({time.monotonic() - debut:.0f} s) : {exc}")
+                prochain += 60
+            time.sleep(10)
+
+
+def connecter_vm(vmware: VMware, vmx: Path, utilisateur: str, delai: int, cle_privee: str | None = None,
+                 mot_de_passe: str | None = None, afficher=print) -> tuple[str, paramiko.SSHClient]:
+    """Attend que la VM installée réponde en SSH, en relisant son adresse à chaque essai.
+
+    L'adresse change en cours de route : l'installateur obtient un premier bail DHCP,
+    puis le système installé en demande un nouveau (autre identifiant client) au redémarrage.
+    """
+    debut = time.monotonic()
+    limite = debut + delai
+    derniere = None
+    prochain = debut + 60
+    while True:
+        reste = max(60, int(limite - time.monotonic()))
+        ip = vmware.adresse_ip(vmx, delai=reste)
+        if ip != derniere:
+            afficher(f"==> Adresse de la VM : {ip}, attente de SSH")
+            derniere = ip
+        try:
+            return ip, connecter(ip, utilisateur, 20, cle_privee=cle_privee, mot_de_passe=mot_de_passe)
+        except ErreurConstruction as exc:
+            if "identifiants refusés" in str(exc) or time.monotonic() > limite:
+                raise
+            if time.monotonic() >= prochain:
+                afficher(f"  SSH pas encore prêt sur {ip} ({time.monotonic() - debut:.0f} s)")
+                prochain += 60
+
+
+def executer(client: paramiko.SSHClient, commande: str, delai: int, afficher=print) -> int:
+    """Exécute une commande en affichant sa sortie au fil de l'eau."""
+    canal = client.get_transport().open_session()
+    canal.set_combine_stderr(True)
+    canal.exec_command(commande)
+    limite = time.monotonic() + delai
+    reste = b""
+    while not canal.exit_status_ready() or canal.recv_ready():
+        if canal.recv_ready():
+            reste += canal.recv(65536)
+            *lignes, reste = reste.split(b"\n")
+            for ligne in lignes:
+                afficher("    " + ligne.decode("utf-8", errors="replace").rstrip())
+        elif time.monotonic() > limite:
+            canal.close()
+            raise ErreurConstruction(f"Commande trop longue (plus de {delai // 60} min)")
+        else:
+            time.sleep(0.2)
+    if reste.strip():
+        afficher("    " + reste.decode("utf-8", errors="replace").rstrip())
+    return canal.recv_exit_status()
+
+
+def envoyer_windows(client: paramiko.SSHClient, contenu: bytes, destination: str) -> None:
+    """Dépose un fichier sur Windows par morceaux encodés (sans dépendre de SFTP)."""
+    code = base64.b64encode(contenu).decode("ascii")
+    executer(client, f"Remove-Item '{destination}' -ErrorAction SilentlyContinue", 60, afficher=lambda _: None)
+    for debut in range(0, len(code), 6000):
+        morceau = code[debut:debut + 6000]
+        commande = (f"$o = [IO.File]::Open('{destination}', 'Append'); $b = [Convert]::FromBase64String('{morceau}'); "
+                    "$o.Write($b, 0, $b.Length); $o.Close()")
+        if executer(client, commande, 60, afficher=lambda _: None) != 0:
+            raise ErreurConstruction(f"Envoi de {destination} impossible")
+
+
+def attendre_arret(vmware: VMware, vmx: Path, delai: int) -> None:
+    limite = time.monotonic() + delai
+    while vmx in vmware.en_marche():
+        if time.monotonic() > limite:
+            raise ErreurConstruction(f"La VM ne s'est pas éteinte après {delai // 60} min")
+        time.sleep(10)
+
+
+def attendre_redemarrage(client: paramiko.SSHClient, ip: str, utilisateur: str, cle_privee: str) -> paramiko.SSHClient:
+    client.close()
+    time.sleep(45)
+    return connecter(ip, utilisateur, 1200, cle_privee=cle_privee)
+
+
+def mot_de_passe_vnc() -> str:
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8))
+
+
+# --- Constructions ----------------------------------------------------------------
+
+def _preparer(sortie: Path, materiel: Materiel, cdroms: list[Path], vmware: VMware, afficher):
+    sortie.mkdir(parents=True)
+    afficher("==> Création du disque virtuel")
+    creer_disque(vmware, sortie / "disk.vmdk", materiel.disque_mo)
+    port, secret = port_libre(), mot_de_passe_vnc()
+    vmx = sortie / f"{materiel.nom}.vmx"
+    vmx.write_text(texte_vmx(materiel, cdroms, port, secret), encoding="utf-8")
+    afficher("==> Démarrage de la VM (sans interface)")
+    vmware.demarrer(vmx)
+    return vmx, port, secret
+
+
+def _finir(vmware: VMware, vmx: Path, afficher) -> None:
+    afficher("==> Attente de l'arrêt (scellement)")
+    attendre_arret(vmware, vmx, 3600)
+    afficher("==> Retrait des CD et de la console VNC, compactage du disque")
+    nettoyer_vmx(vmx)
+    compacter_disque(vmware, vmx.parent / "disk.vmdk")
+    for inutile in ("vmware.log", f"{vmx.stem}.scoreboard", "config.iso"):
+        (vmx.parent / inutile).unlink(missing_ok=True)
+
+
+def construire_debian(sortie: Path, iso: Path, mot_de_passe: str, cle_publique: str,
+                      vmware: VMware, afficher=print) -> Path:
+    gabarits = DOSSIER_GABARITS / "debian13"
+    preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"), {"build_password": mot_de_passe})
+    ip = ip_hote_nat()
+    serveur = demarrer_serveur(ip, {"/preseed.cfg": preseed.encode("utf-8")})
+    materiel = Materiel("debian13", "debian12-64", 2, 2048, 20480, "vmxnet3")
+    try:
+        vmx, port, secret = _preparer(sortie, materiel, [iso], vmware, afficher)
+        afficher("==> Commande d'installation tapée dans la VM")
+        time.sleep(5)
+        url = f"http://{ip}:{serveur.server_port}/preseed.cfg"
+        console = ClientVNC("127.0.0.1", port, secret)
+        console.jouer([
+            ("texte", "c"), ("attente", 3),
+            ("texte", f"linux /install.amd/vmlinuz auto=true priority=critical url={url} "
+                      "locale=fr_FR.UTF-8 keymap=fr hostname=debian13 domain= interface=auto --- quiet"),
+            ("touche", "entree"),
+            ("texte", "initrd /install.amd/initrd.gz"), ("touche", "entree"),
+            ("texte", "boot"), ("touche", "entree"),
+        ])
+        console.fermer()
+        afficher("==> Installation de Debian (environ 5 minutes)")
+        ip_vm, client = connecter_vm(vmware, vmx, "vforge", 3600, mot_de_passe=mot_de_passe, afficher=afficher)
+    finally:
+        serveur.shutdown()
+    afficher(f"==> Connecté en SSH ({ip_vm}), préparation")
+    sftp = client.open_sftp()
+    sftp.put(str(gabarits / "scripts" / "preparation.sh"), "/tmp/preparation.sh")
+    sftp.close()
+    commande = f"sudo -E env SSH_PUBLIC_KEY={shlex.quote(cle_publique)} sh -eu /tmp/preparation.sh"
+    if executer(client, commande, 3600, afficher) != 0:
+        raise ErreurConstruction("Échec du script de préparation")
+    afficher("==> Scellement")
+    try:
+        client.exec_command("sudo /usr/local/sbin/vforge-scellement")
+        time.sleep(5)
+    finally:
+        client.close()
+    _finir(vmware, vmx, afficher)
+    return vmx
+
+
+def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path, variables: dict[str, str],
+                       mot_de_passe: str, cle_publique: str, cle_privee: str, vmware: VMware, afficher=print) -> Path:
+    gabarits = DOSSIER_GABARITS / "windows"
+    client_poste = variables.get("poste_client") == "true"
+    admin = variables.get("admin_user", "Administrateur")
+    reponses = rendre((gabarits / "autounattend.pkrtpl").read_text(encoding="utf-8"), {
+        "build_password": mot_de_passe, "image_index": variables["image_index"],
+        "admin_user": admin, "poste_client": client_poste})
+    sortie.mkdir(parents=True)
+    config = creer_iso(sortie / "config.iso", {
+        "autounattend.xml": reponses.encode("utf-8"),
+        "vforge-ssh.ps1": (gabarits / "scripts" / "vforge-ssh.ps1").read_bytes(),
+        "openssh.msi": msi_openssh,
+        "vforge.pub": (cle_publique + "\n").encode("ascii"),
+    }, volume="VFORGE_CONFIG")
+    materiel = Materiel(variables["vm_name"], variables["guest_os_type"], 2, 4096, 61440, "e1000e")
+    afficher("==> Création du disque virtuel")
+    creer_disque(vmware, sortie / "disk.vmdk", materiel.disque_mo)
+    port, secret = port_libre(), mot_de_passe_vnc()
+    vmx = sortie / f"{materiel.nom}.vmx"
+    vmx.write_text(texte_vmx(materiel, [iso, outils, config], port, secret), encoding="utf-8")
+    afficher("==> Démarrage de la VM (sans interface)")
+    vmware.demarrer(vmx)
+    time.sleep(2)
+    console = ClientVNC("127.0.0.1", port, secret)
+    console.jouer([("touche", "espace"), ("attente", 1)] * 5)
+    console.fermer()
+    afficher("==> Installation de Windows (10 à 20 minutes)")
+    ip_vm, client = connecter_vm(vmware, vmx, admin, 5400, cle_privee=cle_privee, afficher=afficher)
+    afficher(f"==> Connecté en SSH ({ip_vm})")
+
+    afficher("==> VMware Tools")
+    envoyer_windows(client, (gabarits / "scripts" / "outils-vmware.ps1").read_bytes(), r"C:\Windows\Temp\outils-vmware.ps1")
+    if executer(client, r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\outils-vmware.ps1",
+                1800, afficher) != 0:
+        raise ErreurConstruction("Échec de l'installation des VMware Tools")
+    executer(client, "shutdown /r /t 5", 60, afficher=lambda _: None)
+    afficher("==> Redémarrage")
+    client = attendre_redemarrage(client, ip_vm, admin, cle_privee)
+
+    afficher("==> Préparation")
+    envoyer_windows(client, (gabarits / "scripts" / "preparation.ps1").read_bytes(), r"C:\Windows\Temp\preparation.ps1")
+    environnement = (f"$env:VFORGE_ADMIN = '{admin}'; $env:VFORGE_CLE_SSH = '{cle_publique}'; "
+                     f"$env:VFORGE_CLIENT = '{'true' if client_poste else 'false'}'; ")
+    if executer(client, environnement + r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\preparation.ps1",
+                3600, afficher) != 0:
+        raise ErreurConstruction("Échec du script de préparation")
+
+    afficher("==> Scellement (sysprep)")
+    try:
+        client.exec_command(
+            "$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\VForge\\scellement.ps1'; "
+            "$p = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest; "
+            "Register-ScheduledTask -TaskName VForgeScellement -Action $a -Principal $p -Force | Out-Null; "
+            "Start-ScheduledTask -TaskName VForgeScellement")
+        time.sleep(10)
+    finally:
+        client.close()
+    _finir(vmware, vmx, afficher)
+    return vmx

@@ -94,8 +94,8 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>powershell -NoProfile -ExecutionPolicy Bypass -File A:\activer-winrm.ps1</CommandLine>
-          <Description>WinRM temporaire pour la construction du modele</Description>
+          <CommandLine>cmd /c for %i in (D E F G H I J) do @if exist %i:\vforge-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\vforge-ssh.ps1</CommandLine>
+          <Description>SSH par cle pour la construction du modele (CD de configuration VForge)</Description>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>
