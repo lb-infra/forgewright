@@ -110,6 +110,25 @@ if ($mdp) {
     Ecrire "mot de passe de $admin défini"
 }
 
+# 3 bis. Adresse IP fixe transmise par VForge (« 10.1.10.1/24 »), passerelle et DNS.
+#        Sans adresse transmise, ou avec « dhcp », la carte reste en DHCP.
+$ip = Lire "ip"
+if ($ip -and $ip -ne "dhcp") {
+    $adresse, $longueur = $ip.Split("/")
+    $carte = Get-NetAdapter -Physical | Sort-Object ifIndex | Select-Object -First 1
+    Set-NetIPInterface -InterfaceIndex $carte.ifIndex -Dhcp Disabled
+    Get-NetIPAddress -InterfaceIndex $carte.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-NetRoute -InterfaceIndex $carte.ifIndex -DestinationPrefix 0.0.0.0/0 -Confirm:$false -ErrorAction SilentlyContinue
+    $reglage = @{ InterfaceIndex = $carte.ifIndex; IPAddress = $adresse; PrefixLength = [int]$longueur }
+    $passerelle = Lire "passerelle"
+    if ($passerelle) { $reglage.DefaultGateway = $passerelle }
+    New-NetIPAddress @reglage | Out-Null
+    $dns = Lire "dns"
+    if ($dns) { Set-DnsClientServerAddress -InterfaceIndex $carte.ifIndex -ServerAddresses ($dns -split ",") }
+    Ecrire "adresse $ip, passerelle $passerelle, DNS $dns"
+}
+
 # 4. Nom de machine : celui transmis par VForge, sinon un nom aléatoire s'il est
 #    encore celui du modèle (Windows 11 ne le change pas toujours au sysprep).
 #    Le renommage impose un redémarrage ; la tâche se relance alors et termine.
@@ -128,6 +147,7 @@ if ($nom -and $nom -ne $env:COMPUTERNAME) {
 # 5. Fin : marqueur pour VForge, puis la tâche s'efface
 Ecrire "premier démarrage terminé ($env:COMPUTERNAME)"
 New-Item -ItemType File -Force C:\VForge\premier-demarrage.fait | Out-Null
+& $rpc "info-set guestinfo.vforge.etat pret" | Out-Null  # lu par VForge sur l'hôte (vmrun readVariable)
 Unregister-ScheduledTask -TaskName VForgePremierDemarrage -Confirm:$false -ErrorAction SilentlyContinue
 '@
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `

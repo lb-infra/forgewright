@@ -183,6 +183,12 @@ class _Gestionnaire(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(contenu)
 
+    def do_PUT(self):  # noqa: N802 - journal renvoyé par la VM (curl -T)
+        longueur = int(self.headers.get("Content-Length") or 0)
+        self.fichiers[self.path] = self.rfile.read(longueur)
+        self.send_response(204)
+        self.end_headers()
+
     def log_message(self, *args):
         pass
 
@@ -505,4 +511,107 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     finally:
         client.close()
     _finir(vmware, vmx, afficher)
+    return vmx
+
+
+# --- OPNsense -----------------------------------------------------------------
+#
+# L'installateur d'OPNsense est interactif : VForge le pilote au clavier par la
+# console VNC, comme une personne devant l'écran, et enregistre une capture de
+# chaque étape dans les journaux (utile si une version change ses écrans).
+# Une fois le système installé, une commande tapée dans le shell télécharge le
+# script de préparation depuis le petit serveur web de VForge ; son journal est
+# renvoyé au serveur (curl -T) puis le système s'éteint.
+
+def construire_opnsense(sortie: Path, iso: Path, mot_de_passe: str, vmware: VMware, captures: Path,
+                        afficher=print) -> Path:
+    gabarits = DOSSIER_GABARITS / "opnsense" / "scripts"
+    ip = ip_hote_nat()
+    fichiers = {"/preparation.sh": (gabarits / "preparation.sh").read_bytes(),
+                "/vforge-premier-demarrage.py": (gabarits / "vforge-premier-demarrage.py").read_bytes()}
+    serveur = demarrer_serveur(ip, fichiers)
+    url = f"http://{ip}:{serveur.server_port}"
+    # 3 Go pendant la construction : en dessous, l'installateur avertit que la copie du système
+    # peut échouer. Les clones déployés ne reçoivent que la mémoire prévue par le plan (1 Go).
+    materiel = Materiel("opnsense", "freebsd14-64", 2, 3072, 12288, "vmxnet3")
+    captures.mkdir(parents=True, exist_ok=True)
+    numero = [0]
+
+    def etape(console: ClientVNC, nom: str, actions: list, attente: float = 3) -> None:
+        console.jouer(actions)
+        time.sleep(attente)
+        numero[0] += 1
+        try:
+            console.capturer(captures / f"{numero[0]:02d}-{nom}.png")
+        except Exception:  # noqa: BLE001 - une capture manquée ne doit pas arrêter la construction
+            pass
+
+    try:
+        vmx, port, secret = _preparer(sortie, materiel, [iso], vmware, afficher)
+        afficher("==> Démarrage du système d'installation (environ 2 minutes)")
+        time.sleep(120)
+        console = ClientVNC("127.0.0.1", port, secret, intervalle=0.08)
+        etape(console, "connexion-installateur", [("texte", "installer"), ("touche", "entree"), ("attente", 2),
+                                                  ("texte", "opnsense"), ("touche", "entree")], attente=8)
+        afficher("==> Installateur : clavier, puis installation sur disque (UFS)")
+        # Écrans de l'installateur 26.7 (relevés sur les captures) :
+        # clavier -> tâche (ZFS en premier, UFS juste dessous) -> disque nda0 -> « Last Chance »
+        # avec YES déjà sélectionné.
+        # Chaque capture montre l'écran obtenu APRÈS la touche.
+        etape(console, "menu-taches", [("touche", "entree")])
+        etape(console, "liste-disques", [("touche", "bas"), ("touche", "entree")], attente=5)
+        etape(console, "derniere-chance", [("touche", "entree")], attente=5)
+        etape(console, "copie", [("touche", "entree")], attente=30)
+        afficher("==> Copie du système sur le disque (quelques minutes)")
+        for minute in range(1, 5):
+            time.sleep(60)
+            etape(console, f"copie-{minute}min", [], attente=0)
+        etape(console, "mot-de-passe-root", [("touche", "entree"), ("attente", 2),
+                                             ("texte", mot_de_passe), ("touche", "entree"), ("attente", 2),
+                                             ("texte", mot_de_passe), ("touche", "entree")], attente=5)
+        etape(console, "terminer", [("touche", "bas"), ("touche", "entree")], attente=10)
+        console.fermer()
+
+        afficher("==> Redémarrage sur le disque, sans le CD")
+        vmware.arreter(vmx, force=True)
+        nettoyer_vmx(vmx)
+        texte = vmx.read_text(encoding="utf-8")  # console VNC remise pour la suite de la préparation
+        vmx.write_text(texte + f'RemoteDisplay.vnc.enabled = "TRUE"\nRemoteDisplay.vnc.ip = "127.0.0.1"\n'
+                       f'RemoteDisplay.vnc.port = "{port}"\nRemoteDisplay.vnc.password = "{secret}"\n',
+                       encoding="utf-8")
+        vmware.demarrer(vmx)
+        time.sleep(150)
+        console = ClientVNC("127.0.0.1", port, secret, intervalle=0.08)
+        etape(console, "connexion-root", [("texte", "root"), ("touche", "entree"), ("attente", 2),
+                                          ("texte", mot_de_passe), ("touche", "entree")], attente=6)
+        etape(console, "shell", [("texte", "8"), ("touche", "entree")], attente=3)
+        afficher("==> Préparation (VMware Tools, configuration au premier démarrage)")
+        etape(console, "preparation", [
+            # Tout passe par sh -c : le shell de la console peut être csh, dont la syntaxe diffère.
+            ("texte", f"sh -c 'dhclient vmx0; fetch -o /tmp/p.sh {url}/preparation.sh && env VFORGE_URL={url} "
+                      f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
+                      "grep -q VFORGE-OK /tmp/p.log && shutdown -p now'"),
+            ("touche", "entree")], attente=10)
+        console.fermer()
+
+        limite = time.monotonic() + 1800
+        while "/journal" not in fichiers:
+            if time.monotonic() > limite:
+                raise ErreurConstruction("La préparation d'OPNsense n'a pas répondu en 30 minutes "
+                                         f"(captures dans {captures}).")
+            time.sleep(10)
+        journal = fichiers["/journal"].decode("utf-8", errors="replace")
+        for ligne in journal.splitlines():
+            afficher("    " + ligne)
+        if "VFORGE-OK" not in journal:
+            raise ErreurConstruction("Échec de la préparation d'OPNsense (journal ci-dessus).")
+    finally:
+        serveur.shutdown()
+    afficher("==> Attente de l'arrêt")
+    attendre_arret(vmware, vmx, 600)
+    afficher("==> Retrait de la console VNC, compactage du disque")
+    nettoyer_vmx(vmx)
+    compacter_disque(vmware, vmx.parent / "disk.vmdk")
+    for inutile in ("vmware.log", f"{vmx.stem}.scoreboard"):
+        (vmx.parent / inutile).unlink(missing_ok=True)
     return vmx

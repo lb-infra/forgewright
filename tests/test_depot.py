@@ -144,3 +144,33 @@ def test_openssh_telecharge_et_verifie(params):
     def hors_ligne(requete, timeout=None):
         raise OSError("pas de réseau")
     assert depot.preparer_openssh(params, afficher=lambda _: None, ouvrir=hors_ligne) == msi
+
+
+def test_opnsense_telechargement_verifie(params, monkeypatch, tmp_path):
+    import bz2, hashlib, io
+    from vforge import depot
+    contenu = b"ISO OPNSENSE " * 1000
+    compresse = bz2.compress(contenu)
+    empreinte = hashlib.sha256(compresse).hexdigest()
+    monkeypatch.setattr(depot, "EMPREINTE_OPNSENSE", empreinte)
+    sommes = f"SHA256 ({depot.IMAGE_OPNSENSE}) = {empreinte}\n".encode()
+
+    class Reponse(io.BytesIO):
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    def ouvrir(requete, timeout=60):
+        url = requete.full_url
+        return Reponse(sommes if url.endswith(".sha256") else compresse)
+
+    iso = depot.recuperer_opnsense(params, afficher=lambda _: None, ouvrir=ouvrir)
+    assert iso.read_bytes() == contenu and not (params.iso / depot.IMAGE_OPNSENSE).exists()
+    assert depot.verifier_reference(params, iso) == hashlib.sha256(contenu).hexdigest()
+
+    # Sommes du serveur différentes de l'empreinte connue : refus.
+    monkeypatch.setattr(depot, "EMPREINTE_OPNSENSE", "0" * 64)
+    iso.unlink()
+    with pytest.raises(depot.ErreurDepot, match="ne correspond pas"):
+        depot.recuperer_opnsense(params, afficher=lambda _: None, ouvrir=ouvrir)

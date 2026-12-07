@@ -118,6 +118,16 @@ class VMware:
         except ErreurVMware:
             return ""
 
+    def executer_invite(self, vmx: Path, utilisateur: str, mot_de_passe: str, programme: str,
+                        *arguments: str, delai: int = 60) -> bool:
+        """Lance un programme dans la VM (VMware Tools) ; vrai s'il se termine avec le code 0."""
+        try:
+            self._vmrun("-gu", utilisateur, "-gp", mot_de_passe, "runProgramInGuest", str(vmx),
+                        programme, *arguments, delai=delai)
+            return True
+        except ErreurVMware:
+            return False
+
     def demarrer(self, vmx: Path, interface: bool = False) -> None:
         self._vmrun("start", str(vmx), "gui" if interface else "nogui", delai=180)
 

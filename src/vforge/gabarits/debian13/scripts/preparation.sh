@@ -32,6 +32,73 @@ WantedBy=multi-user.target
 EOF
 systemctl enable vforge-cles-ssh.service
 
+echo "==> Configuration du clone au premier démarrage (nom, adresse, mot de passe)"
+# VForge transmet la configuration par les variables guestinfo des VMware Tools :
+# elle n'a pas besoin du réseau, donc elle marche aussi dans une zone isolée.
+mkdir -p /var/lib/vforge
+cat > /usr/local/sbin/vforge-premier-demarrage <<'EOF'
+#!/bin/sh
+set -u
+journal=/var/log/vforge-premier-demarrage.log
+lire() { vmware-rpctool "info-get guestinfo.vforge.$1" 2>/dev/null || true; }
+noter() { echo "$(date -Is) $*" >> "$journal"; }
+noter "premier démarrage"
+nom=$(lire nom)
+if [ -n "$nom" ]; then
+    echo "$nom" > /etc/hostname
+    hostname "$nom"
+    sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$nom/" /etc/hosts
+    noter "nom : $nom"
+fi
+ip=$(lire ip)
+if [ -n "$ip" ] && [ "$ip" != "dhcp" ]; then
+    carte=$(ls /sys/class/net | grep -v '^lo$' | head -n 1)
+    passerelle=$(lire passerelle)
+    dns=$(lire dns)
+    {
+        echo "auto lo"
+        echo "iface lo inet loopback"
+        echo ""
+        echo "allow-hotplug $carte"
+        echo "iface $carte inet static"
+        echo "    address $ip"
+        [ -n "$passerelle" ] && echo "    gateway $passerelle"
+    } > /etc/network/interfaces
+    if [ -n "$dns" ]; then
+        echo "$dns" | tr ',' '\n' | sed 's/^/nameserver /' > /etc/resolv.conf
+    fi
+    noter "adresse : $ip sur $carte, passerelle $passerelle, DNS $dns"
+fi
+mdp=$(lire mdp)
+if [ -n "$mdp" ]; then
+    # Pour la console uniquement : SSH reste réservé à la clé.
+    echo "vforge:$mdp" | chpasswd
+    vmware-rpctool "info-set guestinfo.vforge.mdp " >/dev/null 2>&1 || true
+    noter "mot de passe du compte vforge défini"
+fi
+touch /var/lib/vforge/premier-demarrage.fait
+vmware-rpctool "info-set guestinfo.vforge.etat pret" >/dev/null 2>&1 || true
+noter "terminé"
+EOF
+chmod 755 /usr/local/sbin/vforge-premier-demarrage
+cat > /etc/systemd/system/vforge-premier-demarrage.service <<'EOF'
+[Unit]
+Description=VForge - configuration du clone au premier démarrage
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target vforge-cles-ssh.service
+Wants=network-pre.target
+ConditionPathExists=!/var/lib/vforge/premier-demarrage.fait
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vforge-premier-demarrage
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable vforge-premier-demarrage.service
+
 echo "==> Script de scellement (lancé par VForge juste avant l'arrêt)"
 cat > /usr/local/sbin/vforge-scellement <<'EOF'
 #!/bin/sh

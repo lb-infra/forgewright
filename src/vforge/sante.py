@@ -190,6 +190,8 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         raise RuntimeError(f"Aucune version construite du modèle {modele.nom}.")
     version = construits[-1]
     modele_vmx = version / f"{modele.nom}.vmx"
+    if modele.systeme == "opnsense":
+        return tester_opnsense(params, journal, modele, modele_vmx, garder, afficher)
     cle_privee = Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH)
 
     vmware = VMware()
@@ -237,6 +239,42 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
             vmware.supprimer(clone_vmx, racine_autorisee=params.labs)
     reussis = sum(r.reussi for r in resultats)
     journal.info("Test du modèle %s : %d/%d contrôles réussis", modele.nom, reussis, len(resultats))
+    return resultats
+
+
+def tester_opnsense(params: Parametres, journal: Logger, modele, modele_vmx: Path, garder: bool,
+                    afficher=print) -> list[Resultat]:
+    """Pare-feu : pas de SSH ; le clone doit démarrer, faire tourner ses VMware Tools et
+    exécuter son script de premier démarrage (qui signale « pret » par guestinfo)."""
+    vmware = VMware()
+    nom = f"essai-{modele.nom}-{datetime.now():%Y%m%d-%H%M%S}"
+    clone_vmx = params.labs / "_essais" / nom / f"{nom}.vmx"
+    journal.info("Test du modèle %s avec le clone %s", modele.nom, nom)
+    vmware.assurer_instantane_base(modele_vmx)
+    vmware.cloner(modele_vmx, clone_vmx, nom)
+    afficher(f"Clone lié : {nom}")
+    resultats: list[Resultat] = []
+    try:
+        vmware.demarrer(clone_vmx)
+        afficher("Démarrage du pare-feu...")
+        debut = time.monotonic()
+        etat = ""
+        while time.monotonic() - debut < 600 and etat != "pret":
+            time.sleep(10)
+            etat = vmware.lire_variable_invite(clone_vmx, "vforge.etat")
+        resultats.append(Resultat("Premier démarrage VForge", etat == "pret",
+                                  f"signalé en {time.monotonic() - debut:.0f} s" if etat == "pret" else "aucun signal en 10 min"))
+        adresse = vmware.lire_variable_invite(clone_vmx, "ip")
+        resultats.append(Resultat("VMware Tools actifs", bool(adresse), adresse or "aucune adresse publiée"))
+        for r in resultats:
+            afficher(f"  [{'ok' if r.reussi else 'ÉCHEC'}] {r.nom} : {r.detail}")
+    finally:
+        if garder:
+            afficher(f"Clone conservé : {clone_vmx}")
+        else:
+            afficher("Suppression du clone d'essai...")
+            vmware.supprimer(clone_vmx, racine_autorisee=params.labs)
+    journal.info("Test du modèle %s : %d/%d contrôles réussis", modele.nom, sum(r.reussi for r in resultats), len(resultats))
     return resultats
 
 

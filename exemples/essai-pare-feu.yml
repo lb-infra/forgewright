@@ -1,0 +1,26 @@
+# Essai du pare-feu : trois zones cloisonnées par OPNsense, une machine témoin dans deux d'entre elles.
+# Vérification : vforge lab verifier exemples/essai-pare-feu.yml
+lab: essai-pare-feu
+profil: 16go
+mode: examen
+site:
+  id: 8                      # plan 10.8.x.x
+  domaine: essai.internal
+  netbios: ESSAI
+zones:
+  serveurs: { vlan: 10 }
+  dmz:      { vlan: 30 }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-DEB01
+    modele: debian13
+    zone: serveurs
+    ip: 1
+  - nom: SRV-WEB01
+    modele: debian13
+    zone: dmz
+    ip: 10
+  - nom: ADM-DEB01
+    modele: debian13
+    zone: admin
+    ip: 1

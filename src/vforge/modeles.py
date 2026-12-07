@@ -62,6 +62,9 @@ class Modele:
     @property
     def reglages(self) -> list[str]:
         """Réglages appliqués par VForge, à signaler à l'utilisateur (différences avec une installation standard)."""
+        if self.systeme == "opnsense":
+            return ["mot de passe root aléatoire, remplacé par celui du lab au déploiement",
+                    "zones, adresses et règles de filtrage appliquées au premier démarrage du clone"]
         communs = ["connexion SSH par clé uniquement (mots de passe refusés en SSH)"]
         if self.systeme == "windows":
             return communs + ["mise en veille et hibernation désactivées (une VM de labo ne doit pas s'endormir)"]
@@ -82,6 +85,9 @@ CATALOGUE = {
         "winserver2025-gui", "Windows Server 2025 Standard évaluation, avec expérience de bureau",
         ISO_SERVEUR_2025, systeme="windows", utilisateur="Administrateur", gabarit="windows",
         variables=(("image_index", "2"), ("vm_name", "winserver2025-gui")) + SERVEUR),
+    "opnsense": Modele(
+        "opnsense", "Pare-feu OPNsense (relie les zones du lab entre elles et à Internet)",
+        ("OPNsense-*-dvd-amd64.iso",), systeme="opnsense", utilisateur="root", gabarit="opnsense"),
     "win11": Modele(
         "win11", "Windows 11 Entreprise évaluation (lab : contrôles TPM et Secure Boot contournés)",
         ISO_WINDOWS_11, systeme="windows", utilisateur="Administrateur", gabarit="windows",
@@ -104,7 +110,8 @@ def trouver_iso(params: Parametres, modele: Modele) -> Path:
     """Renvoie l'ISO le plus récent correspondant au modèle (13.10 passe après 13.9)."""
     isos = sorted({iso for motif in modele.motifs_iso for iso in params.iso.glob(motif)}, key=_cle_version)
     if not isos:
-        conseil = (f"Le télécharger avec « vforge depot telecharger {modele.nom} »." if modele.systeme == "linux"
+        conseil = (f"Le télécharger avec « vforge depot telecharger {modele.nom} »."
+                   if modele.systeme in ("linux", "opnsense")
                    else "Le télécharger sur le Microsoft Evaluation Center, puis « vforge depot enregistrer ».")
         raise ErreurModele(f"Aucun ISO « {' ou '.join(modele.motifs_iso)} » dans {params.iso}. {conseil}")
     return isos[-1]
@@ -226,6 +233,10 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
         if modele.systeme == "windows":
             constructeur.construire_windows(sortie, iso, outils, msi_openssh, variables, mot_de_passe,
                                             cle_publique, cle_privee, vmware, afficher=suivre)
+        elif modele.systeme == "opnsense":
+            constructeur.construire_opnsense(sortie, iso, mot_de_passe, vmware,
+                                             captures=params.journaux / f"captures-opnsense-{version}",
+                                             afficher=suivre)
         else:
             constructeur.construire_debian(sortie, iso, mot_de_passe, cle_publique, vmware, afficher=suivre)
     except (constructeur.ErreurConstruction, KeyboardInterrupt, Exception) as exc:
