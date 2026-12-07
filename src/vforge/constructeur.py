@@ -230,6 +230,14 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
             time.sleep(10)
 
 
+def decoder(octets: bytes) -> str:
+    """Sortie de commande : UTF-8 (Linux), sinon page de code de la console Windows française (850)."""
+    try:
+        return octets.decode("utf-8")
+    except UnicodeDecodeError:
+        return octets.decode("cp850", errors="replace")
+
+
 def connecter_vm(vmware: VMware, vmx: Path, utilisateur: str, delai: int, cle_privee: str | None = None,
                  mot_de_passe: str | None = None, afficher=print) -> tuple[str, paramiko.SSHClient]:
     """Attend que la VM installée réponde en SSH, en relisant son adresse à chaque essai.
@@ -269,14 +277,14 @@ def executer(client: paramiko.SSHClient, commande: str, delai: int, afficher=pri
             reste += canal.recv(65536)
             *lignes, reste = reste.split(b"\n")
             for ligne in lignes:
-                afficher("    " + ligne.decode("utf-8", errors="replace").rstrip())
+                afficher("    " + decoder(ligne).rstrip())
         elif time.monotonic() > limite:
             canal.close()
             raise ErreurConstruction(f"Commande trop longue (plus de {delai // 60} min)")
         else:
             time.sleep(0.2)
     if reste.strip():
-        afficher("    " + reste.decode("utf-8", errors="replace").rstrip())
+        afficher("    " + decoder(reste).rstrip())
     return canal.recv_exit_status()
 
 
@@ -292,12 +300,23 @@ def envoyer_windows(client: paramiko.SSHClient, contenu: bytes, destination: str
             raise ErreurConstruction(f"Envoi de {destination} impossible")
 
 
+def suspendue(vmx: Path) -> bool:
+    """Vrai si la VM a été mise en pause (état mémoire enregistré) au lieu d'être éteinte."""
+    texte = vmx.read_text(encoding="utf-8", errors="replace").lower()
+    return any(l.strip().startswith("checkpoint.vmstate") and l.split("=", 1)[1].strip(' "')
+               for l in texte.splitlines() if "=" in l)
+
+
 def attendre_arret(vmware: VMware, vmx: Path, delai: int) -> None:
     limite = time.monotonic() + delai
     while vmx in vmware.en_marche():
         if time.monotonic() > limite:
             raise ErreurConstruction(f"La VM ne s'est pas éteinte après {delai // 60} min")
         time.sleep(10)
+    if suspendue(vmx):
+        raise ErreurConstruction(
+            "La VM a été suspendue au lieu de s'éteindre : le PC s'est probablement mis en veille "
+            "ou VMware a été fermé pendant la construction. Relance la construction.")
 
 
 def attendre_redemarrage(client: paramiko.SSHClient, ip: str, utilisateur: str, cle_privee: str) -> paramiko.SSHClient:

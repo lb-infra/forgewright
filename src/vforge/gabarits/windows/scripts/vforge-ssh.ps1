@@ -22,7 +22,9 @@ if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
 }
 New-Item -ItemType Directory -Force C:\ProgramData\ssh | Out-Null
 $cles = "C:\ProgramData\ssh\administrators_authorized_keys"
-Copy-Item "$ici\vforge.pub" $cles -Force
+# Contenu recopié plutôt que le fichier : un fichier copié depuis un CD garde
+# l'attribut lecture seule, ce qui bloquerait sa mise à jour ensuite.
+Set-Content -Path $cles -Value (Get-Content "$ici\vforge.pub" -Raw).Trim() -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -PropertyType String -Force `
     -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null

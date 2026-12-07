@@ -121,3 +121,20 @@ def test_connecter_vm_suit_le_changement_d_adresse(monkeypatch):
     monkeypatch.setattr(constructeur, "connecter", faux_connecter)
     assert constructeur.connecter_vm(vmware, Path("x.vmx"), "vforge", 600, mot_de_passe="p",
                                      afficher=lambda _: None) == ("10.0.0.2", "client")
+
+
+def test_decoder_sortie_windows_et_linux():
+    from vforge.constructeur import decoder
+    assert decoder("installés".encode("utf-8")) == "installés"
+    assert decoder("installés".encode("cp850")) == "installés"
+
+
+def test_vm_suspendue_detectee(tmp_path):
+    from vforge.constructeur import suspendue
+    vmx = tmp_path / "a.vmx"
+    vmx.write_text('cleanShutdown = "TRUE"\n', encoding="utf-8")
+    assert not suspendue(vmx)
+    vmx.write_text('checkpoint.vmState = "a-Snapshot1.vmsn"\n', encoding="utf-8")
+    assert suspendue(vmx)
+    vmx.write_text('checkpoint.vmState = ""\n', encoding="utf-8")
+    assert not suspendue(vmx)
