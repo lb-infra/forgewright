@@ -46,6 +46,13 @@ python -m vforge essais nettoyer                     # éteint et supprime les c
 
 Le dossier des données peut être changé avec la variable d'environnement `VFORGE_RACINE`.
 
+## Réglages appliqués aux modèles
+
+Les modèles construits par VForge diffèrent d'une installation standard sur quelques points, visibles avec `vforge modele liste` :
+
+- connexion SSH par clé uniquement ;
+- Windows : mise en veille et hibernation désactivées. Une VM de labo qui s'endort se retrouve suspendue par VMware ; c'est aussi ce qui interrompait le scellement de Windows 11.
+
 ## Sécurité
 
 - Les secrets sont stockés dans un coffre chiffré (scrypt + Fernet : AES-128-CBC et HMAC-SHA256). Le mot de passe maître (12 caractères minimum) n'est enregistré nulle part.

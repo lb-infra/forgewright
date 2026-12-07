@@ -34,6 +34,36 @@ if (Test-Path $cles) { Set-ItemProperty -Path $cles -Name IsReadOnly -Value $fal
 Set-Content -Path $cles -Value $env:VFORGE_CLE_SSH -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 
+Write-Output "==> Mise en veille désactivée"
+# Une VM de labo ne doit jamais s'endormir : sinon Windows 11 se met en veille
+# pendant le scellement (15 min d'inactivité) et VMware suspend la VM.
+powercfg /change standby-timeout-ac 0
+powercfg /change standby-timeout-dc 0
+powercfg /change hibernate-timeout-ac 0
+powercfg /change hibernate-timeout-dc 0
+powercfg /change monitor-timeout-ac 0
+powercfg /hibernate off
+
+# Fonctions utilisées par le script de scellement si sysprep refuse de généraliser à cause
+# d'une application du Store installée pour un seul utilisateur sans être provisionnée.
+# Le poste client est construit sans session interactive, ce qui évite normalement le cas.
+Set-Content -Path C:\VForge\applications.ps1 -Encoding utf8 -Value @'
+# Retire le paquet, sinon le provisionne pour tous les utilisateurs (ce que demande sysprep).
+function Regulariser([string]$nom, [scriptblock]$noter) {
+    $p = Get-AppxPackage -AllUsers | Where-Object { $_.PackageFullName -eq $nom }
+    if (-not $p) { & $noter "  $nom : absent"; return }
+    try { $p | Remove-AppxPackage -AllUsers -ErrorAction Stop; & $noter "  $nom : retiré pour tous les utilisateurs"; return }
+    catch { & $noter "  $nom : retrait global refusé ($($_.Exception.Message.Trim()))" }
+    foreach ($u in $p.PackageUserInformation) {
+        try { Remove-AppxPackage -Package $nom -User $u.UserSecurityId.Sid -ErrorAction Stop; & $noter "  $nom : retiré pour $($u.UserSecurityId.Username)" }
+        catch { & $noter "  $nom : retrait pour $($u.UserSecurityId.Username) refusé ($($_.Exception.Message.Trim()))" }
+    }
+    if (-not (Get-AppxPackage -AllUsers | Where-Object { $_.PackageFullName -eq $nom })) { return }
+    try { Add-AppxProvisionedPackage -Online -FolderPath $p.InstallLocation -SkipLicense -ErrorAction Stop | Out-Null; & $noter "  $nom : provisionné pour tous les utilisateurs" }
+    catch { & $noter "  $nom : provisionnement refusé ($($_.Exception.Message.Trim()))" }
+}
+'@
+
 Write-Output "==> Script de premier démarrage des clones"
 # Tâche planifiée au démarrage (en SYSTEM) plutôt que SetupComplete.cmd, que
 # Windows 11 n'exécute pas toujours après un sysprep. Elle s'efface après usage.
@@ -129,6 +159,13 @@ $scellement = @'
 # SSH de VForge permet de s'y connecter.
 $ErrorActionPreference = "Stop"
 function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\VForge\scellement.log -Append -Encoding utf8 }
+# Message renvoyé à VForge par les VMware Tools (lu sur l'hôte avec vmrun readVariable).
+function Signaler($texte) {
+    $outil = "C:\Program Files\VMware\VMware Tools\vmtoolsd.exe"
+    if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.vforge.scellement $texte" | Out-Null }
+}
+# Toute erreur inattendue est notée et signalée à VForge, qui arrête alors d'attendre.
+trap { Etape "erreur : $_"; Signaler "echec: $_"; break }
 Etape "début du scellement"
 schtasks /delete /tn VForgeScellement /f | Out-Null
 Etape "réglages WinRM"
@@ -172,20 +209,31 @@ __SPECIALIZE_CLIENT__
 "@
 # Poste client : sysprep refuse de généraliser si une application du Store a été
 # installée ou mise à jour pour un seul utilisateur sans être provisionnée.
-Etape "nettoyage des applications (poste client)"
-if ("__CLIENT__" -eq "true" -and (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) {
-    try {
-        $provisionnees = (Get-AppxProvisionedPackage -Online).PackageName
-        Get-AppxPackage -AllUsers | Where-Object { $_.PackageFullName -notin $provisionnees -and -not $_.IsFramework -and $_.SignatureKind -eq "Store" } |
-            ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName -AllUsers -ErrorAction SilentlyContinue }
-    } catch { }
-}
+. C:\VForge\applications.ps1
+$global:refus = ""
+$noter = { param($t) Etape $t; if ($t -match "refusé") { $global:refus = $t.Trim() } }
 $fichier = "C:\Windows\System32\Sysprep\vforge-unattend.xml"
 Set-Content -Path $fichier -Value $reponses -Encoding utf8
 Remove-Item C:\VForge\scellement.ps1 -Force
 Enable-ScheduledTask -TaskName VForgePremierDemarrage | Out-Null
-Etape "lancement de sysprep"
-& C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /quiet /mode:vm "/unattend:$fichier"
+# Sysprep éteint la VM s'il réussit. S'il rend la main, il a refusé : le plus souvent à
+# cause d'une application du Store mise à jour pour un seul utilisateur pendant la
+# construction. On retire celles qu'il désigne et on recommence (3 essais au plus).
+$erreurs = "C:\Windows\System32\Sysprep\Panther\setuperr.log"
+for ($essai = 1; $essai -le 3; $essai++) {
+    $dejaLues = if (Test-Path $erreurs) { (Get-Content $erreurs).Count } else { 0 }
+    Etape "lancement de sysprep (essai $essai)"
+    & C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /quiet /mode:vm "/unattend:$fichier"
+    Start-Sleep -Seconds 60  # en cas de succès, l'arrêt de la VM intervient pendant cette attente
+    $nouvelles = if (Test-Path $erreurs) { Get-Content $erreurs | Select-Object -Skip $dejaLues } else { @() }
+    $nouvelles | ForEach-Object { Etape "  sysprep : $_" }
+    $paquets = $nouvelles | ForEach-Object { if ($_ -match "Package (\S+) was installed for a user") { $Matches[1] } } | Sort-Object -Unique
+    if (-not $paquets) { break }
+    foreach ($paquet in $paquets) { try { Regulariser $paquet $noter } catch { Etape "  $paquet : $($_.Exception.Message)" } }
+}
+$premiere = ($nouvelles | Select-Object -First 1) -replace '.*SYSPRP\s+', ''
+Etape "échec du scellement : $premiere"
+Signaler "echec: sysprep a refuse de sceller ($premiere) - dernier refus : $global:refus"
 '@
 # Nom de machine aléatoire pour chaque clone (Windows 11 garderait sinon celui du modèle).
 $specialize = '<settings pass="specialize">' + $deploiementClient +

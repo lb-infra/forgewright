@@ -1,4 +1,5 @@
-﻿# Lancé à la première ouverture de session de l'installation (FirstLogonCommands),
+﻿# Lancé à la première ouverture de session (serveurs, FirstLogonCommands) ou par le
+# système pendant la phase specialize de l'installation (Windows 11, sans session),
 # depuis le CD de configuration VForge : prépare l'accès SSH par clé qui sert
 # ensuite à toute la construction. Aucun WinRM, aucun mot de passe réseau.
 $ErrorActionPreference = "Stop"
@@ -6,7 +7,9 @@ $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
 New-Item -ItemType Directory -Force C:\VForge | Out-Null
 Start-Transcript -Path C:\VForge\vforge-ssh.log -Append | Out-Null
 
-Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+# Peut échouer pendant l'installation (réseau pas encore identifié) : sans gravité,
+# la règle de pare-feu SSH vaut pour tous les profils.
+Get-NetConnectionProfile -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
 
 # Pas de mises à jour automatiques des applications du Store pendant la
 # construction : elles empêcheraient sysprep de généraliser un poste client.
@@ -34,5 +37,6 @@ if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction Silentl
 }
 Set-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -Enabled True -Profile Any
 Set-Service sshd -StartupType Automatic
-Start-Service sshd
+# Pendant l'installation, le service démarre au redémarrage suivant s'il ne peut pas démarrer tout de suite.
+Start-Service sshd -ErrorAction SilentlyContinue
 Stop-Transcript | Out-Null

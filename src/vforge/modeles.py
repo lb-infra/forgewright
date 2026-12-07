@@ -59,6 +59,14 @@ class Modele:
         """« sommes » : fichier de sommes officiel de l'éditeur ; « reference » : empreinte enregistrée."""
         return "sommes" if self.systeme == "linux" else "reference"
 
+    @property
+    def reglages(self) -> list[str]:
+        """Réglages appliqués par VForge, à signaler à l'utilisateur (différences avec une installation standard)."""
+        communs = ["connexion SSH par clé uniquement (mots de passe refusés en SSH)"]
+        if self.systeme == "windows":
+            return communs + ["mise en veille et hibernation désactivées (une VM de labo ne doit pas s'endormir)"]
+        return communs
+
 
 ISO_SERVEUR_2025 = ("*SERVER_EVAL_x64FRE_fr-fr*.iso", "winserver2025*.iso")
 ISO_WINDOWS_11 = ("*CLIENTENTERPRISEEVAL*fr-fr*.iso", "win11*.iso")

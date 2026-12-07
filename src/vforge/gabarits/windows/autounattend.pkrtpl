@@ -56,6 +56,11 @@
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>powershell -NoProfile -Command "Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' } | Enable-LocalUser"</Path></RunSynchronousCommand>
+        <!-- Windows 11 : SSH installé par le système pendant l'installation, sans ouvrir de
+             session. Une session interactive inscrirait des applications du Store au compte
+             administrateur (App Installer, intégré à Windows et impossible à retirer), et
+             sysprep refuserait ensuite de sceller le modèle. -->
+        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c for %i in (D E F G H I J) do @if exist %i:\vforge-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\vforge-ssh.ps1</Path></RunSynchronousCommand>
       </RunSynchronous>
     </component>
 %{ endif ~}
@@ -85,6 +90,7 @@
       <UserAccounts>
         <AdministratorPassword><Value>${build_password}</Value><PlainText>true</PlainText></AdministratorPassword>
       </UserAccounts>
+%{ if connexion_auto ~}
       <AutoLogon>
         <Enabled>true</Enabled>
         <Username>${admin_user}</Username>
@@ -98,6 +104,7 @@
           <Description>SSH par cle pour la construction du modele (CD de configuration VForge)</Description>
         </SynchronousCommand>
       </FirstLogonCommands>
+%{ endif ~}
     </component>
   </settings>
 </unattend>
