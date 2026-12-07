@@ -30,6 +30,7 @@ Write-Output "==> Clé SSH de VForge (compte $env:VFORGE_ADMIN)"
 # Les membres du groupe Administrateurs utilisent administrators_authorized_keys,
 # dont les droits doivent être limités à SYSTEM et aux administrateurs (SID).
 $cles = "C:\ProgramData\ssh\administrators_authorized_keys"
+if (Test-Path $cles) { Set-ItemProperty -Path $cles -Name IsReadOnly -Value $false }
 Set-Content -Path $cles -Value $env:VFORGE_CLE_SSH -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 

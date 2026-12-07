@@ -228,6 +228,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
                 vmware.arreter(vmx, force=True)
         except Exception:  # noqa: BLE001 - le nettoyage ne doit jamais masquer l'erreur d'origine
             pass
+        journal_vm = sortie / "vmware.log"
+        if journal_vm.exists():  # gardé pour comprendre l'échec, le reste est supprimé
+            shutil.copyfile(journal_vm, params.journaux / f"vmware-{modele.nom}-{version}.log")
         shutil.rmtree(sortie, ignore_errors=True)
         if isinstance(exc, KeyboardInterrupt):
             journal.warning("Modèle %s : construction interrompue par l'utilisateur", modele.nom)
