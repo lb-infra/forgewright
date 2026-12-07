@@ -69,6 +69,8 @@ class VMware:
 
     def _vmrun(self, *arguments: str, delai: int = 120) -> str:
         commande = [self.vmrun, "-T", "ws", *arguments]
+        # Nom de l'opération pour les messages (après les identifiants -gu/-gp éventuels).
+        operation = arguments[4] if arguments[:1] == ("-gu",) and len(arguments) > 4 else arguments[0]
         # La sortie passe par un fichier temporaire et non par un tube : au
         # démarrage, vmrun lance le processus de la VM, qui hérite des tubes et
         # les garderait ouverts, ce qui bloquerait la lecture indéfiniment.
@@ -77,11 +79,11 @@ class VMware:
                 resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, stdout=sortie_fichier,
                                           stderr=subprocess.STDOUT, timeout=delai)
             except subprocess.TimeoutExpired:
-                raise ErreurVMware(f"vmrun {arguments[0]} : pas de réponse après {delai} s") from None
+                raise ErreurVMware(f"vmrun {operation} : pas de réponse après {delai} s") from None
             sortie_fichier.seek(0)
             sortie = sortie_fichier.read().strip()
         if resultat.returncode != 0 or sortie.startswith("Error"):
-            raise ErreurVMware(f"vmrun {arguments[0]} : {sortie or 'échec'}")
+            raise ErreurVMware(f"vmrun {operation} : {sortie or 'échec'}")
         return sortie
 
     def en_marche(self) -> list[Path]:
@@ -124,6 +126,18 @@ class VMware:
         try:
             self._vmrun("-gu", utilisateur, "-gp", mot_de_passe, "runProgramInGuest", str(vmx),
                         programme, *arguments, delai=delai)
+            return True
+        except ErreurVMware:
+            return False
+
+    def copier_vers_invite(self, vmx: Path, utilisateur: str, mot_de_passe: str, source: Path, cible: str) -> None:
+        self._vmrun("-gu", utilisateur, "-gp", mot_de_passe, "CopyFileFromHostToGuest", str(vmx),
+                    str(source), cible, delai=120)
+
+    def copier_depuis_invite(self, vmx: Path, utilisateur: str, mot_de_passe: str, source: str, cible: Path) -> bool:
+        try:
+            self._vmrun("-gu", utilisateur, "-gp", mot_de_passe, "CopyFileFromGuestToHost", str(vmx),
+                        source, str(cible), delai=120)
             return True
         except ErreurVMware:
             return False
