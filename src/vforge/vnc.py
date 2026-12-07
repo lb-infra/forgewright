@@ -17,7 +17,8 @@ from pathlib import Path
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
 
-TOUCHES = {"entree": 0xFF0D, "espace": 0x0020, "tab": 0xFF09, "echap": 0xFF1B}
+TOUCHES = {"entree": 0xFF0D, "espace": 0x0020, "tab": 0xFF09, "echap": 0xFF1B,
+           "gauche": 0xFF51, "haut": 0xFF52, "droite": 0xFF53, "bas": 0xFF54}
 MAJ = 0xFFE1
 AVEC_MAJ = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:\"<>?")
 

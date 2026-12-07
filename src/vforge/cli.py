@@ -1,6 +1,7 @@
 """Ligne de commande de VForge."""
 
 from pathlib import Path
+import time
 
 import typer
 
@@ -20,6 +21,8 @@ essais_app = typer.Typer(help="Gérer les clones d'essai des tests de modèles."
 app.add_typer(essais_app, name="essais")
 depot_app = typer.Typer(help="Gérer le dépôt local d'ISO.", no_args_is_help=True)
 app.add_typer(depot_app, name="depot")
+lab_app = typer.Typer(help="Planifier, déployer et détruire des labs.", no_args_is_help=True)
+app.add_typer(lab_app, name="lab")
 
 
 def _contexte():
@@ -421,6 +424,118 @@ def ecran() -> None:
             typer.secho(f"{vmx.parent.parent.name} : capture impossible ({exc})", fg=typer.colors.RED)
     if not trouvees:
         typer.echo("Aucune VM en cours de construction.")
+
+
+@lab_app.command("plan")
+def lab_plan(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+    """Montre ce que le déploiement du lab va créer, sans rien toucher."""
+    from vforge import plan as plans
+
+    params, journal = _contexte()
+    topo, resultat = _plan_valide(fichier, params)
+    journal.info("Plan du lab %s : %d VM, %.1f Go", topo.lab, len(resultat.vms), resultat.memoire_totale / 1024)
+    for ligne in plans.decrire(resultat):
+        couleur = typer.colors.YELLOW if ligne.startswith("  !") else None
+        typer.secho(ligne, fg=couleur, bold=ligne.startswith("Lab "))
+
+
+def _plan_valide(fichier: Path, params):
+    from vforge import plan as plans
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        typer.secho(f"{len(erreurs)} erreur(s) dans {fichier.name} :", fg=typer.colors.RED, bold=True)
+        for erreur in erreurs:
+            typer.echo(f"  - {erreur}")
+        raise typer.Exit(code=1)
+    construits = {m.nom for m in modeles.CATALOGUE.values() if modeles.versions(params, m)}
+    return topo, plans.planifier(topo, construits)
+
+
+@lab_app.command("deployer")
+def lab_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+    """Crée les machines du lab (seulement celles qui manquent) et attend qu'elles soient prêtes."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    topo, plan = _plan_valide(fichier, params)
+    maitre = _maitre()
+    typer.secho(f"Déploiement du lab {plan.lab}", bold=True)
+    debut = time.monotonic()
+    try:
+        labs.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=typer.echo)
+        mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
+    except (labs.ErreurLab, ErreurVMware, ErreurCoffre) as exc:
+        _erreur(exc)
+    typer.secho(f"Lab {plan.lab} prêt en {(time.monotonic() - debut) / 60:.0f} min.", fg=typer.colors.GREEN, bold=True)
+    if topo.mode == "examen":
+        typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
+    else:
+        typer.echo(f"Mot de passe des comptes administrateur : vforge coffre lire {labs.secret_admin(plan.lab)}")
+
+
+@lab_app.command("etat")
+def lab_etat(lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-glpi")) -> None:
+    """Affiche les machines d'un lab déployé et leur état."""
+    from vforge import lab as labs
+
+    params, _ = _contexte()
+    lignes = labs.etat_lab(params, lab)
+    if not lignes:
+        typer.echo(f"Aucune machine déployée pour le lab {lab}.")
+        return
+    typer.echo(f"{'Machine':<14}{'Modèle':<22}{'Adresse prévue':<18}{'Adresse vue':<16}État")
+    for l in lignes:
+        etat = "absente (fichiers supprimés)" if not l["existe"] else ("allumée" if l["allumee"] else "éteinte")
+        if l["existe"] and l["allumee"] and not l["pret"]:
+            etat += ", premier démarrage non terminé"
+        typer.echo(f"{l['nom']:<14}{l['modele']:<22}{l['adresse']:<18}{l['vue'] or '-':<16}{etat}")
+
+
+@lab_app.command("detruire")
+def lab_detruire(
+    lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-glpi"),
+    oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+) -> None:
+    """Éteint et supprime toutes les machines d'un lab (les modèles ne sont pas touchés)."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    machines = labs.lire_etat(params, lab)["machines"]
+    if not machines and not labs.dossier_lab(params, lab).exists():
+        typer.echo(f"Aucun lab {lab} à détruire.")
+        return
+    if not oui:
+        typer.echo(f"Machines supprimées définitivement : {', '.join(machines) or 'aucune'}")
+        typer.confirm(f"Détruire le lab {lab} ?", abort=True)
+    try:
+        nombre = labs.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
+    except (ErreurVMware, ErreurCoffre) as exc:
+        _erreur(exc)
+    typer.secho(f"Lab {lab} détruit ({nombre} machine(s)).", fg=typer.colors.GREEN)
+
+
+@lab_app.command("verifier")
+def lab_verifier(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+    """Vérifie le cloisonnement : pings depuis chaque machine, comparés à la politique attendue."""
+    from vforge import lab as labs
+
+    params, journal = _contexte()
+    _, plan = _plan_valide(fichier, params)
+    maitre = _maitre()
+    typer.secho(f"Vérification du lab {plan.lab} (politique « base »)", bold=True)
+    try:
+        resultats = labs.verifier(params, plan, maitre, afficher=typer.echo)
+    except ErreurCoffre as exc:
+        _erreur(exc)
+    ecarts = [r for r in resultats if r["obtenu"] != r["attendu"]]
+    journal.info("Vérification du lab %s : %d test(s), %d écart(s)", plan.lab, len(resultats), len(ecarts))
+    if ecarts:
+        typer.secho(f"{len(ecarts)} écart(s) sur {len(resultats)} test(s).", fg=typer.colors.RED, bold=True)
+        raise typer.Exit(code=1)
+    typer.secho(f"Cloisonnement conforme : {len(resultats)} test(s) sur {len(resultats)}.", fg=typer.colors.GREEN, bold=True)
 
 
 if __name__ == "__main__":

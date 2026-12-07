@@ -97,6 +97,8 @@ def recuperer(params: Parametres, nom_modele: str, afficher=print, ouvrir=urllib
     """Télécharge l'ISO officiel le plus récent du modèle et le vérifie."""
     from vforge.modeles import sha512
 
+    if nom_modele == "opnsense":
+        return recuperer_opnsense(params, afficher=afficher, ouvrir=ouvrir)
     if nom_modele not in SOURCES:
         raise ErreurDepot(f"Pas de téléchargement automatique pour « {nom_modele} ».")
     source = SOURCES[nom_modele]
@@ -273,3 +275,83 @@ def preparer_openssh(params: Parametres, afficher=print, ouvrir=urllib.request.u
         raise ErreurDepot(f"OpenSSH : signature Microsoft absente ou invalide sur {msi.name}, fichier supprimé.")
     afficher(f"OpenSSH : {msi.name} vérifié")
     return msi
+
+
+# --- OPNsense ---------------------------------------------------------------
+#
+# L'image d'installation officielle (dvd, compressée en bzip2) est téléchargée
+# depuis le serveur du projet. Son empreinte SHA-256 est vérifiée deux fois :
+# contre le fichier de sommes publié avec la version, et contre l'empreinte
+# inscrite dans VForge, recopiée de l'annonce officielle de la version (forum
+# OPNsense). Un serveur compromis ne peut donc pas substituer une image.
+# Une fois décompressé, l'ISO est enregistré comme référence (SHA-256), comme
+# les ISO Windows, pour détecter toute modification ultérieure.
+
+VERSION_OPNSENSE = "26.7"
+BASE_OPNSENSE = f"https://pkg.opnsense.org/releases/{VERSION_OPNSENSE}/"
+IMAGE_OPNSENSE = f"OPNsense-{VERSION_OPNSENSE}-dvd-amd64.iso.bz2"
+SOMMES_OPNSENSE = f"OPNsense-{VERSION_OPNSENSE}-checksums-amd64.sha256"
+# Annonce de la version 26.7 (forum.opnsense.org, sujet 52375).
+EMPREINTE_OPNSENSE = "95cafedda6d5b22ce832e249dc2309110fbee19f813ad78cf28bb3d387186bfb"
+
+
+def lire_sommes_bsd(texte: str) -> dict[str, str]:
+    """Format BSD : « SHA256 (fichier) = empreinte »."""
+    sommes = {}
+    for ligne in texte.splitlines():
+        trouve = re.match(r"^SHA256 \((.+)\) = ([0-9a-fA-F]{64})$", ligne.strip())
+        if trouve:
+            sommes[trouve.group(1)] = trouve.group(2).lower()
+    return sommes
+
+
+def decompresser_bz2(source: Path, destination: Path, afficher=print) -> None:
+    import bz2
+
+    partiel = destination.with_name(destination.name + ".part")
+    with bz2.open(source, "rb") as entree, partiel.open("wb") as sortie:
+        ecrit = 0
+        while bloc := entree.read(TAILLE_BLOC):
+            sortie.write(bloc)
+            ecrit += len(bloc)
+            if ecrit % (256 * TAILLE_BLOC) < TAILLE_BLOC:
+                afficher(f"  {ecrit / 1024**2:.0f} Mo décompressés")
+    partiel.replace(destination)
+
+
+def recuperer_opnsense(params: Parametres, afficher=print, ouvrir=urllib.request.urlopen) -> Path:
+    import json
+
+    params.iso.mkdir(parents=True, exist_ok=True)
+    iso = params.iso / IMAGE_OPNSENSE.removesuffix(".bz2")
+    reference = _references(params).get(iso.name)
+    if iso.exists() and reference and sha256(iso) == reference["sha256"]:
+        afficher(f"{iso.name} est déjà présent et conforme.")
+        return iso
+
+    afficher(f"Lecture des sommes officielles : {BASE_OPNSENSE}{SOMMES_OPNSENSE}")
+    requete = urllib.request.Request(BASE_OPNSENSE + SOMMES_OPNSENSE, headers={"User-Agent": "VForge"})
+    with ouvrir(requete, timeout=60) as reponse:
+        sommes = lire_sommes_bsd(reponse.read().decode("utf-8"))
+    if sommes.get(IMAGE_OPNSENSE) != EMPREINTE_OPNSENSE:
+        raise ErreurDepot("Le fichier de sommes du serveur OPNsense ne correspond pas à l'empreinte connue "
+                          "de VForge : téléchargement refusé.")
+
+    compresse = params.iso / IMAGE_OPNSENSE
+    if not (compresse.exists() and sha256(compresse) == EMPREINTE_OPNSENSE):
+        afficher(f"Téléchargement de {IMAGE_OPNSENSE}")
+        telecharger(BASE_OPNSENSE + IMAGE_OPNSENSE, compresse, afficher=afficher, ouvrir=ouvrir)
+        afficher("Vérification de l'empreinte SHA-256...")
+        if sha256(compresse) != EMPREINTE_OPNSENSE:
+            compresse.unlink()
+            raise ErreurDepot(f"Empreinte incorrecte pour {IMAGE_OPNSENSE} : fichier supprimé, relancer le téléchargement.")
+    afficher("Décompression de l'image...")
+    decompresser_bz2(compresse, iso, afficher=afficher)
+    references = _references(params)
+    references[iso.name] = {"sha256": sha256(iso), "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "origine": f"{BASE_OPNSENSE}{IMAGE_OPNSENSE} (SHA-256 {EMPREINTE_OPNSENSE})"}
+    (params.iso / FICHIER_REFERENCES).write_text(json.dumps(references, indent=2, ensure_ascii=False),
+                                                 encoding="utf-8")
+    compresse.unlink()  # l'ISO suffit ; son empreinte de référence protège la suite
+    afficher(f"{iso.name} téléchargé, vérifié et prêt.")
+    return iso
