@@ -298,18 +298,32 @@ def modele_construire(
 
 @modele_app.command("nettoyer")
 def modele_nettoyer(
-    nom: str = typer.Argument(..., help="Nom du modèle, par exemple debian13"),
+    nom: str = typer.Argument(None, help="Nom du modèle (tous les modèles si rien n'est indiqué)"),
     appliquer: bool = typer.Option(False, "--appliquer", help="Supprimer vraiment (sinon simple aperçu)"),
 ) -> None:
-    """Supprime les anciennes versions d'un modèle qu'aucun clone n'utilise."""
+    """Supprime les anciennes versions des modèles qu'aucun clone n'utilise (la plus récente est gardée)."""
     params, journal = _contexte()
     try:
-        modele = modeles.obtenir(nom)
+        choisis = [modeles.obtenir(nom)] if nom else list(modeles.CATALOGUE.values())
     except modeles.ErreurModele as exc:
         _erreur(exc)
-    supprimables = modeles.nettoyer(params, journal, modele, appliquer=appliquer, afficher=typer.echo)
-    if supprimables and not appliquer:
-        typer.echo("Aperçu seulement : relancer avec --appliquer pour supprimer.")
+    total, nombre = 0, 0
+    for modele in choisis:
+        typer.secho(modele.nom, bold=True)
+        versions_a_voir = modeles.nettoyer(params, journal, modele, appliquer=False, afficher=lambda _: None)
+        taille_modele = sum(f.stat().st_size for v in versions_a_voir for f in v.rglob("*") if f.is_file())
+        modeles.nettoyer(params, journal, modele, appliquer=appliquer, afficher=typer.echo)
+        total += taille_modele
+        nombre += len(versions_a_voir)
+        if versions_a_voir:
+            typer.echo(f"  place {'libérée' if appliquer else 'récupérable'} : {taille_modele / 1024**3:.1f} Go")
+    if not nombre:
+        typer.secho("Rien à nettoyer.", fg=typer.colors.GREEN)
+    elif appliquer:
+        typer.secho(f"Nettoyage terminé : {total / 1024**3:.1f} Go libérés.", fg=typer.colors.GREEN)
+    else:
+        typer.echo(f"Total récupérable : {total / 1024**3:.1f} Go. "
+                   "Aperçu seulement : relancer avec --appliquer pour supprimer.")
 
 
 @modele_app.command("tester")
