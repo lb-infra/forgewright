@@ -111,6 +111,13 @@ class VMware:
         lignes += [f'guestinfo.{cle} = "{valeur}"' for cle, valeur in valeurs.items()]
         vmx.write_text("\n".join(lignes) + "\n", encoding="utf-8")
 
+    def lire_variable_invite(self, vmx: Path, nom: str) -> str:
+        """Variable guestinfo posée par la VM elle-même (vide si absente ou illisible)."""
+        try:
+            return self._vmrun("readVariable", str(vmx), "guestVar", nom, delai=30)
+        except ErreurVMware:
+            return ""
+
     def demarrer(self, vmx: Path, interface: bool = False) -> None:
         self._vmrun("start", str(vmx), "gui" if interface else "nogui", delai=180)
 

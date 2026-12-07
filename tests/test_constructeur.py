@@ -19,9 +19,11 @@ def test_gabarits_reels_sans_variable_restante():
     windows = (constructeur.DOSSIER_GABARITS / "windows" / "autounattend.pkrtpl").read_text(encoding="utf-8")
     for client in (True, False):
         rendu = gabarits.rendre(windows, {"build_password": "Mdp1!", "image_index": "1",
-                                          "admin_user": "Administrateur", "poste_client": client})
+                                          "admin_user": "Administrateur", "poste_client": client,
+                                          "connexion_auto": not client})
         assert "${" not in rendu and "%{" not in rendu and "vforge-ssh.ps1" in rendu
         assert ("LabConfig" in rendu) is client
+        assert ("<AutoLogon>" in rendu) is not client  # aucune session interactive sur le poste client
     debian = (constructeur.DOSSIER_GABARITS / "debian13" / "preseed.pkrtpl").read_text(encoding="utf-8")
     assert "Mdp1!" in gabarits.rendre(debian, {"build_password": "Mdp1!"})
 
@@ -138,3 +140,73 @@ def test_vm_suspendue_detectee(tmp_path):
     assert suspendue(vmx)
     vmx.write_text('checkpoint.vmState = ""\n', encoding="utf-8")
     assert not suspendue(vmx)
+
+
+def test_refus_de_cle_temporaire_tolere(monkeypatch):
+    import paramiko
+    from vforge import constructeur
+    essais = []
+
+    class FauxClient:
+        def set_missing_host_key_policy(self, _): pass
+        def close(self): pass
+        def connect(self, *a, **k):
+            essais.append(1)
+            if len(essais) < 3:  # clé pas encore en place au premier démarrage
+                raise paramiko.AuthenticationException("refusé")
+
+    monkeypatch.setattr(constructeur.paramiko, "SSHClient", FauxClient)
+    monkeypatch.setattr(constructeur.time, "sleep", lambda _: None)
+    assert isinstance(constructeur.connecter("10.0.0.1", "Administrateur", 20, mot_de_passe="x"), FauxClient)
+    assert len(essais) == 3
+
+
+def test_refus_de_cle_persistant_arrete(monkeypatch):
+    import paramiko
+    import pytest
+    from vforge import constructeur
+
+    class FauxClient:
+        def set_missing_host_key_policy(self, _): pass
+        def close(self): pass
+        def connect(self, *a, **k):
+            raise paramiko.AuthenticationException("refusé")
+
+    horloge = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(constructeur.paramiko, "SSHClient", FauxClient)
+    monkeypatch.setattr(constructeur.time, "sleep", lambda _: None)
+    monkeypatch.setattr(constructeur.time, "monotonic", lambda: next(horloge))
+    with pytest.raises(constructeur.ErreurConstruction, match="identifiants refusés"):
+        constructeur.connecter("10.0.0.1", "Administrateur", 3600, mot_de_passe="x")
+
+
+def test_echec_du_scellement_signale_par_la_vm(tmp_path, monkeypatch):
+    from unittest import mock
+    import pytest
+    from vforge import constructeur
+    vmx = tmp_path / "w.vmx"
+    vmx.write_text("", encoding="utf-8")
+    vmware = mock.Mock()
+    vmware.en_marche.return_value = [vmx]
+    vmware.lire_variable_invite.return_value = "echec: sysprep a refuse de sceller (Package X)"
+    monkeypatch.setattr(constructeur.time, "sleep", lambda _: None)
+    with pytest.raises(constructeur.ErreurConstruction, match="sysprep a refuse"):
+        constructeur.attendre_arret(vmware, vmx, 3600, surveiller_scellement=True)
+
+
+def test_attendre_windows_pret_survit_a_une_coupure(monkeypatch):
+    from pathlib import Path
+    from unittest import mock
+    import paramiko
+    from vforge import constructeur
+    clients = [mock.Mock(), mock.Mock(), mock.Mock()]
+    monkeypatch.setattr(constructeur, "connecter_vm",
+                        mock.Mock(side_effect=[("10.0.0.5", c) for c in clients]))
+    # 1er essai : coupure (redémarrage de fin d'OOBE) ; 2e : installation pas finie ; 3e : prêt.
+    monkeypatch.setattr(constructeur, "executer",
+                        mock.Mock(side_effect=[paramiko.SSHException("coupé"), 1, 0]))
+    monkeypatch.setattr(constructeur.time, "sleep", lambda _: None)
+    ip, client = constructeur.attendre_windows_pret(mock.Mock(), Path("w.vmx"), "Administrateur", "cle",
+                                                     3600, afficher=lambda _: None)
+    assert (ip, client) == ("10.0.0.5", clients[2])
+    clients[0].close.assert_called_once()

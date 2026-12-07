@@ -201,6 +201,9 @@ def demarrer_serveur(ip: str, fichiers: dict[str, bytes]) -> http.server.Threadi
 
 # --- SSH ----------------------------------------------------------------------
 
+DELAI_REFUS_SSH = 300  # durée pendant laquelle un refus d'identifiants est considéré comme temporaire
+
+
 def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = None,
               mot_de_passe: str | None = None, afficher=lambda _: None) -> paramiko.SSHClient:
     import io
@@ -209,6 +212,7 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
     debut = time.monotonic()
     limite = debut + delai
     prochain = debut + 60
+    refus_depuis = None
     while True:
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -218,8 +222,16 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
                            look_for_keys=False, allow_agent=False)
             return client
         except paramiko.AuthenticationException:
+            # Refus temporaire possible : au premier démarrage de Windows, le serveur SSH
+            # démarre quelques instants avant que la clé de VForge soit en place.
             client.close()
-            raise ErreurConstruction(f"SSH sur {ip} : identifiants refusés pour {utilisateur}") from None
+            refus_depuis = refus_depuis or time.monotonic()
+            if time.monotonic() - refus_depuis > DELAI_REFUS_SSH:
+                raise ErreurConstruction(
+                    f"SSH sur {ip} : identifiants refusés pour {utilisateur} depuis "
+                    f"{DELAI_REFUS_SSH // 60} min") from None
+            time.sleep(10)
+            continue
         except (paramiko.SSHException, OSError, EOFError) as exc:
             client.close()
             if time.monotonic() > limite:
@@ -265,6 +277,37 @@ def connecter_vm(vmware: VMware, vmx: Path, utilisateur: str, delai: int, cle_pr
                 prochain += 60
 
 
+COMMANDE_WINDOWS_PRET = (
+    "if ((Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State').ImageState "
+    "-eq 'IMAGE_STATE_COMPLETE') { exit 0 } else { exit 1 }")
+
+
+def attendre_windows_pret(vmware: VMware, vmx: Path, admin: str, cle_privee: str, delai: int,
+                          afficher=print) -> tuple[str, paramiko.SSHClient]:
+    """Attend que Windows ait vraiment fini de s'installer, pas seulement que SSH réponde.
+
+    SSH est installé pendant l'installation (phase specialize) : il peut répondre alors que
+    l'OOBE n'est pas finie et que Windows va encore redémarrer, ce qui couperait la connexion.
+    """
+    limite = time.monotonic() + delai
+    annonce = False
+    while True:
+        reste = max(60, int(limite - time.monotonic()))
+        ip, client = connecter_vm(vmware, vmx, admin, reste, cle_privee=cle_privee, afficher=afficher)
+        try:
+            if executer(client, COMMANDE_WINDOWS_PRET, 60, afficher=lambda _: None) == 0:
+                return ip, client
+            if not annonce:
+                afficher("  SSH répond, Windows finit son installation")
+                annonce = True
+        except (paramiko.SSHException, OSError, EOFError, ErreurConstruction):
+            afficher("  connexion coupée (Windows redémarre), nouvelle tentative")
+        client.close()
+        if time.monotonic() > limite:
+            raise ErreurConstruction(f"Windows n'a pas fini de s'installer après {delai // 60} min")
+        time.sleep(20)
+
+
 def executer(client: paramiko.SSHClient, commande: str, delai: int, afficher=print) -> int:
     """Exécute une commande en affichant sa sortie au fil de l'eau."""
     canal = client.get_transport().open_session()
@@ -307,11 +350,16 @@ def suspendue(vmx: Path) -> bool:
                for l in texte.splitlines() if "=" in l)
 
 
-def attendre_arret(vmware: VMware, vmx: Path, delai: int) -> None:
+def attendre_arret(vmware: VMware, vmx: Path, delai: int, surveiller_scellement: bool = False) -> None:
     limite = time.monotonic() + delai
     while vmx in vmware.en_marche():
         if time.monotonic() > limite:
             raise ErreurConstruction(f"La VM ne s'est pas éteinte après {delai // 60} min")
+        if surveiller_scellement:
+            # Le script de scellement signale lui-même un échec (sysprep refusé...) : inutile d'attendre.
+            etat = vmware.lire_variable_invite(vmx, "vforge.scellement")
+            if etat.startswith("echec"):
+                raise ErreurConstruction(f"Le scellement a échoué dans la VM : {etat[6:].strip()}")
         time.sleep(10)
     if suspendue(vmx):
         raise ErreurConstruction(
@@ -345,7 +393,7 @@ def _preparer(sortie: Path, materiel: Materiel, cdroms: list[Path], vmware: VMwa
 
 def _finir(vmware: VMware, vmx: Path, afficher) -> None:
     afficher("==> Attente de l'arrêt (scellement)")
-    attendre_arret(vmware, vmx, 3600)
+    attendre_arret(vmware, vmx, 3600, surveiller_scellement=True)
     afficher("==> Retrait des CD et de la console VNC, compactage du disque")
     nettoyer_vmx(vmx)
     compacter_disque(vmware, vmx.parent / "disk.vmdk")
@@ -403,7 +451,9 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     admin = variables.get("admin_user", "Administrateur")
     reponses = rendre((gabarits / "autounattend.pkrtpl").read_text(encoding="utf-8"), {
         "build_password": mot_de_passe, "image_index": variables["image_index"],
-        "admin_user": admin, "poste_client": client_poste})
+        "admin_user": admin, "poste_client": client_poste,
+        # Serveurs : session automatique puis FirstLogonCommands ; poste client : aucune session (voir le gabarit).
+        "connexion_auto": not client_poste})
     sortie.mkdir(parents=True)
     config = creer_iso(sortie / "config.iso", {
         "autounattend.xml": reponses.encode("utf-8"),
@@ -424,8 +474,8 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     console.jouer([("touche", "espace"), ("attente", 1)] * 5)
     console.fermer()
     afficher("==> Installation de Windows (10 à 20 minutes)")
-    ip_vm, client = connecter_vm(vmware, vmx, admin, 5400, cle_privee=cle_privee, afficher=afficher)
-    afficher(f"==> Connecté en SSH ({ip_vm})")
+    ip_vm, client = attendre_windows_pret(vmware, vmx, admin, cle_privee, 5400, afficher)
+    afficher(f"==> Connecté en SSH ({ip_vm}), installation de Windows terminée")
 
     afficher("==> VMware Tools")
     envoyer_windows(client, (gabarits / "scripts" / "outils-vmware.ps1").read_bytes(), r"C:\Windows\Temp\outils-vmware.ps1")

@@ -269,6 +269,8 @@ def modele_liste() -> None:
     params = Parametres.charger()
     for modele in modeles.CATALOGUE.values():
         typer.secho(f"{modele.nom} - {modele.description}", bold=True)
+        for reglage in modele.reglages:
+            typer.echo(f"  réglage : {reglage}")
         construites = modeles.versions(params, modele)
         for dossier in construites:
             typer.echo(f"  version {dossier.name}")
