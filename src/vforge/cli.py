@@ -439,6 +439,20 @@ def lab_plan(fichier: Path = typer.Argument(..., exists=True, readable=True, hel
         typer.secho(ligne, fg=couleur, bold=ligne.startswith("Lab "))
 
 
+def _suivi(params, nom: str):
+    """Affichage à l'écran doublé d'un journal horodaté dans C:\\VForge\\journaux (lisible à distance)."""
+    from datetime import datetime
+
+    params.journaux.mkdir(parents=True, exist_ok=True)
+    chemin = params.journaux / f"{nom}-{datetime.now():%Y%m%d-%H%M}.log"
+
+    def afficher(ligne: str) -> None:
+        typer.echo(ligne)
+        with chemin.open("a", encoding="utf-8") as fichier:
+            fichier.write(f"{datetime.now():%H:%M:%S} {ligne}\n")
+    return afficher
+
+
 def _plan_valide(fichier: Path, params):
     from vforge import plan as plans
 
@@ -462,13 +476,15 @@ def lab_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True,
     topo, plan = _plan_valide(fichier, params)
     maitre = _maitre()
     typer.secho(f"Déploiement du lab {plan.lab}", bold=True)
+    suivre = _suivi(params, f"deploiement-{plan.lab}")
     debut = time.monotonic()
     try:
-        labs.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=typer.echo)
+        labs.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
         mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
     except (labs.ErreurLab, ErreurVMware, ErreurCoffre) as exc:
+        suivre(f"ÉCHEC : {exc}")
         _erreur(exc)
-    typer.secho(f"Lab {plan.lab} prêt en {(time.monotonic() - debut) / 60:.0f} min.", fg=typer.colors.GREEN, bold=True)
+    suivre(f"Lab {plan.lab} prêt en {(time.monotonic() - debut) / 60:.0f} min.")
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
     else:
@@ -527,7 +543,7 @@ def lab_verifier(fichier: Path = typer.Argument(..., exists=True, readable=True,
     maitre = _maitre()
     typer.secho(f"Vérification du lab {plan.lab} (politique « base »)", bold=True)
     try:
-        resultats = labs.verifier(params, plan, maitre, afficher=typer.echo)
+        resultats = labs.verifier(params, plan, maitre, afficher=_suivi(params, f"verification-{plan.lab}"))
     except ErreurCoffre as exc:
         _erreur(exc)
     ecarts = [r for r in resultats if r["obtenu"] != r["attendu"]]

@@ -29,7 +29,7 @@ def charger(tmp_path, valeurs, monkeypatch):
 def test_configuration_du_pare_feu(tmp_path, monkeypatch):
     valeurs = {"cartes": "00:50:56:00:00:01=wan=dhcp;00:50:56:00:00:02=serveurs=10.1.10.254/24;"
                          "00:50:56:00:00:03=clients=10.1.20.254/24;00:50:56:00:00:04=admin=10.1.99.254/24",
-               "lan": "admin", "nom": "FW-01", "domaine": "vertex.internal"}
+               "lan": "admin", "nom": "FW-01", "domaine": "vertex.internal", "relais": "clients=10.1.10.1"}
     module, config, signaux = charger(tmp_path, valeurs, monkeypatch)
     module.main()
     racine = ET.parse(config).getroot()
@@ -47,6 +47,13 @@ def test_configuration_du_pare_feu(tmp_path, monkeypatch):
     assert regles["VForge : admin, DNS de la passerelle"].findtext("destination/port") == "53"
     assert regles["VForge : administration vers toutes les zones"].find("destination/any") is not None
     assert racine.findtext("system/hostname") == "fw-01" and signaux == ["pret"]
+    # Relais DHCP de la zone clients vers le contrôleur, et réponse autorisée côté serveurs.
+    relais = racine.find("OPNsense/DHCRelay")
+    destination = relais.find("destinations")
+    assert destination.findtext("server") == "10.1.10.1"
+    assert relais.findtext("relays/interface") == "opt2" and relais.findtext("relays/destination") == destination.get("uuid")
+    reponse = next(r for r in racine.find("filter").findall("rule") if "DHCP" in (r.findtext("descr") or ""))
+    assert reponse.findtext("interface") == "opt1" and reponse.findtext("destination/port") == "67"
 
 
 def test_modele_sans_configuration_garde_l_usine(tmp_path, monkeypatch):

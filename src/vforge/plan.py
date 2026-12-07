@@ -62,6 +62,11 @@ class Plan:
     vms: list[VMPlanifiee]
     avertissements: list[str]
     domaine: str = ""
+    netbios: str = ""
+    # Serveur DHCP -> étendues (zone, réseau, début, fin, passerelle)
+    etendues: dict[str, list[tuple[str, str, str, str, str]]] = field(default_factory=dict)
+    # Zone sans serveur DHCP local -> adresse du serveur (relais sur le pare-feu)
+    relais: dict[str, str] = field(default_factory=dict)
 
     @property
     def memoire_totale(self) -> int:
@@ -114,7 +119,19 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
             dns="" if m.ip == "dhcp" else dns,
             roles=list(m.roles), services=_services(m), domaine=m.domaine))
 
-    plan = Plan(topo.lab, profil, segments, vms, avertissements, domaine=topo.site.domaine)
+    plan = Plan(topo.lab, profil, segments, vms, avertissements, domaine=topo.site.domaine,
+                netbios=topo.site.netbios)
+    machines = {m.nom.upper(): m for m in topo.machines}
+    for nom_zone, zone in topo.zones.items():
+        if zone.dhcp is None:
+            continue
+        serveur = machines[zone.dhcp.serveur.upper()]
+        debut, fin = zone.dhcp.plage
+        plan.etendues.setdefault(serveur.nom, []).append(
+            (nom_zone, f"{reseau(nom_zone)}.0", f"{reseau(nom_zone)}.{debut}", f"{reseau(nom_zone)}.{fin}",
+             f"{reseau(nom_zone)}.{PASSERELLE}"))
+        if serveur.zone != nom_zone and serveur.ip != "dhcp":
+            plan.relais[nom_zone] = topo.adresse(serveur)
 
     budget = MEMOIRE_HOTE[profil] - RESERVE_HOTE[profil]
     if plan.memoire_totale > budget:

@@ -84,14 +84,16 @@ def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") ->
     return reglages
 
 
-def guestinfo_vm(vm: VMPlanifiee, mot_de_passe: str, lab: str = "", domaine: str = "") -> dict[str, str]:
+def guestinfo_vm(vm: VMPlanifiee, mot_de_passe: str, lab: str = "", domaine: str = "",
+                 relais: dict[str, str] | None = None) -> dict[str, str]:
     if vm.modele == "opnsense":
         cartes = ";".join(f"{adresse_mac(lab, vm.nom, i)}={c.zone}={c.adresse}"
                           for i, c in enumerate(vm.cartes))
         zones = [c.zone for c in vm.cartes if c.zone != "wan"]
         return {"vforge.cartes": cartes, "vforge.lan": "admin" if "admin" in zones else zones[0],
                 "vforge.nom": vm.nom, "vforge.domaine": domaine, "vforge.mdp": mot_de_passe,
-                "vforge.regles": next((r.removeprefix("regles-") for r in vm.roles if r.startswith("regles-")), "base")}
+                "vforge.regles": next((r.removeprefix("regles-") for r in vm.roles if r.startswith("regles-")), "base"),
+                "vforge.relais": ";".join(f"{zone}={serveur}" for zone, serveur in (relais or {}).items())}
     valeurs = {"vforge.nom": vm.nom, "vforge.ip": vm.cartes[0].adresse, "vforge.mdp": mot_de_passe}
     if vm.passerelle:
         valeurs["vforge.passerelle"] = vm.passerelle
@@ -156,7 +158,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         vmware.assurer_instantane_base(modele_vmx)
         vmware.cloner(modele_vmx, clone_vmx, f"{plan.lab}-{vm.nom}")
         regler_vmx(clone_vmx, reglages_vm(vm, segments_ids, plan.lab))
-        vmware.definir_guestinfo(clone_vmx, guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine))
+        vmware.definir_guestinfo(clone_vmx, guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais))
         etat["machines"][vm.nom] = {
             "vmx": str(clone_vmx), "modele": vm.modele, "version": construites[-1].name,
             "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau,
@@ -172,6 +174,15 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
 
     attendre_prets(vmware, etat, a_demarrer, afficher)
     ecrire_etat(params, etat)
+
+    from vforge import roles
+    if any(vm.roles or vm.domaine for vm in plan.vms if vm.modele != "opnsense"):
+        afficher("Rôles et services :")
+        try:
+            roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, vmware=vmware,
+                            afficher=afficher, enregistrer=lambda: ecrire_etat(params, etat))
+        except roles.ErreurRole as exc:
+            raise ErreurLab(f"{exc} Relancer « vforge lab deployer » reprend là où ça s'est arrêté.") from None
     return etat
 
 

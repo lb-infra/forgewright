@@ -41,6 +41,15 @@ class FausseVMware:
     def supprimer(self, vmx, racine_autorisee=None):
         self.supprimees.append(vmx)
 
+    def executer_invite(self, *a, **k):
+        return True
+
+    def copier_vers_invite(self, *a):
+        pass
+
+    def copier_depuis_invite(self, *a):
+        return False
+
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
@@ -121,3 +130,36 @@ def test_politique_base():
     assert lab.flux_autorise("base", "clients", "serveurs")
     assert not lab.flux_autorise("base", "dmz", "serveurs")
     assert not lab.flux_autorise("base", "serveurs", "clients")
+
+
+def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
+    from vforge import roles
+    monkeypatch.setattr(roles.time, "sleep", lambda _: None)
+    appels = []
+
+    class VMwareRoles(FausseVMware):
+        def executer_invite(self, vmx, utilisateur, mdp, programme, *arguments, delai=60):
+            if programme.endswith("powershell.exe") and "-File" in arguments:
+                script = arguments[arguments.index("-File") + 1].split(chr(92))[-1]
+                appels.append((vmx.parent.name, script, utilisateur))
+            return True
+
+        def copier_vers_invite(self, *a):
+            pass
+
+        def copier_depuis_invite(self, vmx, u, m, source, cible):
+            cible.parent.mkdir(parents=True, exist_ok=True)
+            cible.write_text("==> fait", encoding="utf-8")
+            return True
+
+    monkeypatch.setattr(lab.time, "sleep", lambda _: None)
+    topo, _ = charger(EXEMPLE)
+    p = plan.planifier(topo)
+    etat = lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=True,
+                        vmware=VMwareRoles(), afficher=lambda _: None)
+    scripts = [(machine, script) for machine, script, _ in appels]
+    assert scripts == [("SRV-DC01", "role-ad-foret.ps1"), ("SRV-DC01", "role-ad-apres.ps1"),
+                       ("SRV-DC01", "role-dhcp.ps1"), ("CLI-W11-01", "role-jonction.ps1")]
+    assert appels[1][2] == "VERTEX" + chr(92) + "Administrateur"  # après la promotion : compte du domaine
+    assert etat["machines"]["SRV-DC01"]["roles"] == ["ad-foret", "dhcp"]
+    assert etat["machines"]["CLI-W11-01"]["roles"] == ["domaine"]

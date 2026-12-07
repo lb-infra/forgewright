@@ -1,0 +1,24 @@
+# Essai des rôles AD : contrôleur de domaine (forêt, DNS, DHCP) dans la zone serveurs,
+# poste Windows 11 dans la zone clients, en DHCP par le relais du pare-feu, joint au domaine.
+lab: essai-ad
+profil: 16go
+mode: examen
+site:
+  id: 7                      # plan 10.7.x.x
+  domaine: essai.internal
+  netbios: ESSAI
+zones:
+  serveurs: { vlan: 10 }
+  clients:  { vlan: 20, dhcp: { plage: [100, 200], serveur: SRV-DC01 } }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns, dhcp]
+  - nom: CLI-W11-01
+    modele: win11
+    zone: clients
+    ip: dhcp
+    domaine: true

@@ -82,14 +82,19 @@ function Lire($nom) {
 Ecrire "premier démarrage"
 Remove-Item C:\Windows\System32\Sysprep\vforge-unattend.xml -Force -ErrorAction SilentlyContinue
 
-# 1. Clés d'hôte SSH propres au clone (tout de suite : SSH en dépend)
-if (-not (Test-Path C:\ProgramData\ssh\ssh_host_ed25519_key)) {
+# 1. Clés d'hôte SSH propres au clone (tout de suite : SSH en dépend). Toujours
+#    régénérées une fois, même si des clés existent : le service sshd peut en recréer
+#    pendant l'arrêt du modèle, après leur suppression au scellement.
+if (-not (Test-Path C:\VForge\cles-ssh.fait)) {
+    Stop-Service sshd -ErrorAction SilentlyContinue
+    Remove-Item C:\ProgramData\ssh\ssh_host_* -Force -ErrorAction SilentlyContinue
     $keygen = @("C:\Windows\System32\OpenSSH\ssh-keygen.exe", "C:\Program Files\OpenSSH\ssh-keygen.exe") |
         Where-Object { Test-Path $_ } | Select-Object -First 1
     Push-Location C:\ProgramData\ssh
     & $keygen -A
     Pop-Location
-    Restart-Service sshd
+    Start-Service sshd
+    New-Item -ItemType File -Force C:\VForge\cles-ssh.fait | Out-Null
     Ecrire "clés d'hôte SSH générées"
 }
 

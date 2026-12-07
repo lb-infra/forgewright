@@ -6,9 +6,11 @@ VForge transmet par guestinfo :
   vforge.lan     nom de la zone d'administration (interface LAN d'OPNsense)
   vforge.nom     nom d'hôte, vforge.domaine, vforge.mdp (mot de passe root)
   vforge.regles  politique de filtrage (« base » pour l'instant)
+  vforge.relais  « zone=serveur;... » : zones dont le serveur DHCP est dans une autre zone
 Rien n'est transmis (test du modèle) : la configuration d'usine est gardée.
 """
 import subprocess
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -90,6 +92,7 @@ def main():
         interfaces.remove(enfant)
 
     noms_internes = {}
+    adresses = {}
     numero = 1
     for entree in cartes.split(";"):
         mac, zone, adresse = entree.split("=")
@@ -102,6 +105,7 @@ def main():
             interne = f"opt{numero}"
             numero += 1
         noms_internes[zone] = interne
+        adresses[zone] = adresse
         bloc = element(interfaces, interne)
         element(bloc, "enable", "1")
         element(bloc, "if", carte)
@@ -140,6 +144,41 @@ def main():
         regle(filtre, interne, f"VForge : {zone} vers Internet", sauf="10.0.0.0/8")
         if zone == "clients" and "serveurs" in noms_internes:
             regle(filtre, interne, "VForge : clients vers serveurs", destination=noms_internes["serveurs"])
+
+    # Relais DHCP (modèle OPNsense/DHCRelay) : la zone n'a pas de serveur DHCP chez elle,
+    # le pare-feu transmet les demandes au serveur, qui répond à l'adresse du pare-feu
+    # dans la zone (port 67) : cette réponse arrive par la zone du serveur et doit être autorisée.
+    relais = [r.split("=") for r in lire("relais").split(";") if r]
+    if relais:
+        racine_mvc = element(racine, "OPNsense")
+        ancien = racine_mvc.find("DHCRelay")
+        if ancien is not None:
+            racine_mvc.remove(ancien)
+        modele_relais = ET.SubElement(racine_mvc, "DHCRelay", {"version": "1.0.1"})
+        destinations = {}
+        for zone, serveur in relais:
+            if serveur not in destinations:
+                destinations[serveur] = str(uuid.uuid4())
+                d = ET.SubElement(modele_relais, "destinations", {"uuid": destinations[serveur]})
+                element(d, "name", f"DHCP-{serveur}")
+                element(d, "server", serveur)
+            r = ET.SubElement(modele_relais, "relays", {"uuid": str(uuid.uuid4())})
+            element(r, "enabled", "1")
+            element(r, "interface", noms_internes[zone])
+            element(r, "destination", destinations[serveur])
+            element(r, "agent_info", "0")
+            zone_serveur = next(z for z, i in noms_internes.items()
+                                if i != "wan" and serveur.startswith(".".join(adresses[z].split(".")[:3]) + "."))
+            r = ET.SubElement(filtre, "rule")
+            element(r, "type", "pass")
+            element(r, "interface", noms_internes[zone_serveur])
+            element(r, "ipprotocol", "inet")
+            element(r, "protocol", "udp")
+            element(r, "descr", f"VForge : réponses du serveur DHCP {serveur} au relais")
+            element(element(r, "source"), "address", serveur)
+            cible = element(r, "destination")
+            element(cible, "network", "(self)")
+            element(cible, "port", "67")
 
     mdp = lire("mdp")
     if mdp:
