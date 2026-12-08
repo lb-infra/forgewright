@@ -174,3 +174,32 @@ def test_opnsense_telechargement_verifie(params, monkeypatch, tmp_path):
     iso.unlink()
     with pytest.raises(depot.ErreurDepot, match="ne correspond pas"):
         depot.recuperer_opnsense(params, afficher=lambda _: None, ouvrir=ouvrir)
+
+
+def test_glpi_derniere_corrective_verifiee(params):
+    import hashlib, io, json
+    from vforge import depot
+    contenu = b"archive glpi"
+    empreinte = hashlib.sha256(contenu).hexdigest()
+    versions = [
+        {"tag_name": "12.0.2", "assets": [{"name": "glpi-12.0.2.tgz", "digest": "sha256:" + "0" * 64,
+                                            "browser_download_url": "x"}]},
+        {"tag_name": "11.0.10", "assets": [{"name": "glpi-11.0.10.tgz", "digest": f"sha256:{empreinte}",
+                                             "browser_download_url": "https://exemple/glpi-11.0.10.tgz"}]},
+        {"tag_name": "11.0.9", "assets": [{"name": "glpi-11.0.9.tgz", "digest": "sha256:" + "1" * 64,
+                                            "browser_download_url": "y"}]},
+        {"tag_name": "11.0.11-rc1", "prerelease": True, "assets": []},
+    ]
+
+    class Reponse(io.BytesIO):
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    def ouvrir(requete, timeout=30):
+        url = requete.full_url if hasattr(requete, "full_url") else requete
+        return Reponse(json.dumps(versions).encode() if "api.github" in url else contenu)
+
+    archive = depot.preparer_glpi(params, afficher=lambda _: None, ouvrir=ouvrir)
+    assert archive.name == "glpi-11.0.10.tgz" and archive.read_bytes() == contenu

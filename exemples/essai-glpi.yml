@@ -1,0 +1,23 @@
+# Essai de GLPI : contrôleur de domaine (forêt, DNS) et serveur GLPI relié à l'annuaire.
+# Vérification : vforge lab verifier exemples/essai-glpi.yml
+lab: essai-glpi
+profil: 16go
+mode: examen
+site:
+  id: 6                      # plan 10.6.x.x
+  domaine: essai.internal
+  netbios: ESSAI
+zones:
+  serveurs: { vlan: 10 }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns]
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services: [glpi]

@@ -102,6 +102,24 @@ def guestinfo_vm(vm: VMPlanifiee, mot_de_passe: str, lab: str = "", domaine: str
     return valeurs
 
 
+def secret_lab(params: Parametres, maitre: str, lab: str, nom: str) -> str:
+    """Mot de passe d'un compte technique du lab (compte de service...), créé au besoin."""
+    coffre = Coffre(params.coffre)
+    cle = f"labs/{lab}/{nom}"
+    if cle in coffre.ouvrir(maitre):
+        return coffre.lire(maitre, cle)
+    valeur = generer_mot_de_passe()
+    coffre.definir(maitre, cle, valeur)
+    return valeur
+
+
+def _paquet(params: Parametres, nom: str, afficher=print) -> Path:
+    from vforge import depot
+    if nom == "glpi":
+        return depot.preparer_glpi(params, afficher=lambda l: afficher(f"  {l}"))
+    raise ErreurLab(f"Paquet inconnu : {nom}")
+
+
 def dossier_lab(params: Parametres, lab: str) -> Path:
     return params.labs / lab
 
@@ -180,7 +198,9 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         afficher("Rôles et services :")
         try:
             roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, vmware=vmware,
-                            afficher=afficher, enregistrer=lambda: ecrire_etat(params, etat))
+                            afficher=afficher, enregistrer=lambda: ecrire_etat(params, etat),
+                            secret=lambda nom: secret_lab(params, maitre, plan.lab, nom),
+                            paquet=lambda nom: _paquet(params, nom, afficher))
         except roles.ErreurRole as exc:
             raise ErreurLab(f"{exc} Relancer « vforge lab deployer » reprend là où ça s'est arrêté.") from None
     return etat
@@ -245,10 +265,12 @@ def detruire(params: Parametres, journal: Logger, lab: str, maitre: str | None =
     if dossier.exists():
         shutil.rmtree(dossier)
     if maitre:
-        try:
-            Coffre(params.coffre).supprimer(maitre, secret_admin(lab))
-        except ErreurCoffre:  # secret déjà absent
-            pass
+        coffre = Coffre(params.coffre)
+        for cle in [c for c in coffre.ouvrir(maitre) if c.startswith(f"labs/{lab}/")]:
+            try:
+                coffre.supprimer(maitre, cle)
+            except ErreurCoffre:  # secret déjà absent
+                pass
     journal.info("Lab %s détruit (%d machine(s))", lab, nombre)
     return nombre
 
@@ -303,4 +325,13 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
             adresse = cible.cartes[0].adresse.split("/")[0]
             attendu = flux_autorise("base", source.cartes[0].zone, cible.cartes[0].zone)
             controle(source, f"{cible.nom} ({cible.cartes[0].zone}, {adresse})", adresse, attendu)
+
+    # Services web : la page d'accueil répond sur la machine elle-même.
+    for vm in machines:
+        if "glpi" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
+            obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "vforge", mot_de_passe,
+                                            "/usr/bin/curl", "-fsS", "-o", "/dev/null", "http://localhost/")
+            resultats.append({"source": vm.nom, "test": "GLPI répond", "attendu": True, "obtenu": obtenu})
+            afficher(f"  [{'ok' if obtenu else 'ÉCART':^5}] {vm.nom:<12} {'GLPI répond (HTTP)':<38} "
+                     f"{'oui' if obtenu else 'non'}")
     return resultats
