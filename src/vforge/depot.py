@@ -355,3 +355,58 @@ def recuperer_opnsense(params: Parametres, afficher=print, ouvrir=urllib.request
     compresse.unlink()  # l'ISO suffit ; son empreinte de référence protège la suite
     afficher(f"{iso.name} téléchargé, vérifié et prêt.")
     return iso
+
+
+# --- GLPI ----------------------------------------------------------------------
+#
+# Archive officielle publiée sur GitHub (glpi-project/glpi), dernière version
+# corrective de la branche choisie, vérifiée par l'empreinte SHA-256 que GitHub
+# publie pour chaque fichier d'une version. Gardée dans le dépôt : un lab
+# suivant n'a pas besoin d'Internet pour l'archive.
+
+API_GLPI = "https://api.github.com/repos/glpi-project/glpi/releases?per_page=50"
+BRANCHE_GLPI = "11.0"
+
+
+def preparer_glpi(params: Parametres, branche: str = BRANCHE_GLPI, afficher=print,
+                  ouvrir=urllib.request.urlopen) -> Path:
+    import json
+
+    dossier = params.paquets / "glpi"
+    dossier.mkdir(parents=True, exist_ok=True)
+    cle = lambda p: [int(n) for n in re.findall(r"\d+", p.name)]  # noqa: E731
+    locaux = sorted(dossier.glob(f"glpi-{branche}.*.tgz"), key=cle)
+    try:
+        requete = urllib.request.Request(API_GLPI, headers={"User-Agent": "VForge",
+                                                           "Accept": "application/vnd.github+json"})
+        with ouvrir(requete, timeout=30) as reponse:
+            versions = json.loads(reponse.read().decode("utf-8"))
+    except OSError as exc:
+        if locaux:
+            afficher(f"GLPI : hors ligne ({exc}), utilisation de {locaux[-1].name}")
+            return locaux[-1]
+        raise ErreurDepot(f"GLPI : téléchargement impossible et aucune archive dans {dossier}.") from None
+
+    candidates = []
+    for version in versions:
+        nom = version.get("tag_name", "")
+        if version.get("prerelease") or version.get("draft") or not re.fullmatch(rf"{re.escape(branche)}\.\d+", nom):
+            continue
+        actif = next((a for a in version.get("assets", []) if a.get("name") == f"glpi-{nom}.tgz"), None)
+        if actif:
+            candidates.append(([int(n) for n in nom.split(".")], actif))
+    if not candidates:
+        raise ErreurDepot(f"GLPI : aucune version {branche}.x publiée trouvée.")
+    _, actif = max(candidates, key=lambda c: c[0])
+    archive = dossier / actif["name"]
+    attendue = (actif.get("digest") or "").removeprefix("sha256:").lower()
+    if not attendue:
+        raise ErreurDepot(f"GLPI : pas d'empreinte publiée pour {archive.name}, téléchargement refusé.")
+    if not (archive.exists() and sha256(archive) == attendue):
+        afficher(f"GLPI : téléchargement de {archive.name}")
+        telecharger(actif["browser_download_url"], archive, afficher=afficher, ouvrir=ouvrir)
+        if sha256(archive) != attendue:
+            archive.unlink()
+            raise ErreurDepot(f"GLPI : empreinte incorrecte pour {archive.name}, fichier supprimé.")
+    afficher(f"GLPI : {archive.name} vérifié")
+    return archive

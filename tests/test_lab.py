@@ -51,6 +51,14 @@ class FausseVMware:
         return False
 
 
+@pytest.fixture(autouse=True)
+def archive_glpi(tmp_path, monkeypatch):
+    archive = tmp_path / "glpi-11.0.10.tgz"
+    archive.write_bytes(b"archive")
+    monkeypatch.setattr(lab, "_paquet", lambda params, nom, afficher=print: archive)
+    return archive
+
+
 @pytest.fixture
 def params(tmp_path, monkeypatch):
     monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
@@ -135,17 +143,20 @@ def test_politique_base():
 def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
     from vforge import roles
     monkeypatch.setattr(roles.time, "sleep", lambda _: None)
-    appels = []
+    appels, deposes = [], []
 
     class VMwareRoles(FausseVMware):
         def executer_invite(self, vmx, utilisateur, mdp, programme, *arguments, delai=60):
             if programme.endswith("powershell.exe") and "-File" in arguments:
                 script = arguments[arguments.index("-File") + 1].split(chr(92))[-1]
                 appels.append((vmx.parent.name, script, utilisateur))
+            if programme == "/bin/sh":
+                appels.append((vmx.parent.name, arguments[1].split()[2].split("/")[-1], utilisateur))
             return True
 
-        def copier_vers_invite(self, *a):
-            pass
+        def copier_vers_invite(self, vmx, u, m, source, cible):
+            if source.name == "role-glpi.env":
+                deposes.append(source.read_text(encoding="utf-8"))
 
         def copier_depuis_invite(self, vmx, u, m, source, cible):
             cible.parent.mkdir(parents=True, exist_ok=True)
@@ -159,7 +170,14 @@ def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
                         vmware=VMwareRoles(), afficher=lambda _: None)
     scripts = [(machine, script) for machine, script, _ in appels]
     assert scripts == [("SRV-DC01", "role-ad-foret.ps1"), ("SRV-DC01", "role-ad-apres.ps1"),
-                       ("SRV-DC01", "role-dhcp.ps1"), ("CLI-W11-01", "role-jonction.ps1")]
+                       ("SRV-DC01", "role-dhcp.ps1"), ("CLI-W11-01", "role-jonction.ps1"),
+                       ("SRV-DC01", "role-dns.ps1"), ("SRV-DC01", "role-compte-service.ps1"),
+                       ("SRV-GLPI", "role-glpi.sh")]
+    assert appels[-1][2] == "vforge"  # Linux : compte d'automatisation, sudo dans le script
+    # Paramètres GLPI transmis par fichier (jamais en ligne de commande), puis supprimés de l'hôte.
+    assert "BASEDN=DC=vertex,DC=internal" in deposes[0] and "NOM_WEB=glpi.vertex.internal" in deposes[0]
+    assert not (lab.dossier_lab(params, "tp-ad-glpi") / "SRV-GLPI" / "role-glpi.env").exists()
     assert appels[1][2] == "VERTEX" + chr(92) + "Administrateur"  # après la promotion : compte du domaine
-    assert etat["machines"]["SRV-DC01"]["roles"] == ["ad-foret", "dhcp"]
+    assert etat["machines"]["SRV-DC01"]["roles"] == ["ad-foret", "dhcp", "dns-lab"]
+    assert etat["machines"]["SRV-GLPI"]["roles"] == ["glpi"]
     assert etat["machines"]["CLI-W11-01"]["roles"] == ["domaine"]
