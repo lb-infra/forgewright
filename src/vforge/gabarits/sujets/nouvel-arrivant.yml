@@ -1,0 +1,36 @@
+id: nouvel-arrivant
+type: evolution
+titre: Accueillir une nouvelle technicienne
+necessite: [dc, glpi, annuaire]
+circonstances: >
+  Julie Martin rejoint le service %service% lundi comme technicienne support.
+  Elle doit pouvoir traiter les tickets dans GLPI dès son arrivée.
+specifications:
+  - Créer le compte julie.martin dans l'unité d'organisation du service %service%, avec ses nom, prénom et fonction.
+  - Le mot de passe initial doit être changé à la première connexion.
+  - La rendre membre du groupe de son service (GG_%service%) et du groupe GLPI-Techniciens (le créer s'il n'existe pas).
+  - Vérifier qu'elle obtient le profil Technicien dans GLPI.
+documents:
+  - Arborescence de l'annuaire (OU=%netbios%) et règles d'habilitation GLPI.
+production:
+  - Compte opérationnel et profil GLPI vérifié par une connexion.
+documentation:
+  - Procédure de création d'un compte (pour le support) et rapport de test.
+questions:
+  - Pourquoi passer par des groupes plutôt que donner des droits au compte directement ?
+  - Comment GLPI attribue-t-il le profil Technicien à un compte de l'annuaire ?
+  - Comment automatiseriez-vous l'arrivée de 50 personnes ?
+  - Que faites-vous du compte le jour du départ de la personne ?
+recette:
+  - nom: Compte julie.martin actif dans OU=%service%
+    machine: dc
+    commande: $u = Get-ADUser -Filter "SamAccountName -eq 'julie.martin'"; if ($u -and $u.Enabled -and $u.DistinguishedName -like "*OU=%service%,OU=Utilisateurs,OU=%netbios%,*") { exit 0 } else { exit 1 }
+  - nom: Changement de mot de passe imposé à la première connexion
+    machine: dc
+    commande: $u = Get-ADUser julie.martin -Properties pwdLastSet; if ($u.pwdLastSet -eq 0) { exit 0 } else { exit 1 }
+  - nom: Membre de GG_%service% et de GLPI-Techniciens
+    machine: dc
+    commande: $g = (Get-ADPrincipalGroupMembership julie.martin).Name; if (($g -contains 'GG_%service%') -and ($g -contains 'GLPI-Techniciens')) { exit 0 } else { exit 1 }
+  - nom: Fonction renseignée
+    machine: dc
+    commande: $u = Get-ADUser julie.martin -Properties Title; if ($u.Title) { exit 0 } else { exit 1 }

@@ -1,0 +1,32 @@
+id: politique-admins
+type: modification
+titre: Durcir les mots de passe des administrateurs
+necessite: [dc]
+circonstances: >
+  Suite à un audit, la direction demande que les comptes d'administration du domaine %domaine%
+  aient des mots de passe plus robustes, sans imposer ces contraintes à tous les utilisateurs.
+specifications:
+  - Les membres du groupe Admins du domaine doivent avoir un mot de passe d'au moins 14 caractères, complexe.
+  - Verrouillage après 5 essais infructueux au plus.
+  - La stratégie de mot de passe des autres utilisateurs reste inchangée.
+documents:
+  - Recommandations de l'ANSSI sur les mots de passe et l'administration sécurisée de l'AD.
+production:
+  - Stratégie appliquée et vérifiée sur un compte administrateur.
+documentation:
+  - Note de changement - justification, paramètres choisis, impact, test réalisé.
+questions:
+  - Pourquoi ne pas simplement modifier la GPO Default Domain Policy ?
+  - Qu'est-ce qu'une stratégie de mot de passe affinée (PSO) et à quoi s'applique-t-elle ?
+  - Comment vérifiez-vous quelle stratégie s'applique réellement à un compte ?
+  - Quelles autres mesures protègent les comptes d'administration (tiering, comptes séparés, LAPS) ?
+recette:
+  - nom: Une PSO de 14 caractères et 5 essais au plus s'applique aux Admins du domaine
+    machine: dc
+    commande: $g = (Get-ADGroup -Identity "$((Get-ADDomain).DomainSID)-512").DistinguishedName; $p = Get-ADFineGrainedPasswordPolicy -Filter * | Where-Object { $_.AppliesTo -contains $g -and $_.MinPasswordLength -ge 14 -and $_.ComplexityEnabled -and $_.LockoutThreshold -ge 1 -and $_.LockoutThreshold -le 5 }; if ($p) { exit 0 } else { exit 1 }
+  - nom: Stratégie effective de l'administrateur = la PSO
+    machine: dc
+    commande: $r = Get-ADUserResultantPasswordPolicy Administrateur; if ($r -and $r.MinPasswordLength -ge 14) { exit 0 } else { exit 1 }
+  - nom: Stratégie par défaut du domaine non durcie pour tous
+    machine: dc
+    commande: if ((Get-ADDefaultDomainPasswordPolicy).MinPasswordLength -lt 14) { exit 0 } else { exit 1 }

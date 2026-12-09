@@ -10,6 +10,20 @@ apt-get -y full-upgrade
 apt-get -y autoremove --purge
 apt-get clean
 
+echo "==> Clavier français (AZERTY) sur la console"
+# Le choix de l'installateur (xkb-keymap fr) ne s'applique qu'à l'interface graphique : sans
+# console-setup, la console VMware reste en QWERTY et les commandes sont pénibles à taper.
+cat > /etc/default/keyboard <<'CLAVIER'
+XKBMODEL="pc105"
+XKBLAYOUT="fr"
+XKBVARIANT="latin9"
+XKBOPTIONS=""
+BACKSPACE="guess"
+CLAVIER
+apt-get -y install console-setup keyboard-configuration
+setupcon --save-only || true
+apt-get clean
+
 echo "==> Clé SSH de VForge"
 install -d -m 700 -o vforge -g vforge /home/vforge/.ssh
 printf '%s\n' "$SSH_PUBLIC_KEY" > /home/vforge/.ssh/authorized_keys

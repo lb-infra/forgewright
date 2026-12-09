@@ -7,7 +7,14 @@ Start-Transcript -Path C:\VForge\role-dns.log -Force | Out-Null
 try {
     foreach ($e in ($Enregistrements.Split(";") | Where-Object { $_ })) {
         $nom, $adresse = $e.Split("=")
-        if (-not (Get-DnsServerResourceRecord -ZoneName $Domaine -Name $nom -RRType A -ErrorAction SilentlyContinue)) {
+        # Rejouable : un enregistrement qui pointe ailleurs (machine déplacée) est remplacé.
+        $existants = @(Get-DnsServerResourceRecord -ZoneName $Domaine -Name $nom -RRType A -ErrorAction SilentlyContinue)
+        $anciens = @($existants | Where-Object { $_.RecordData.IPv4Address.IPAddressToString -ne $adresse })
+        foreach ($ancien in $anciens) {
+            Remove-DnsServerResourceRecord -ZoneName $Domaine -InputObject $ancien -Force
+            Write-Output "==> DNS : $nom.$Domaine ne pointe plus vers $($ancien.RecordData.IPv4Address)"
+        }
+        if ($existants.Count -eq $anciens.Count) {
             Add-DnsServerResourceRecordA -ZoneName $Domaine -Name $nom -IPv4Address $adresse
             Write-Output "==> DNS : $nom.$Domaine -> $adresse"
         }

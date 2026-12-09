@@ -17,7 +17,10 @@ chmod 755 /usr/local/sbin/vforge-premier-demarrage.py
 cat > /usr/local/etc/rc.syshook.d/early/50-vforge <<'HOOK'
 #!/bin/sh
 # Avant le chargement de la configuration : applique celle transmise par VForge (guestinfo).
-[ -f /var/db/vforge/premier-demarrage.fait ] && exit 0
+# Le marqueur contient la génération de configuration appliquée ; VForge l'augmente pour une
+# modification du lab (nouvelle zone, nouveaux flux) : la configuration est alors regénérée.
+generation=$(/usr/local/bin/vmware-rpctool "info-get guestinfo.vforge.generation" 2>/dev/null || true)
+[ -f /var/db/vforge/premier-demarrage.fait ] && [ "$(cat /var/db/vforge/premier-demarrage.fait)" = "${generation:-1}" ] && exit 0
 /usr/local/bin/python3 /usr/local/sbin/vforge-premier-demarrage.py >> /var/log/vforge-premier-demarrage.log 2>&1
 HOOK
 chmod 755 /usr/local/etc/rc.syshook.d/early/50-vforge

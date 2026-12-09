@@ -7,15 +7,20 @@ VForge transmet par guestinfo :
   vforge.nom     nom d'hôte, vforge.domaine, vforge.mdp (mot de passe root)
   vforge.regles  politique de filtrage (« base » pour l'instant)
   vforge.relais  « zone=serveur;... » : zones dont le serveur DHCP est dans une autre zone
+  vforge.publication « proxy|cible:port,... » : HTTP/HTTPS du WAN vers le reverse proxy
 Rien n'est transmis (test du modèle) : la configuration d'usine est gardée.
 """
+import signal
 import subprocess
+import sys
+import traceback
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CONFIG = Path("/conf/config.xml")
-FAIT = Path("/var/db/vforge/premier-demarrage.fait")
+FAIT = Path("/var/db/vforge/premier-demarrage.fait")  # contient la génération de configuration appliquée
+JOURNAL = Path("/var/log/vforge-premier-demarrage.log")
 
 
 def lire(nom):
@@ -49,6 +54,11 @@ def element(parent, nom, texte=None):
     return enfant
 
 
+def marquer_fait():
+    FAIT.parent.mkdir(parents=True, exist_ok=True)
+    FAIT.write_text(lire("generation") or "1")
+
+
 def regle(filtre, interface, description, destination=None, sauf=None, protocole=None, port=None):
     """Règle « pass » depuis le réseau de la zone.
 
@@ -76,11 +86,17 @@ def regle(filtre, interface, description, destination=None, sauf=None, protocole
         element(cible, "port", port)
 
 
+def zone_de(adresse, noms_internes, adresses):
+    """Zone dont le réseau /24 contient l'adresse."""
+    return next(z for z, i in noms_internes.items()
+                if i != "wan" and adresse.startswith(".".join(adresses[z].split(".")[:3]) + "."))
+
+
 def main():
     cartes = lire("cartes")
     if not cartes:
         FAIT.parent.mkdir(parents=True, exist_ok=True)
-        FAIT.touch()
+        marquer_fait()
         signaler("pret")
         return
     arbre = ET.parse(CONFIG)
@@ -167,8 +183,7 @@ def main():
             element(r, "interface", noms_internes[zone])
             element(r, "destination", destinations[serveur])
             element(r, "agent_info", "0")
-            zone_serveur = next(z for z, i in noms_internes.items()
-                                if i != "wan" and serveur.startswith(".".join(adresses[z].split(".")[:3]) + "."))
+            zone_serveur = zone_de(serveur, noms_internes, adresses)
             r = ET.SubElement(filtre, "rule")
             element(r, "type", "pass")
             element(r, "interface", noms_internes[zone_serveur])
@@ -179,6 +194,59 @@ def main():
             cible = element(r, "destination")
             element(cible, "network", "(self)")
             element(cible, "port", "67")
+
+    # Publication web : redirection (Destination NAT, modèle monté sur /nat/rule) des ports
+    # 80 et 443 de l'adresse WAN vers le reverse proxy, trafic autorisé par l'option « pass » ;
+    # dans la zone du proxy, seul le flux du proxy vers chaque service publié est ouvert.
+    publication = lire("publication")
+    if publication:
+        proxy, cibles = publication.split("|")
+        nat = element(racine, "nat")
+        for ancienne in nat.findall("rule"):
+            nat.remove(ancienne)
+        for numero, port in enumerate(("80", "443"), 1):
+            r = ET.SubElement(nat, "rule", {"uuid": str(uuid.uuid4())})
+            element(r, "sequence", str(numero))
+            element(r, "interface", "wan")
+            element(r, "ipprotocol", "inet")
+            element(r, "protocol", "tcp")
+            element(element(r, "source"), "network", "any")
+            cible = element(r, "destination")
+            element(cible, "network", "wanip")
+            element(cible, "port", port)
+            element(r, "target", proxy)
+            element(r, "local-port", port)
+            element(r, "pass", "pass")
+            element(r, "descr", f"VForge : publication web, port {port} vers le reverse proxy")
+        zone_proxy = zone_de(proxy, noms_internes, adresses)
+        for cible_port in [c for c in cibles.split(",") if c]:
+            adresse_cible, port = cible_port.split(":")
+            r = ET.SubElement(filtre, "rule")
+            element(r, "type", "pass")
+            element(r, "interface", noms_internes[zone_proxy])
+            element(r, "ipprotocol", "inet")
+            element(r, "protocol", "tcp")
+            element(r, "descr", f"VForge : reverse proxy vers {adresse_cible} (port {port})")
+            element(element(r, "source"), "address", proxy)
+            destination = element(r, "destination")
+            element(destination, "address", adresse_cible)
+            element(destination, "port", port)
+
+    # Flux de service (moindre privilège) : seulement les ports dont un service a besoin, d'une machine
+    # précise vers une autre, sur l'interface de la zone source. Ex. GLPI -> contrôleur de domaine, 636/tcp.
+    for entree in [f for f in lire("flux").split(";") if f]:
+        source, destination, protocole, port, motif = entree.split("|", 4)
+        r = ET.SubElement(filtre, "rule")
+        element(r, "type", "pass")
+        element(r, "interface", noms_internes[zone_de(source, noms_internes, adresses)])
+        element(r, "ipprotocol", "inet")
+        element(r, "statetype", "keep state")
+        element(r, "protocol", protocole)
+        element(r, "descr", f"VForge : {motif}"[:255])
+        element(element(r, "source"), "address", source)
+        cible = element(r, "destination")
+        element(cible, "address", destination)
+        element(cible, "port", port)
 
     mdp = lire("mdp")
     if mdp:
@@ -192,9 +260,42 @@ def main():
     arbre.write(CONFIG, encoding="utf-8", xml_declaration=True)
     Path("/tmp/config.cache").unlink(missing_ok=True)
     FAIT.parent.mkdir(parents=True, exist_ok=True)
-    FAIT.touch()
+    marquer_fait()
     signaler("pret")
 
 
+def secours(erreur):
+    """Échec : trace écrite dans le journal, erreur signalée à VForge (qui arrête d'attendre), et seul
+    le mot de passe root du lab appliqué, pour permettre « vforge lab diagnostic » par les VMware Tools."""
+    with JOURNAL.open("a", encoding="utf-8") as journal:
+        journal.write(traceback.format_exc())
+    try:
+        mdp = lire("mdp")
+        if mdp:
+            arbre = ET.parse(CONFIG)
+            empreinte = subprocess.run(["php", "-r", "echo password_hash($argv[1], PASSWORD_BCRYPT);", mdp],
+                                       capture_output=True, text=True, check=True).stdout
+            for utilisateur in arbre.getroot().find("system").findall("user"):
+                if utilisateur.findtext("name") == "root":
+                    element(utilisateur, "password", empreinte)
+            arbre.write(CONFIG, encoding="utf-8", xml_declaration=True)
+            Path("/tmp/config.cache").unlink(missing_ok=True)
+    finally:
+        FAIT.parent.mkdir(parents=True, exist_ok=True)
+        marquer_fait()  # pas de nouvel essai à chaque démarrage
+        signaler(f"erreur {type(erreur).__name__}: {erreur}"[:200])
+
+
+def trop_long(*_):
+    raise TimeoutError("premier démarrage bloqué plus de 5 min")
+
+
 if __name__ == "__main__":
-    main()
+    signal.signal(signal.SIGALRM, trop_long)
+    signal.alarm(300)  # un blocage est signalé comme une erreur, jamais une attente muette
+    try:
+        main()
+        signal.alarm(0)
+    except Exception as exc:  # noqa: BLE001 - tout échec doit être signalé, jamais une attente muette
+        secours(exc)
+        sys.exit(1)
