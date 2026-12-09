@@ -226,6 +226,30 @@ def depot_enregistrer(fichier: str = typer.Argument(..., help="Nom de l'ISO dans
     typer.secho(f"{iso.name} enregistré. SHA-256 : {empreinte}", fg=typer.colors.GREEN)
 
 
+@depot_app.command("nettoyer")
+def depot_nettoyer(
+    windows: bool = typer.Option(False, "--windows", help="Proposer aussi les ISO Windows (à refournir pour reconstruire)"),
+    appliquer: bool = typer.Option(False, "--appliquer", help="Supprimer vraiment (sinon simple aperçu)"),
+) -> None:
+    """Libère la place prise par le dépôt : restes de Packer, ISO déjà transformés en modèles, archives décompressées."""
+    params, journal = _contexte()
+    elements = depot.a_nettoyer(params, windows=windows)
+    if not elements:
+        typer.secho("Rien dans le dépôt.", fg=typer.colors.GREEN)
+        return
+    for e in elements:
+        marque = "supprimé" if e["supprimable"] and appliquer else ("à supprimer" if e["supprimable"] else "gardé")
+        typer.echo(f"  [{marque:^11}] {e['chemin'].name:<46}{e['taille'] / 1024**3:6.1f} Go  {e['raison']}")
+    recuperable = sum(e["taille"] for e in elements if e["supprimable"])
+    if appliquer:
+        libere = depot.nettoyer(params, elements)
+        journal.info("Dépôt nettoyé : %.1f Go libérés", libere / 1024**3)
+        typer.secho(f"Nettoyage terminé : {libere / 1024**3:.1f} Go libérés.", fg=typer.colors.GREEN)
+    else:
+        typer.echo(f"Total récupérable : {recuperable / 1024**3:.1f} Go. "
+                   "Aperçu seulement : relancer avec --appliquer pour supprimer.")
+
+
 @essais_app.command("nettoyer")
 def essais_nettoyer() -> None:
     """Éteint et supprime tous les clones d'essai restants."""
@@ -507,6 +531,255 @@ def lab_etat(lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-
         if l["existe"] and l["allumee"] and not l["pret"]:
             etat += ", premier démarrage non terminé"
         typer.echo(f"{l['nom']:<14}{l['modele']:<22}{l['adresse']:<18}{l['vue'] or '-':<16}{etat}")
+
+
+@lab_app.command("fiche")
+def lab_fiche(
+    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML"),
+    machine: str = typer.Argument("", help="Nom d'une machine (toutes si absent)"),
+    secrets: bool = typer.Option(False, "--secrets", help="Afficher les mots de passe (demande le mot de passe maître)"),
+    sortie: Path | None = typer.Option(None, "--sortie", help="Écrire les fiches en Markdown, sans aucun mot de passe"),
+) -> None:
+    """Fiche de chaque machine : adresses, services, comptes d'accès et flux ouverts sur le pare-feu."""
+    from vforge import fiche as fiches_vm
+    from vforge import lab as labs
+
+    params, journal = _contexte()
+    _, plan = _plan_valide(fichier, params)
+    liste = fiches_vm.fiches(plan)
+    if machine:
+        liste = [f for f in liste if f.nom.upper() == machine.upper()]
+        if not liste:
+            _erreur(f"Aucune machine {machine} dans le lab {plan.lab} : {', '.join(v.nom for v in plan.vms)}")
+    if sortie:
+        if secrets:
+            _erreur("--secrets et --sortie ne vont pas ensemble : un fichier de fiches ne contient jamais de mot de passe.")
+        sortie.write_text(fiches_vm.markdown(plan, liste), encoding="utf-8")
+        typer.secho(f"Fiches écrites dans {sortie} (sans mot de passe).", fg=typer.colors.GREEN)
+        return
+    valeurs = None
+    if secrets:
+        coffre = Coffre(params.coffre)
+        maitre = _maitre()
+        try:
+            presentes = coffre.ouvrir(maitre)
+            cles = {a.cle for f in liste for a in f.acces if a.cle and a.cle in presentes}
+            valeurs = {cle: coffre.lire(maitre, cle) for cle in cles}
+        except ErreurCoffre as exc:
+            _erreur(exc)
+        journal.info("Lab %s : mots de passe affichés dans la fiche (%s)", plan.lab, machine or "toutes les machines")
+    try:
+        etats = {l["nom"]: l for l in labs.etat_lab(params, plan.lab) if l["existe"]}
+    except Exception:  # VMware absent ou lab non déployé : la fiche reste utile sans l'état
+        etats = {}
+    for f in liste:
+        etat = etats.get(f.nom)
+        for ligne in fiches_vm.texte(f, valeurs, etat):
+            typer.echo(ligne)
+        typer.echo("")
+    if not etats:
+        typer.echo(f"Lab {plan.lab} non déployé : fiches calculées depuis la topologie.")
+
+
+@lab_app.command("acces")
+def lab_acces(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+    """Indique comment ouvrir depuis ce PC les services publiés en HTTPS (rien n'est modifié sur le PC)."""
+    from vforge import lab as labs
+
+    params, _ = _contexte()
+    _, plan = _plan_valide(fichier, params)
+    infos = labs.acces(params, plan)
+    if not infos["noms"]:
+        typer.echo(f"Le lab {plan.lab} ne publie aucun service web (pas de machine avec le service reverse-proxy).")
+        return
+    if not infos["adresse"]:
+        _erreur(f"Le pare-feu du lab {plan.lab} est éteint ou n'a pas encore d'adresse WAN : déployez le lab d'abord.")
+    noms = " ".join(infos["noms"])
+    typer.secho(f"Services publiés par le lab {plan.lab}", bold=True)
+    for nom in infos["noms"]:
+        typer.echo(f"  https://{nom}")
+    typer.echo("")
+    typer.secho("1. Résolution des noms (PowerShell administrateur, une seule fois par lab) :", bold=True)
+    typer.echo(f"   Add-Content -Path $env:SystemRoot\\System32\\drivers\\etc\\hosts -Value \"{infos['adresse']} {noms}  # vforge {plan.lab}\"")
+    typer.echo("   Retrait :")
+    # Réécriture en une opération .NET : Set-Content échoue parfois (« Le flux ne peut pas être lu »)
+    # quand Windows garde le fichier hosts ouvert un instant.
+    typer.echo(f"   $h = \"$env:SystemRoot\\System32\\drivers\\etc\\hosts\"; "
+               f"[System.IO.File]::WriteAllLines($h, [string[]]@(Get-Content $h | "
+               f"Where-Object {{ $_ -notmatch '# vforge {plan.lab}$' }}))")
+    typer.echo("")
+    if infos["ac"].exists():
+        typer.secho("2. Confiance dans l'AC du lab (PowerShell normal, magasin de l'utilisateur ; Windows demande confirmation) :", bold=True)
+        typer.echo(f"   Import-Certificate -FilePath \"{infos['ac']}\" -CertStoreLocation Cert:\\CurrentUser\\Root")
+        typer.echo("   Retrait (à faire en détruisant le lab) :")
+        typer.echo(f"   Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object Subject -like '*CN={infos['sujet']}*' | Remove-Item")
+        typer.echo("   Cette AC ne peut signer que des noms en " + plan.domaine + " (contrainte de nom) : elle ne permet pas")
+        typer.echo("   d'intercepter d'autres sites. Sans elle, le navigateur affiche un avertissement mais le site reste joignable.")
+    else:
+        typer.echo("2. Le certificat de l'AC n'existe pas encore : le reverse proxy n'a pas été déployé.")
+
+
+@lab_app.command("diagnostic")
+def lab_diagnostic(
+    lab: str = typer.Argument(..., help="Nom du lab, par exemple essai-web"),
+    machine: str = typer.Argument(..., help="Machine à examiner, par exemple FW-01"),
+) -> None:
+    """Récupère dans le dossier du lab les messages de démarrage, le réseau et le filtrage d'une machine."""
+    from vforge import lab as labs
+
+    params, _ = _contexte()
+    typer.secho(f"Diagnostic de {machine} (lab {lab})", bold=True)
+    try:
+        fichiers = labs.diagnostic(params, lab, machine, _maitre(), afficher=_suivi(params, f"diagnostic-{lab}"))
+    except (labs.ErreurLab, ErreurCoffre) as exc:
+        _erreur(exc)
+    if fichiers:
+        typer.secho(f"{len(fichiers)} fichier(s) récupéré(s).", fg=typer.colors.GREEN)
+
+
+@lab_app.command("plan-modif")
+def lab_plan_modif(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie modifié")) -> None:
+    """Montre ce qui changerait dans le lab déployé si on appliquait le fichier modifié (rien n'est touché)."""
+    from vforge import lab as labs
+    from vforge.modifications import comparer
+
+    params, _ = _contexte()
+    _, plan = _plan_valide(fichier, params)
+    etat = labs.lire_etat(params, plan.lab)
+    if not etat["machines"]:
+        _erreur(f"Le lab {plan.lab} n'est pas déployé : vforge lab deployer {fichier}")
+    if "plan" not in etat:
+        _erreur(f"Le lab {plan.lab} a été déployé par une version de VForge qui ne gardait pas son plan : "
+                "le redéployer une fois (vforge lab detruire, puis vforge lab deployer).")
+    changements = comparer(etat["plan"], plan)
+    if not changements:
+        typer.secho(f"Aucun changement : le lab {plan.lab} correspond déjà au fichier.", fg=typer.colors.GREEN)
+        return
+    typer.secho(f"Changements prévus pour le lab {plan.lab}", bold=True)
+    for c in changements:
+        couleur = typer.colors.GREEN if c.possible else typer.colors.RED
+        typer.secho(f"  {'~' if c.possible else 'x'} {c.cible} : {c.resume}", fg=couleur)
+        for action in c.actions:
+            typer.echo(f"      - {action}")
+        if not c.possible:
+            typer.echo(f"      non pris en charge : {c.raison}")
+    bloquants = [c for c in changements if not c.possible]
+    typer.echo("")
+    if bloquants:
+        typer.secho(f"{len(bloquants)} changement(s) non pris en charge : à retirer du fichier avant d'appliquer.",
+                    fg=typer.colors.RED)
+    else:
+        typer.echo(f"{len(changements)} changement(s) applicable(s). Rien n'a été modifié.")
+
+
+@lab_app.command("appliquer")
+def lab_appliquer(
+    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie modifié"),
+    oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+) -> None:
+    """Applique le fichier modifié au lab déployé : instantané, changements, vérification, retour arrière si échec."""
+    from vforge import lab as labs
+    from vforge import modifications
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    topo, plan = _plan_valide(fichier, params)
+    etat = labs.lire_etat(params, plan.lab)
+    if "plan" not in etat:
+        _erreur(f"Le lab {plan.lab} n'a pas de plan mémorisé : le redéployer une fois (detruire, puis deployer).")
+    changements = modifications.comparer(etat["plan"], plan)
+    if not changements:
+        typer.secho(f"Aucun changement : le lab {plan.lab} correspond déjà au fichier.", fg=typer.colors.GREEN)
+        return
+    for c in changements:
+        typer.secho(f"  {'~' if c.possible else 'x'} {c.cible} : {c.resume}",
+                    fg=typer.colors.GREEN if c.possible else typer.colors.RED)
+    if any(not c.possible for c in changements):
+        _erreur("Des changements ne sont pas pris en charge : voir « vforge lab plan-modif » pour le détail.")
+    if not oui:
+        typer.confirm(f"Appliquer ces {len(changements)} changement(s) au lab {plan.lab} ?", abort=True)
+    suivre = _suivi(params, f"modification-{plan.lab}")
+    debut = time.monotonic()
+    try:
+        nombre = modifications.appliquer(params, journal, plan, fichier, _maitre(), topo.mode == "examen",
+                                         afficher=suivre)
+    except (labs.ErreurLab, ErreurVMware, ErreurCoffre) as exc:
+        journal.error("Lab %s : modification annulée : %s", plan.lab, exc)
+        _erreur(exc)
+    journal.info("Lab %s : %d changement(s) appliqué(s)", plan.lab, nombre)
+    typer.secho(f"{nombre} changement(s) appliqué(s) et vérifié(s) en {(time.monotonic() - debut) / 60:.0f} min.",
+                fg=typer.colors.GREEN)
+
+
+@lab_app.command("instantane")
+def lab_instantane(
+    lab: str = typer.Argument(..., help="Nom du lab, par exemple essai-web"),
+    nom: str = typer.Argument("initial", help="Nom de l'instantané (minuscules, chiffres, tirets)"),
+) -> None:
+    """Prend un instantané de tout le lab (mémoire des VM allumées comprise) pour y revenir en une minute."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    typer.secho(f"Instantané « {nom} » du lab {lab}", bold=True)
+    try:
+        duree = labs.instantane(params, lab, nom, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(exc)
+    journal.info("Lab %s : instantané %s pris en %.0f s", lab, nom, duree)
+    typer.secho(f"Instantané « {nom} » pris en {duree:.0f} s. Retour : vforge lab restaurer {lab} {nom}",
+                fg=typer.colors.GREEN)
+
+
+@lab_app.command("restaurer")
+def lab_restaurer(
+    lab: str = typer.Argument(..., help="Nom du lab, par exemple essai-web"),
+    nom: str = typer.Argument("initial", help="Nom de l'instantané"),
+) -> None:
+    """Remet tout le lab dans l'état d'un instantané (machines et rôles déployés)."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    typer.secho(f"Retour du lab {lab} à l'instantané « {nom} »", bold=True)
+    try:
+        duree = labs.restaurer(params, lab, nom, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(exc)
+    journal.info("Lab %s : instantané %s restauré en %.0f s", lab, nom, duree)
+    typer.secho(f"Lab {lab} revenu à « {nom} » en {duree:.0f} s.", fg=typer.colors.GREEN)
+
+
+@lab_app.command("instantanes")
+def lab_instantanes(lab: str = typer.Argument(..., help="Nom du lab, par exemple essai-web")) -> None:
+    """Liste les instantanés d'un lab."""
+    from vforge import lab as labs
+
+    params, _ = _contexte()
+    instantanes = labs.lire_etat(params, lab).get("instantanes", {})
+    if not instantanes:
+        typer.echo(f"Aucun instantané pour le lab {lab}. Créer : vforge lab instantane {lab} [nom]")
+        return
+    for nom, donnees in instantanes.items():
+        typer.echo(f"  {nom:<30} pris le {donnees['date'].replace('T', ' à ')}")
+
+
+@lab_app.command("supprimer-instantane")
+def lab_supprimer_instantane(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    nom: str = typer.Argument(..., help="Nom de l'instantané à supprimer"),
+) -> None:
+    """Supprime un instantané (libère la place qu'il occupe ; les machines ne changent pas)."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    try:
+        labs.supprimer_instantane(params, lab, nom, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(exc)
+    journal.info("Lab %s : instantané %s supprimé", lab, nom)
+    typer.secho(f"Instantané « {nom} » supprimé.", fg=typer.colors.GREEN)
 
 
 @lab_app.command("detruire")
