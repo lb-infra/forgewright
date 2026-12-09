@@ -1,0 +1,64 @@
+# Dépannage : GLPI ne répond plus. Une cause est tirée au sort parmi les variantes compatibles avec le lab.
+# Les variables %nom% sont remplacées par les valeurs du lab (voir vforge/entrainement.py, contexte()).
+id: glpi-inaccessible
+type: depannage
+titre: Personne n'accède plus à GLPI
+necessite: [glpi, proxy]
+circonstances: >
+  Depuis ce matin, les utilisateurs signalent que https://glpi.%domaine% ne s'affiche plus.
+  Aucune modification n'a été annoncée. Le service informatique ne peut plus enregistrer les demandes.
+specifications:
+  - Rétablir l'accès à https://glpi.%domaine% depuis l'extérieur (votre PC), sans désactiver le HTTPS.
+  - Identifier la cause exacte de la panne, pas seulement la contourner.
+  - La correction doit tenir après un redémarrage des serveurs.
+documents:
+  - Fiches des machines (vforge lab fiche) et schéma réseau du lab.
+production:
+  - GLPI de nouveau accessible en HTTPS depuis le PC.
+documentation:
+  - Rapport d'incident - symptômes, diagnostic pas à pas (commandes et résultats), cause, correction, mesure préventive.
+questions:
+  - Par quoi commencez-vous votre diagnostic, et pourquoi dans cet ordre ?
+  - Comment distinguez-vous une panne du reverse proxy d'une panne du serveur GLPI ?
+  - Quelle différence faites-vous entre un incident et un problème (ITIL) ? Ici, lequel est-ce ?
+  - Comment seriez-vous alerté avant les utilisateurs la prochaine fois ?
+pannes:
+  - description: Apache arrêté et désactivé au démarrage sur %glpi%
+    actions:
+      - machine: glpi
+        commande: systemctl disable --now apache2
+    controle:
+      machine: glpi
+      commande: curl -fsS -o /dev/null http://localhost/
+  - description: nginx arrêté et désactivé au démarrage sur %proxy% (reverse proxy)
+    actions:
+      - machine: proxy
+        commande: systemctl disable --now nginx
+    controle:
+      machine: proxy
+      commande: systemctl is-active --quiet nginx
+  - description: MariaDB sur %bdd% n'écoute plus que sur 127.0.0.1 (bind-address modifié)
+    necessite: [bdd]
+    actions:
+      - machine: bdd
+        commande: sed -i 's/^bind-address.*/bind-address = 127.0.0.1/' /etc/mysql/mariadb.conf.d/99-vforge.cnf && systemctl restart mariadb
+    controle:
+      machine: glpi
+      commande: timeout 4 bash -c '</dev/tcp/%ip_bdd%/3306'
+recette:
+  - nom: GLPI accessible en HTTPS depuis le PC
+    type: https
+    service: glpi
+  - nom: GLPI répond sur %glpi%
+    machine: glpi
+    commande: curl -fsS -o /dev/null http://localhost/
+  - nom: Apache actif et lancé au démarrage sur %glpi%
+    machine: glpi
+    commande: systemctl is-active --quiet apache2 && systemctl is-enabled --quiet apache2
+  - nom: nginx actif et lancé au démarrage sur %proxy%
+    machine: proxy
+    commande: systemctl is-active --quiet nginx && systemctl is-enabled --quiet nginx
+  - nom: Base joignable depuis %glpi% (%ip_bdd%:3306)
+    necessite: [bdd]
+    machine: glpi
+    commande: timeout 4 bash -c '</dev/tcp/%ip_bdd%/3306'

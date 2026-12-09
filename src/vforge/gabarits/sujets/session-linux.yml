@@ -1,0 +1,63 @@
+id: session-linux
+type: depannage
+titre: Les comptes du domaine ne peuvent plus ouvrir de session sur %membre_linux%
+necessite: [dc, membre_linux, annuaire]
+circonstances: >
+  Les techniciens se connectent à %membre_linux% avec leur compte du domaine %domaine%.
+  Depuis peu, l'ouverture de session est refusée alors que leurs mots de passe sont bons.
+  Les postes Windows ne sont pas touchés.
+specifications:
+  - Rétablir l'authentification des comptes du domaine sur %membre_linux%.
+  - Identifier la cause exacte et vérifier que le lien avec le domaine est sain.
+  - Ne pas refaire la jonction au domaine si ce n'est pas nécessaire.
+documents:
+  - Fiche de %membre_linux% et du contrôleur %dc% (vforge lab fiche).
+production:
+  - Authentification Kerberos de %membre_linux% auprès du domaine rétablie.
+documentation:
+  - Rapport d'incident - symptômes, commandes de diagnostic (realm, sssctl, getent, id, systemctl, journalctl), cause, correction.
+questions:
+  - Quels sont les prérequis d'une authentification Kerberos ? Lequel manquait ici ?
+  - Pourquoi l'heure compte-t-elle pour Kerberos, et pourquoi un client Linux récent tolère-t-il un écart (kdc_timesync) ?
+  - Quel est le rôle de /etc/nsswitch.conf et de PAM dans l'ouverture de session d'un compte du domaine ?
+  - Quel rôle joue le DNS dans la localisation d'un contrôleur de domaine (enregistrements SRV) ?
+  - Quelle est la différence entre SSSD et une simple authentification LDAP ?
+pannes:
+  # « controle » : commande qui doit échouer une fois la panne injectée (sinon la panne est sans effet).
+  - description: DNS de %membre_linux% modifié vers une adresse qui ne répond pas (/etc/resolv.conf)
+    actions:
+      - machine: membre_linux
+        commande: sed -i 's/^nameserver .*/nameserver %ip_dns_fausse%/' /etc/resolv.conf && sss_cache -E
+    controle:
+      machine: membre_linux
+      commande: getent hosts %dc_fqdn%
+  - description: service SSSD arrêté et désactivé au démarrage sur %membre_linux%
+    actions:
+      - machine: membre_linux
+        commande: systemctl disable --now sssd
+    controle:
+      machine: membre_linux
+      commande: id %utilisateur%
+  - description: source « sss » retirée de /etc/nsswitch.conf sur %membre_linux% (comptes du domaine inconnus du système)
+    actions:
+      - machine: membre_linux
+        commande: sed -i -E '/^(passwd|group|shadow):/ s/ sss//' /etc/nsswitch.conf && sss_cache -E
+    controle:
+      machine: membre_linux
+      commande: id %utilisateur%
+recette:
+  - nom: Le contrôleur %dc_fqdn% se résout depuis %membre_linux%
+    machine: membre_linux
+    commande: getent hosts %dc_fqdn%
+  - nom: Lien avec le domaine valide (adcli testjoin, Kerberos)
+    machine: membre_linux
+    commande: adcli testjoin --domain %domaine%
+  - nom: SSSD actif et lancé au démarrage
+    machine: membre_linux
+    commande: systemctl is-active --quiet sssd && systemctl is-enabled --quiet sssd
+  - nom: Le compte du domaine %utilisateur% est reconnu par le système (id)
+    machine: membre_linux
+    commande: id %utilisateur%
+  - nom: Heure de %membre_linux% à moins de 2 minutes de celle de l'hôte
+    machine: membre_linux
+    commande: test $(( $(date +%s) - %heure_hote% )) -lt 120 && test $(( %heure_hote% - $(date +%s) )) -lt 120

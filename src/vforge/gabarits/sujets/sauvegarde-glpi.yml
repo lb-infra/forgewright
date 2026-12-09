@@ -1,0 +1,32 @@
+id: sauvegarde-glpi
+type: evolution
+titre: Sauvegarder la base de GLPI et prouver la restauration
+necessite: [glpi, serveur_bdd]
+circonstances: >
+  La base de GLPI n'est sauvegardée nulle part. La direction veut pouvoir retrouver les tickets
+  en cas de panne ou de rançongiciel, et demande une preuve que la restauration fonctionne.
+specifications:
+  - Sauvegarde automatique quotidienne de la base glpi sur %serveur_bdd%, compressée, dans /var/backups/glpi.
+  - Conservation de 7 jours (les plus anciennes sont supprimées automatiquement).
+  - Une sauvegarde est lancée maintenant puis restaurée dans une base glpi_restauration pour prouver qu'elle est exploitable.
+documents:
+  - Fiche de %serveur_bdd% (vforge lab fiche), règle 3-2-1.
+production:
+  - Tâche planifiée en place, sauvegarde du jour présente, base restaurée.
+documentation:
+  - Procédure de sauvegarde et de restauration, rapport de test de restauration.
+questions:
+  - Qu'est-ce que la règle 3-2-1 ? En quoi votre solution la respecte-t-elle ou non ?
+  - Que signifient RPO et RTO ? Quelles valeurs donne votre solution ?
+  - Pourquoi une sauvegarde sur le même serveur ne suffit-elle pas ?
+  - Comment sauriez-vous qu'une sauvegarde a échoué cette nuit ?
+recette:
+  - nom: Sauvegarde compressée créée pendant l'exercice dans /var/backups/glpi
+    machine: serveur_bdd
+    commande: find /var/backups/glpi -name '*.gz' -newermt @%debut% -size +10k | grep -q .
+  - nom: Sauvegarde planifiée (cron ou minuteur systemd appelant mariadb-dump)
+    machine: serveur_bdd
+    commande: grep -rqsE 'mariadb-dump|mysqldump' /etc/cron.d /etc/crontab /etc/cron.daily /var/spool/cron/crontabs /etc/systemd/system /usr/local/bin /usr/local/sbin
+  - nom: Base glpi_restauration restaurée et lisible
+    machine: serveur_bdd
+    commande: mariadb -N -e 'SELECT COUNT(*) FROM glpi_restauration.glpi_users' | grep -qE '^[1-9]'
