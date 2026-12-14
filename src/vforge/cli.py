@@ -26,6 +26,9 @@ app.add_typer(lab_app, name="lab")
 entrainement_app = typer.Typer(help="S'entraîner à l'épreuve E6 sur un lab déployé (sujets, pannes, recette).",
                                no_args_is_help=True)
 app.add_typer(entrainement_app, name="entrainement")
+proxmox_app = typer.Typer(help="Piloter l'hôte Proxmox VE d'un lab par son API (jeton du coffre).",
+                          no_args_is_help=True)
+app.add_typer(proxmox_app, name="proxmox")
 
 
 def _contexte():
@@ -898,6 +901,87 @@ def lab_verifier(fichier: Path = typer.Argument(..., exists=True, readable=True,
         typer.secho(f"{len(ecarts)} écart(s) sur {len(resultats)} test(s).", fg=typer.colors.RED, bold=True)
         raise typer.Exit(code=1)
     typer.secho(f"Cloisonnement conforme : {len(resultats)} test(s) sur {len(resultats)}.", fg=typer.colors.GREEN, bold=True)
+
+
+def _proxmox(lab: str):
+    """Client de l'hôte Proxmox du lab : adresse vue par VMware, jeton du coffre, empreinte épinglée."""
+    from vforge import lab as labs
+    from vforge import proxmox as pxm
+    from vforge.vmware import ErreurVMware, VMware
+
+    params, journal = _contexte()
+    etat = labs.lire_etat(params, lab)
+    hote = next((n for n, m in etat.get("machines", {}).items() if "proxmox-vforge" in m.get("roles", [])), None)
+    if not hote:
+        _erreur(f"Aucun hôte Proxmox prêt dans le lab {lab} : vforge lab deployer <topologie> (service proxmox).")
+    maitre = _maitre()
+    try:
+        jeton = Coffre(params.coffre).lire(maitre, f"labs/{lab}/proxmox-jeton")
+        mot_de_passe = Coffre(params.coffre).lire(maitre, labs.secret_admin(lab))
+    except ErreurCoffre as exc:
+        _erreur(exc)
+    try:
+        adresse = VMware().adresse_ip(Path(etat["machines"][hote]["vmx"]), delai=60)
+    except ErreurVMware as exc:
+        _erreur(f"Adresse de {hote} introuvable ({exc}) : la machine est-elle allumée ?")
+    empreinte = etat.get("proxmox", {}).get("empreinte", "")
+    px = pxm.Proxmox(adresse, jeton, empreinte)
+    try:
+        version = px.version()
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    if not empreinte:
+        etat["proxmox"] = {"hote": hote, "empreinte": px.empreinte}
+        labs.ecrire_etat(params, etat)
+        typer.echo(f"Empreinte du certificat de {hote} enregistrée (épinglée) : {px.empreinte[:16]}...")
+    typer.echo(f"Proxmox VE {version} sur {hote} ({adresse}), accès par jeton d'API")
+    return px, mot_de_passe, journal
+
+
+@proxmox_app.command("verifier")
+def proxmox_verifier(lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox")) -> None:
+    """Connexion à l'API, nœud, stockages et machines de l'hôte Proxmox."""
+    px, _, _ = _proxmox(lab)
+    noeud = px.noeud()
+    for nom, st in px.stockages(noeud).items():
+        libre = st.get("avail", 0) / 1024**3
+        typer.echo(f"  stockage {nom:<8} {st.get('type', ''):<8} {libre:6.1f} Go libres  ({st.get('content', '')})")
+    machines = px.machines(noeud)
+    typer.echo(f"  {len(machines)} machine(s) : " + ", ".join(f"{i} {m.get('name', '')}" for i, m in sorted(machines.items())))
+
+
+@proxmox_app.command("modele-debian")
+def proxmox_modele_debian(lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox")) -> None:
+    """Crée dans Proxmox le modèle Debian 13 (image cloud officielle, cloud-init)."""
+    import urllib.request
+
+    from vforge import proxmox as pxm
+
+    px, _, journal = _proxmox(lab)
+    try:
+        pxm.creer_modele_debian(px, lambda url: urllib.request.urlopen(urllib.request.Request(  # noqa: S310
+            url, headers={"User-Agent": "VForge"}), timeout=60), afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    journal.info("Lab %s : modèle Debian 13 créé dans Proxmox", lab)
+    typer.secho("Modèle Debian 13 prêt dans Proxmox (9000 modele-debian13).", fg=typer.colors.GREEN)
+
+
+@proxmox_app.command("essai")
+def proxmox_essai(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    garder: bool = typer.Option(False, "--garder", help="Garder la VM d'essai au lieu de la supprimer"),
+) -> None:
+    """Clone lié du modèle Debian, démarré dans Proxmox : prouve la virtualisation imbriquée."""
+    from vforge import proxmox as pxm
+
+    px, mot_de_passe, journal = _proxmox(lab)
+    try:
+        resultat = pxm.essai_vm(px, mot_de_passe, garder=garder, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    journal.info("Lab %s : essai Proxmox réussi (%s)", lab, resultat)
+    typer.secho(f"Essai réussi : {resultat}.", fg=typer.colors.GREEN)
 
 
 @entrainement_app.command("sujets")
