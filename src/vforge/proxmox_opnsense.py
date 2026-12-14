@@ -75,9 +75,13 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
     from vforge import constructeur
 
     noeud = px.noeud()
-    if ID_MODELE_OPNSENSE in px.machines(noeud):
+    existante = px.machines(noeud).get(ID_MODELE_OPNSENSE)
+    if existante and int(existante.get("template") or 0) == 1:
         afficher(f"  Modèle {ID_MODELE_OPNSENSE} déjà présent")
         return
+    if existante:  # construction précédente interrompue : on repart de zéro
+        afficher(f"  VM {ID_MODELE_OPNSENSE} d'une construction interrompue : supprimée")
+        pxm._supprimer(px, noeud, ID_MODELE_OPNSENSE)
     captures.mkdir(parents=True, exist_ok=True)
     nom_iso = url_iso.rsplit("/", 1)[1].removesuffix(".bz2")
     isos = {c["volid"] for c in px.requete("GET", f"/nodes/{noeud}/storage/local/content", {"content": "iso"})}
@@ -111,7 +115,8 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
         afficher("  Installateur : clavier, puis installation sur disque (UFS)")
         clavier.etape("menu-taches", [("touche", "entree")])
         clavier.etape("liste-disques", [("touche", "bas"), ("touche", "entree")], attente=5)
-        clavier.etape("derniere-chance", [("touche", "entree")], attente=5)
+        # Sous Proxmox, le lecteur de CD (cd0) est listé avant le disque (da0) : une ligne plus bas.
+        clavier.etape("derniere-chance", [("touche", "bas"), ("touche", "entree")], attente=5)
         clavier.etape("copie", [("touche", "entree")], attente=30)
         afficher("  Copie du système sur le disque (quelques minutes)")
         for minute in range(1, 6):
