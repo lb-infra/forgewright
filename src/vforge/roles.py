@@ -335,6 +335,44 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         noter(vm, "glpi")
 
     for vm in services:
+        if "nextcloud" not in vm.services or fait(vm, "nextcloud"):
+            continue
+        if CATALOGUE[vm.modele].systeme != "linux":
+            raise ErreurRole(f"{vm.nom} : Nextcloud est déployé sur Debian dans VForge.")
+        archive = paquet("nextcloud")
+        compte = "svc-nextcloud"
+        mdp_ldap = secret(compte) if controleur else ""
+        if controleur:
+            afficher(f"  {controleur.nom} : compte de service {compte} (lecture de l'annuaire pour Nextcloud)")
+            sur_controleur("compte-service", "-Nom", compte, "-Mdp", mdp_ldap,
+                           "-Description", "VForge : lecture de l'annuaire par Nextcloud")
+        version = archive.name.removeprefix("nextcloud-").removesuffix(".tar.bz2")
+        afficher(f"  {vm.nom} : Nextcloud {version} (5 à 10 minutes)")
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant.deposer(archive, f"/tmp/{archive.name}")
+        parametres = dossier / vm.nom / "role-nextcloud.env"
+        parametres.parent.mkdir(parents=True, exist_ok=True)
+        valeurs = {"VERSION": version, "ARCHIVE": f"/tmp/{archive.name}", "MDP_ADMIN": mot_de_passe,
+                   "NOM_WEB": f"nextcloud.{plan.domaine}", "ADRESSE": vm.cartes[0].adresse.split("/")[0],
+                   "URL_PUBLIQUE": f"https://nextcloud.{plan.domaine}" if plan.proxy else "", "PROXY": plan.proxy,
+                   "BDD_HOTE": plan.bdd[1] if plan.bdd else "", "BDD_MDP": secret("bdd-nextcloud") if plan.bdd else "",
+                   "DC": f"{controleur.nom}.{plan.domaine}".lower() if controleur else "", "DOMAINE": plan.domaine,
+                   "BASEDN": base_dn(plan.domaine), "COMPTE_LDAP": compte, "MDP_LDAP": mdp_ldap}
+        parametres.write_text("".join(f"{cle}={shlex.quote(valeur)}\n" for cle, valeur in valeurs.items()),
+                              encoding="utf-8", newline="\n")
+        try:
+            executant.deposer(parametres, "/tmp/role-nextcloud.env")
+        finally:
+            parametres.unlink()  # contient des mots de passe : jamais laissé sur le disque de l'hôte
+        if controleur:  # AC du lab, pour vérifier le certificat LDAPS du contrôleur
+            fichier_ac = dossier / vm.nom / "vforge-ac.crt"
+            fichier_ac.write_text(ac()[1], encoding="ascii", newline="\n")
+            executant.deposer(fichier_ac, "/tmp/vforge-ac.crt")
+            fichier_ac.unlink()
+        executant.script_linux("nextcloud")
+        noter(vm, "nextcloud")
+
+    for vm in services:
         if "reverse-proxy" not in vm.services or fait(vm, "reverse-proxy"):
             continue
         if CATALOGUE[vm.modele].systeme != "linux":

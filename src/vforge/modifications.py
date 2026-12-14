@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from vforge.plan import Plan
+from vforge.topologie import APPLICATIONS_BDD
 
 
 @dataclass
@@ -67,7 +68,9 @@ def comparer(deploye: dict, plan: Plan) -> list[Changement]:
         changements.append(Changement(
             nom, f"nouvelle machine ({vm['modele']}, zone {vm['zone']}, {vm['adresse']})",
             ["clone lié créé et démarré", "rôles et services appliqués"]
-            + (["enregistrement DNS ajouté"] if vm["adresse"] != "dhcp" else [])))
+            + (["enregistrement DNS ajouté"] if vm["adresse"] != "dhcp" else [])
+            + [f"MariaDB ({nouveau['bdd'][0]}) : base {base} créée, compte autorisé depuis {vm['adresse']} seulement"
+               for base in vm["services"] if base in APPLICATIONS_BDD and nouveau["bdd"]]))
     for nom in sorted(set(deploye["vms"]) - set(nouveau["vms"])):
         dependants = [n for n, vm in nouveau["vms"].items() if _depend_de(vm, deploye["vms"][nom])]
         changements.append(Changement(
@@ -119,6 +122,8 @@ def comparer(deploye: dict, plan: Plan) -> list[Changement]:
              f"{rp} : site HTTPS (TLS 1.2/1.3), HTTP redirigé vers HTTPS",
              f"pare-feu : 80 et 443 de l'adresse WAN redirigés vers {rp}, seul autorisé à joindre {service}"]
             + ([f"GLPI : adresse publique https://{nom_web} (liens des notifications)"] if service == "glpi" else [])
+            + ([f"Nextcloud : liens en https://{nom_web}, {rp} seul proxy de confiance"]
+               if service == "nextcloud" else [])
             + [f"test : https://{nom_web} répond depuis le PC avec un certificat valide"]))
 
     nouveaux_comptes = sorted(set(nouveau["comptes"]) - set(deploye["comptes"]))
@@ -139,9 +144,10 @@ def nouveaux_publies(deploye: dict, nouveau: dict) -> list[str]:
 
 def _depend_de(vm: dict, cible: dict) -> bool:
     """La machine vm utilise-t-elle le serveur cible (contrôleur de domaine, base de données) ?"""
-    if "ad-foret" in cible["roles"] and (vm["domaine"] or "glpi" in vm["services"]):
+    applis = set(vm["services"]) & {"glpi", "nextcloud"}
+    if "ad-foret" in cible["roles"] and (vm["domaine"] or applis):
         return True
-    return "mariadb" in cible["services"] and "glpi" in vm["services"]
+    return "mariadb" in cible["services"] and bool(applis)
 
 
 def _deplacement(nom: str, avant: dict, apres: dict, nouveau: dict) -> Changement:
@@ -158,17 +164,21 @@ def _deplacement(nom: str, avant: dict, apres: dict, nouveau: dict) -> Changemen
                                  "appliquer, puis la remettre dans sa nouvelle zone.")
     if "mariadb" in apres["services"]:
         return Changement(nom, resume, possible=False,
-                          raison="déplacer le serveur de bases demande de reconfigurer GLPI : pas encore automatisé.")
+                          raison="déplacer le serveur de bases demande de reconfigurer ses applications : "
+                                 "pas encore automatisé.")
     actions = []
     if avant["zone"] != apres["zone"]:
         actions.append(f"carte réseau rebranchée sur le segment de la zone {apres['zone']}")
     actions += [f"adresse {apres['adresse']}, passerelle et DNS de la zone appliqués",
                 "enregistrement DNS mis à jour"]
-    if "glpi" in apres["services"] and nouveau["proxy"]:
-        actions.append("reverse proxy : redirigé vers la nouvelle adresse")
-        actions.append("pare-feu : flux du reverse proxy vers GLPI mis à jour")
-    if "glpi" in apres["services"] and nouveau["bdd"]:
-        actions.append(f"MariaDB ({nouveau['bdd'][0]}) : compte glpi autorisé depuis la nouvelle adresse seulement")
+    for appli, libelle in (("glpi", "GLPI"), ("nextcloud", "Nextcloud")):
+        if appli in apres["services"] and nouveau["proxy"]:
+            actions.append(f"reverse proxy : {libelle} redirigé vers la nouvelle adresse")
+            actions.append(f"pare-feu : flux du reverse proxy vers {libelle} mis à jour")
+        if appli in apres["services"] and nouveau["bdd"]:
+            actions.append(f"MariaDB ({nouveau['bdd'][0]}) : compte {appli} autorisé depuis la nouvelle adresse seulement")
+    if "nextcloud" in apres["services"]:
+        actions.append("Nextcloud : nouvelle adresse ajoutée aux domaines de confiance")
     if "reverse-proxy" in apres["services"]:
         actions.append("pare-feu : redirection 80/443 vers la nouvelle adresse du reverse proxy")
     actions.append("vérification complète (lab verifier), retour automatique à l'instantané en cas d'échec")
@@ -264,7 +274,11 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         etat["machines"][nom].update(adresse=vm.cartes[0].adresse, segment=vm.cartes[0].reseau)
         for dc in [n for n, v in nouveau["vms"].items() if "ad-foret" in v["roles"]]:
             oublier(dc, "dns-lab")
-        if "glpi" in vm.services:
+        if "nextcloud" in vm.services:
+            vmware.executer_invite(vmx, "vforge", mot_de_passe, "/usr/bin/sudo", "-u", "www-data", "php",
+                                   "/var/www/nextcloud/occ", "config:system:set", "trusted_domains", "2",
+                                   f"--value={vm.cartes[0].adresse.split('/')[0]}")
+        if set(vm.services) & {"glpi", "nextcloud"}:
             for machine in services_de("reverse-proxy"):
                 oublier(machine, "reverse-proxy")
             for machine in services_de("mariadb"):
@@ -280,6 +294,13 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
     if publies:  # le reverse proxy déjà en place reçoit les nouveaux sites (rôle rejoué)
         for machine in services_de("reverse-proxy"):
             oublier(machine, "reverse-proxy")
+    ajoutees = set(nouveau["vms"]) - set(deploye["vms"])
+    if ajoutees or publies:  # enregistrements et alias DNS des nouvelles machines (rôle rejoué, idempotent)
+        for dc in [n for n, v in nouveau["vms"].items() if "ad-foret" in v["roles"]]:
+            oublier(dc, "dns-lab")
+    if any(set(nouveau["vms"][n]["services"]) & set(APPLICATIONS_BDD) for n in ajoutees):
+        for machine in services_de("mariadb"):  # une base de plus sur le serveur MariaDB (rôle idempotent)
+            oublier(machine, "mariadb")
 
     # Pare-feu : nouvelle configuration (zones, flux, publication) appliquée au redémarrage.
     pare_feu = next((vm for vm in plan.vms if vm.modele == "opnsense"), None)
@@ -325,3 +346,15 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
                                           "/usr/bin/sudo", "-u", "www-data", "php", "/var/www/glpi/bin/console",
                                           "config:set", "--context=core", "url_base", url):
                 raise lab.ErreurLab(f"{nom} : adresse publique de GLPI non modifiée.")
+    if "nextcloud" in publies:  # Nextcloud déjà installé : liens en HTTPS, reverse proxy de confiance
+        etat = lab.lire_etat(params, plan.lab)
+        for nom in services_de("nextcloud"):
+            afficher(f"  {nom} : Nextcloud derrière le reverse proxy -> https://nextcloud.{plan.domaine}")
+            for reglage in (["overwriteprotocol", "--value=https"],
+                            ["overwritehost", f"--value=nextcloud.{plan.domaine}"],
+                            ["overwrite.cli.url", f"--value=https://nextcloud.{plan.domaine}"],
+                            ["trusted_proxies", "0", f"--value={plan.proxy}"]):
+                if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "vforge", mot_de_passe,
+                                              "/usr/bin/sudo", "-u", "www-data", "php", "/var/www/nextcloud/occ",
+                                              "config:system:set", *reglage):
+                    raise lab.ErreurLab(f"{nom} : réglage {reglage[0]} de Nextcloud non modifié.")

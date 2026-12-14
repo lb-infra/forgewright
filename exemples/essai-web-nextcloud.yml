@@ -1,0 +1,47 @@
+# Variante d'essai-web pour « vforge lab appliquer » : ajout de Nextcloud (SRV-NC), base sur SRV-BDD,
+# comptes de l'AD, publié en HTTPS par SRV-RP à côté de GLPI.
+# Essai de publication HTTPS : GLPI (zone serveurs, base sur SRV-BDD) publié par un reverse proxy nginx en DMZ.
+# Le pare-feu redirige 80/443 de son adresse WAN vers le reverse proxy, qui seul peut joindre GLPI.
+# Après déploiement : vforge lab verifier exemples/essai-web.yml, puis vforge lab acces exemples/essai-web.yml
+lab: essai-web
+profil: 16go
+mode: examen
+utilisateurs: utilisateurs-essai.csv   # OU, groupes et comptes créés dans l'AD
+site:
+  id: 5                      # plan 10.5.x.x
+  domaine: essai.internal
+  netbios: ESSAI
+zones:
+  serveurs: { vlan: 10 }
+  dmz:      { vlan: 20 }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns]
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    domaine: true            # comptes AD sur le serveur Linux (realmd, SSSD)
+    services:
+      - glpi: { ldap: SRV-DC01, publier: { via: reverse-proxy, https: true } }
+  - nom: SRV-RP
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
+  - nom: SRV-BDD
+    modele: debian13
+    zone: serveurs
+    ip: 11
+    domaine: true
+    services: [mariadb]   # base de GLPI déportée, accès réservé à SRV-GLPI
+  - nom: SRV-NC             # nouveau : Nextcloud
+    modele: debian13
+    zone: serveurs
+    ip: 12
+    services:
+      - nextcloud: { ldap: SRV-DC01, publier: { via: reverse-proxy, https: true } }

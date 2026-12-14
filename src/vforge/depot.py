@@ -413,6 +413,60 @@ def preparer_glpi(params: Parametres, branche: str = BRANCHE_GLPI, afficher=prin
     return archive
 
 
+# --- Nextcloud -----------------------------------------------------------------------------------
+#
+# Archive officielle publiée sur GitHub (nextcloud-releases/server, étiquettes « v35.0.3 »), dernière
+# version corrective de la branche choisie, vérifiée par l'empreinte SHA-256 que GitHub publie pour
+# chaque fichier. Branche 35 : maintenue jusqu'en septembre 2027, compatible PHP 8.4 (Debian 13).
+
+API_NEXTCLOUD = "https://api.github.com/repos/nextcloud-releases/server/releases?per_page=50"
+BRANCHE_NEXTCLOUD = "35"
+
+
+def preparer_nextcloud(params: Parametres, branche: str = BRANCHE_NEXTCLOUD, afficher=print,
+                       ouvrir=urllib.request.urlopen) -> Path:
+    import json
+
+    dossier = params.paquets / "nextcloud"
+    dossier.mkdir(parents=True, exist_ok=True)
+    cle = lambda p: [int(n) for n in re.findall(r"\d+", p.name)]  # noqa: E731
+    locaux = sorted(dossier.glob(f"nextcloud-{branche}.*.tar.bz2"), key=cle)
+    try:
+        requete = urllib.request.Request(API_NEXTCLOUD, headers={"User-Agent": "VForge",
+                                                                "Accept": "application/vnd.github+json"})
+        with ouvrir(requete, timeout=30) as reponse:
+            versions = json.loads(reponse.read().decode("utf-8"))
+    except OSError as exc:
+        if locaux:
+            afficher(f"Nextcloud : hors ligne ({exc}), utilisation de {locaux[-1].name}")
+            return locaux[-1]
+        raise ErreurDepot(f"Nextcloud : téléchargement impossible et aucune archive dans {dossier}.") from None
+
+    candidates = []
+    for version in versions:
+        nom = version.get("tag_name", "").removeprefix("v")
+        if version.get("prerelease") or version.get("draft") or not re.fullmatch(rf"{re.escape(branche)}\.\d+\.\d+", nom):
+            continue
+        actif = next((a for a in version.get("assets", []) if a.get("name") == f"nextcloud-{nom}.tar.bz2"), None)
+        if actif:
+            candidates.append(([int(n) for n in nom.split(".")], actif))
+    if not candidates:
+        raise ErreurDepot(f"Nextcloud : aucune version {branche}.x publiée trouvée.")
+    _, actif = max(candidates, key=lambda c: c[0])
+    archive = dossier / actif["name"]
+    attendue = (actif.get("digest") or "").removeprefix("sha256:").lower()
+    if not attendue:
+        raise ErreurDepot(f"Nextcloud : pas d'empreinte publiée pour {archive.name}, téléchargement refusé.")
+    if not (archive.exists() and sha256(archive) == attendue):
+        afficher(f"Nextcloud : téléchargement de {archive.name} (environ 250 Mo)")
+        telecharger(actif["browser_download_url"], archive, afficher=afficher, ouvrir=ouvrir)
+        if sha256(archive) != attendue:
+            archive.unlink()
+            raise ErreurDepot(f"Nextcloud : empreinte incorrecte pour {archive.name}, fichier supprimé.")
+    afficher(f"Nextcloud : {archive.name} vérifié")
+    return archive
+
+
 # --- Nettoyage du dépôt -------------------------------------------------------------------------------
 
 RESTES_PACKER = ("packer-cache", "packer-plugins")  # Packer n'est plus utilisé depuis le 06/12/2026

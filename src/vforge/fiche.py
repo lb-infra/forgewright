@@ -37,7 +37,7 @@ SERVICES = {
     "glpi": "GLPI (gestion de parc et assistance)",
     "mariadb": "serveur de bases MariaDB",
     "reverse-proxy": "reverse proxy HTTPS (nginx)",
-    "nextcloud": "Nextcloud",
+    "nextcloud": "Nextcloud (partage de fichiers et agendas)",
     "proxmox": "hyperviseur Proxmox VE (imbriqué)",
 }
 
@@ -150,16 +150,29 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
             fiche.notes.append(f"base glpi sur {plan.bdd[0]} ({plan.bdd[1]}:3306)")
         else:
             fiche.notes.append("base glpi locale (MariaDB sur la même machine)")
+    if "nextcloud" in vm.services:
+        public = f", publié en https://nextcloud.{plan.domaine}" if plan.proxy else ""
+        fiche.services.append(f"Nextcloud : http://{ip}{public}")
+        fiche.acces.append(Acces("Nextcloud, administrateur local", "admin", admin, "groupe admin de Nextcloud"))
+        if controleur:
+            fiche.acces.append(Acces("Nextcloud, comptes du domaine (LDAPS)", "prenom.nom", None,
+                                     "comptes actifs de l'annuaire ; groupes GG_<Service> visibles pour le partage"))
+            fiche.acces.append(Acces(f"compte de service de lecture de l'annuaire (sur {controleur.nom})",
+                                     "svc-nextcloud", f"labs/{plan.lab}/svc-nextcloud"))
+        fiche.notes.append(f"base nextcloud sur {plan.bdd[0]} ({plan.bdd[1]}:3306)" if plan.bdd
+                           else "base nextcloud locale (MariaDB sur la même machine)")
+        fiche.notes.append("données hors de la racine web (/var/lib/nextcloud), tâches de fond par cron")
     if "proxmox" in vm.services:
         fiche.services.append("Proxmox VE : https://<adresse vue>:8006 (domaine « Proxmox VE authentication server »)")
         fiche.acces.append(Acces("interface web et API de Proxmox VE", "admin@pve", admin, "rôle Administrator sur /"))
         fiche.notes.append("hyperviseur imbriqué : nécessite VT-x exposé (vhv.enable) et Hyper-V désactivé sur l'hôte")
     if "mariadb" in vm.services:
         fiche.services.append(f"MariaDB : {ip}:3306 (n'écoute que sur cette adresse)")
-        clients = [(v.nom, _ip(v.cartes[0].adresse)) for v in plan.vms if "glpi" in v.services]
-        for nom, adresse in clients:
-            fiche.acces.append(Acces(f"base glpi, utilisable seulement depuis {nom} ({adresse})", "glpi",
-                                     f"labs/{plan.lab}/bdd-glpi"))
+        for base in ("glpi", "nextcloud"):
+            for v in plan.vms:
+                if base in v.services:
+                    fiche.acces.append(Acces(f"base {base}, utilisable seulement depuis {v.nom} "
+                                             f"({_ip(v.cartes[0].adresse)})", base, f"labs/{plan.lab}/bdd-{base}"))
         fiche.acces.append(Acces("administration MariaDB", "root", None, "sudo mariadb (authentification par socket)"))
     if "reverse-proxy" in vm.services:
         for service, cible, port in plan.publies:
