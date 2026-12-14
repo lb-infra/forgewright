@@ -112,6 +112,12 @@ class Executant:
             time.sleep(15)
 
 
+def redemarrer_linux(executant: "Executant") -> None:
+    """Redémarre une machine Linux et attend que les VMware Tools répondent de nouveau."""
+    executant.commande("/bin/sh", "-c", "sudo systemctl reboot", delai=30)  # la connexion se coupe : sans importance
+    executant.attendre(controle=("/bin/true",), delai=900)
+
+
 def _executant(vmware, etat, vm: VMPlanifiee, utilisateur: str, mot_de_passe: str, dossier: Path, afficher):
     linux = CATALOGUE[vm.modele].systeme == "linux"
     return Executant(vmware, Path(etat["machines"][vm.nom]["vmx"]), "vforge" if linux else utilisateur,
@@ -335,3 +341,29 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                 fichier.unlink()  # la clé privée ne reste pas sur le disque de l'hôte
         executant.script_linux("reverse-proxy")
         noter(vm, "reverse-proxy")
+
+    for vm in services:
+        if "proxmox" not in vm.services or fait(vm, "proxmox"):
+            continue
+        if vm.modele != "debian13":
+            raise ErreurRole(f"{vm.nom} : Proxmox VE s'installe sur le modèle debian13 (méthode officielle).")
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        if not fait(vm, "proxmox-noyau"):
+            afficher(f"  {vm.nom} : Proxmox VE, phase 1 (dépôt, noyau Proxmox), puis redémarrage")
+            executant.script_linux("proxmox-noyau")
+            noter(vm, "proxmox-noyau")
+            redemarrer_linux(executant)
+        afficher(f"  {vm.nom} : Proxmox VE, phase 2 (paquets, pont vmbr0, compte admin@pve), puis redémarrage")
+        parametres = dossier / vm.nom / "role-proxmox.env"
+        parametres.parent.mkdir(parents=True, exist_ok=True)
+        parametres.write_text(f"MDP={shlex.quote(mot_de_passe)}\n", encoding="utf-8", newline="\n")
+        try:
+            executant.deposer(parametres, "/tmp/role-proxmox.env")
+        finally:
+            parametres.unlink()  # mot de passe : jamais laissé sur le disque de l'hôte
+        executant.script_linux("proxmox")
+        redemarrer_linux(executant)
+        if not executant.commande("/bin/sh", "-c", "pveversion && curl -sk -o /dev/null https://localhost:8006/",
+                                  delai=60):
+            raise ErreurRole(f"{vm.nom} : Proxmox VE ne répond pas après le redémarrage (pveversion, port 8006).")
+        noter(vm, "proxmox")
