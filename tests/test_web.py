@@ -24,13 +24,15 @@ def interface(tmp_path, monkeypatch):
     app.serveur.server_close()
 
 
-def requete(app, chemin, methode="GET", cookie=None, hote=None, corps=None, origine=None):
+def requete(app, chemin, methode="GET", cookie=None, hote=None, corps=None, origine=None, site=None):
     c = http.client.HTTPConnection("127.0.0.1", app.port, timeout=10)
     entetes = {"Host": hote or f"127.0.0.1:{app.port}"}
     if cookie:
         entetes["Cookie"] = f"{COOKIE}={cookie}"
     if origine:
         entetes["Origin"] = origine
+    if site:
+        entetes["Sec-Fetch-Site"] = site
     if corps is not None:
         entetes["Content-Type"] = "application/x-www-form-urlencoded"
     c.request(methode, chemin, body=corps, headers=entetes)
@@ -70,3 +72,9 @@ def test_envoi_de_formulaire_controle(interface):
     statut, _, page = requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session,
                               corps="maitre=faux", origine=origine)
     assert statut == 400 and "Action impossible" in page and not interface.taches
+    # Edge : « Origin: null » mais Sec-Fetch-Site same-origin -> accepté (refusé ensuite pour le mot de passe).
+    assert requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session, corps="maitre=faux",
+                   origine="null", site="same-origin")[0] == 400
+    # Autre site : refusé.
+    assert requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session, corps="maitre=faux",
+                   origine="null", site="cross-site")[0] == 403
