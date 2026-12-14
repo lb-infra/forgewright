@@ -47,7 +47,9 @@ class Proxmox:
         return connexion
 
     def requete(self, methode: str, chemin: str, donnees: dict | None = None):
-        corps = urllib.parse.urlencode({k: v for k, v in (donnees or {}).items() if v is not None}) if donnees else None
+        # doseq : une liste devient un paramètre répété (ex. « command » de l'agent invité)
+        corps = urllib.parse.urlencode({k: v for k, v in (donnees or {}).items() if v is not None},
+                                       doseq=True) if donnees else None
         if methode in ("GET", "DELETE") and corps:  # paramètres dans l'adresse pour GET et DELETE
             chemin, corps = f"{chemin}?{corps}", None
         entetes = {"Authorization": f"PVEAPIToken={self.jeton}", "Accept": "application/json"}
@@ -94,6 +96,82 @@ class Proxmox:
 
     def stockages(self, noeud: str) -> dict[str, dict]:
         return {s["storage"]: s for s in self.requete("GET", f"/nodes/{noeud}/storage")}
+
+
+# Réseau du lab ---------------------------------------------------------------------------------------
+PONT_LAB = "vmbr1"
+
+
+def assurer_pont_vlan(px: Proxmox, noeud: str, ports: str = "", afficher=print) -> bool:
+    """Pont des zones du lab, compatible VLAN : une étiquette VLAN par zone (comme un switch administrable).
+    ports : carte physique reliée au switch (mini-PC) ; vide pour un hôte imbriqué (réseau interne).
+    Renvoie True si le pont a été créé ou modifié."""
+    cartes = {c["iface"]: c for c in px.requete("GET", f"/nodes/{noeud}/network")}
+    pont = cartes.get(PONT_LAB)
+    if pont and int(pont.get("bridge_vlan_aware") or 0) == 1 and (pont.get("bridge_ports") or "") == ports:
+        afficher(f"  Pont {PONT_LAB} déjà prêt (compatible VLAN{', relié à ' + ports if ports else ', interne'})")
+        return False
+    reglages = {"type": "bridge", "autostart": 1, "bridge_vlan_aware": 1, "bridge_ports": ports or None,
+                "comments": "VForge : zones du lab (une etiquette VLAN par zone)"}
+    if pont:
+        px.requete("PUT", f"/nodes/{noeud}/network/{PONT_LAB}", reglages)
+    else:
+        px.requete("POST", f"/nodes/{noeud}/network", {"iface": PONT_LAB, **reglages})
+    afficher(f"  Pont {PONT_LAB} compatible VLAN{' relié à ' + ports if ports else ' (interne)'} : application")
+    upid = px.requete("PUT", f"/nodes/{noeud}/network")  # applique la configuration (ifreload), sans redémarrage
+    if upid:
+        px.attendre_tache(noeud, upid, delai=120)
+    actif = {c["iface"]: c for c in px.requete("GET", f"/nodes/{noeud}/network")}.get(PONT_LAB, {})
+    if not actif.get("active"):
+        raise ErreurProxmox(f"Le pont {PONT_LAB} n'est pas actif après application.")
+    return True
+
+
+# Agent invité QEMU : l'équivalent des VMware Tools (commandes et fichiers dans la VM, sans réseau) ------------
+TAILLE_MAX_FICHIER_AGENT = 60 * 1024  # limite de l'API file-write de Proxmox
+
+
+def agent_repond(px: Proxmox, noeud: str, vmid: int) -> bool:
+    try:
+        px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/ping")
+        return True
+    except ErreurProxmox:
+        return False
+
+
+def attendre_agent(px: Proxmox, noeud: str, vmid: int, delai: int = 300) -> None:
+    limite = time.monotonic() + delai
+    while not agent_repond(px, noeud, vmid):
+        if time.monotonic() > limite:
+            raise ErreurProxmox(f"L'agent invité de la VM {vmid} ne répond pas après {delai // 60} min.")
+        time.sleep(5)
+
+
+def executer(px: Proxmox, noeud: str, vmid: int, commande: list[str], delai: int = 600) -> tuple[int, str, str]:
+    """Lance une commande dans la VM par l'agent invité ; renvoie (code de sortie, sortie, erreurs)."""
+    pid = px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/exec", {"command": commande})["pid"]
+    limite = time.monotonic() + delai
+    while True:
+        etat = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/exec-status", {"pid": pid})
+        if etat.get("exited"):
+            return int(etat.get("exitcode", 0)), etat.get("out-data", ""), etat.get("err-data", "")
+        if time.monotonic() > limite:
+            raise ErreurProxmox(f"Commande trop longue dans la VM {vmid} ({delai // 60} min) : {commande[0]}")
+        time.sleep(2)
+
+
+def ecrire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str, contenu: bytes) -> None:
+    """Dépose un petit fichier dans la VM (scripts, paramètres) ; les gros fichiers passent par un autre chemin."""
+    import base64
+
+    if len(contenu) > TAILLE_MAX_FICHIER_AGENT:
+        raise ErreurProxmox(f"{chemin} : {len(contenu) // 1024} Ko, trop gros pour l'agent invité (60 Ko au plus).")
+    px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/file-write",
+               {"file": chemin, "content": base64.b64encode(contenu).decode("ascii"), "encode": 0})
+
+
+def lire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str) -> str:
+    return px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/file-read", {"file": chemin}).get("content", "")
 
 
 def sommes_debian(ouvrir) -> str:
