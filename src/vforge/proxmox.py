@@ -17,7 +17,8 @@ import urllib.parse
 PORT = 8006
 IMAGE_DEBIAN = "debian-13-genericcloud-amd64.qcow2"
 URL_DEBIAN = "https://cloud.debian.org/images/cloud/trixie/latest/"
-ID_MODELE_DEBIAN = 9000
+ID_MODELE_DEBIAN = 9001  # 9000 : premier essai sans agent, gardé tant que son clone existe
+NOM_MODELE_DEBIAN = "modele-debian13-agent"
 STOCKAGE_VM = "vforge"
 
 
@@ -184,16 +185,73 @@ def sommes_debian(ouvrir) -> str:
     raise ErreurProxmox(f"{IMAGE_DEBIAN} absent de SHA512SUMS sur {URL_DEBIAN}")
 
 
-def creer_modele_debian(px: Proxmox, ouvrir, afficher=print) -> str:
-    """Modèle Debian 13 dans Proxmox : image cloud officielle (empreinte vérifiée par Proxmox), cloud-init."""
+SNIPPET_MODELE = "vforge-modele-debian.yaml"
+# Préparation unique du modèle, avec Internet (pont vmbr0) : agent invité installé, puis cloud-init remis à zéro
+# pour que chaque clone se configure à son premier démarrage, et arrêt de la VM.
+CLOUD_INIT_MODELE = """#cloud-config
+package_update: true
+packages:
+  - qemu-guest-agent
+runcmd:
+  - [systemctl, enable, qemu-guest-agent]
+  - [cloud-init, clean, --logs]
+  - [sh, -c, "truncate -s 0 /etc/machine-id && rm -f /var/lib/dbus/machine-id"]
+power_state:
+  mode: poweroff
+  timeout: 60
+"""
+
+
+class HoteSSH:
+    """Accès SSH à l'hôte Proxmox, seulement pour ce que l'API ne fait pas : déposer un snippet cloud-init."""
+
+    def __init__(self, connecter):
+        self._connecter = connecter  # fonction sans argument qui renvoie un client paramiko connecté
+
+    def _commande(self, client, commande: str) -> None:
+        _, sortie, erreurs = client.exec_command(commande, timeout=60)
+        if sortie.channel.recv_exit_status() != 0:
+            raise ErreurProxmox(f"Hôte Proxmox : « {commande} » en échec ({erreurs.read().decode(errors='replace')})")
+
+    def deposer_snippet(self, nom: str, contenu: str) -> None:
+        client = self._connecter()
+        try:
+            with client.open_sftp() as sftp, sftp.open(f"/tmp/{nom}", "w") as fichier:
+                fichier.write(contenu)
+            self._commande(client, f"sudo install -D -m 644 /tmp/{nom} /var/lib/vz/snippets/{nom} && rm -f /tmp/{nom}")
+        finally:
+            client.close()
+
+    def supprimer_snippet(self, nom: str) -> None:
+        client = self._connecter()
+        try:
+            self._commande(client, f"sudo rm -f /var/lib/vz/snippets/{nom}")
+        finally:
+            client.close()
+
+
+def _contenus_local(px: Proxmox, *voulus: str) -> None:
+    contenus = set(px.requete("GET", "/storage/local").get("content", "").split(","))
+    if not set(voulus) <= contenus:
+        px.requete("PUT", "/storage/local", {"content": ",".join(sorted(contenus | set(voulus)))})
+
+
+def attendre_arret(px: Proxmox, noeud: str, vmid: int, delai: int = 1200) -> None:
+    limite = time.monotonic() + delai
+    while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
+        if time.monotonic() > limite:
+            raise ErreurProxmox(f"La VM {vmid} ne s'est pas arrêtée après {delai // 60} min (préparation bloquée ?).")
+        time.sleep(10)
+
+
+def creer_modele_debian(px: Proxmox, ouvrir, hote: HoteSSH, afficher=print) -> str:
+    """Modèle Debian 13 : image cloud officielle (SHA-512 vérifiée), agent invité QEMU installé une fois avec
+    Internet, cloud-init remis à zéro ; les clones se configurent ensuite sans Internet."""
     noeud = px.noeud()
     if ID_MODELE_DEBIAN in px.machines(noeud):
         afficher(f"  Modèle {ID_MODELE_DEBIAN} déjà présent")
         return noeud
-    local = px.requete("GET", "/storage/local")
-    contenus = set(local.get("content", "").split(","))
-    if "import" not in contenus:
-        px.requete("PUT", "/storage/local", {"content": ",".join(sorted(contenus | {"import"}))})
+    _contenus_local(px, "import", "snippets")
     images = {c["volid"] for c in px.requete("GET", f"/nodes/{noeud}/storage/local/content", {"content": "import"})}
     volume = f"local:import/{IMAGE_DEBIAN}"
     if volume not in images:
@@ -202,38 +260,64 @@ def creer_modele_debian(px: Proxmox, ouvrir, afficher=print) -> str:
             "content": "import", "filename": IMAGE_DEBIAN, "url": URL_DEBIAN + IMAGE_DEBIAN,
             "checksum": sommes_debian(ouvrir), "checksum-algorithm": "sha512"})
         px.attendre_tache(noeud, upid, afficher=afficher)
-    afficher(f"  Création du modèle {ID_MODELE_DEBIAN} (modele-debian13) sur le stockage {STOCKAGE_VM}")
-    upid = px.requete("POST", f"/nodes/{noeud}/qemu", {
-        "vmid": ID_MODELE_DEBIAN, "name": "modele-debian13", "ostype": "l26", "memory": 1024, "cores": 1,
-        "scsihw": "virtio-scsi-single", "scsi0": f"{STOCKAGE_VM}:0,import-from={volume}",
-        "ide2": f"{STOCKAGE_VM}:cloudinit", "boot": "order=scsi0", "serial0": "socket", "vga": "serial0",
-        "net0": "virtio,bridge=vmbr0", "agent": "enabled=1"})
-    px.attendre_tache(noeud, upid, afficher=afficher)
-    px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/template")
+    afficher(f"  Création de la VM {ID_MODELE_DEBIAN} ({NOM_MODELE_DEBIAN}) sur le stockage {STOCKAGE_VM}")
+    hote.deposer_snippet(SNIPPET_MODELE, CLOUD_INIT_MODELE)
+    try:
+        px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu", {
+            "vmid": ID_MODELE_DEBIAN, "name": NOM_MODELE_DEBIAN, "ostype": "l26", "memory": 1024, "cores": 1,
+            "cpu": "host", "scsihw": "virtio-scsi-single", "scsi0": f"{STOCKAGE_VM}:0,import-from={volume}",
+            "ide2": f"{STOCKAGE_VM}:cloudinit", "boot": "order=scsi0", "serial0": "socket", "vga": "serial0",
+            "net0": "virtio,bridge=vmbr0", "ipconfig0": "ip=dhcp", "agent": "enabled=1",
+            "cicustom": f"user=local:snippets/{SNIPPET_MODELE}",
+            "description": "VForge : Debian 13 cloud, agent invite QEMU, cloud-init"}), afficher=afficher)
+        afficher("  Préparation (agent invité QEMU par Internet, puis arrêt) : quelques minutes")
+        px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/status/start"))
+        attendre_arret(px, noeud, ID_MODELE_DEBIAN)
+        px.requete("PUT", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/config", {"delete": "cicustom"})
+        px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/template")
+    finally:
+        hote.supprimer_snippet(SNIPPET_MODELE)
     return noeud
 
 
-def essai_vm(px: Proxmox, mot_de_passe: str, garder: bool = False, afficher=print, attente: int = 90) -> str:
-    """Clone lié du modèle, démarré : prouve que la virtualisation imbriquée (KVM) fonctionne."""
+ZONE_ESSAI = (10, "10.99.10")  # VLAN et réseau de la zone d'essai sur vmbr1 (isolée, sans Internet)
+
+
+def essai_vm(px: Proxmox, mot_de_passe: str, garder: bool = False, afficher=print) -> str:
+    """Deux clones liés dans une zone du pont vmbr1 (VLAN 10) : l'agent invité répond, cloud-init a appliqué
+    l'adresse, et l'un joint l'autre (virtualisation imbriquée, VLAN, agent)."""
     noeud = px.noeud()
-    vmid = 9100
-    if vmid in px.machines(noeud):
-        _supprimer(px, noeud, vmid)
-    afficher(f"  Clone lié {vmid} (essai-debian) depuis le modèle {ID_MODELE_DEBIAN}")
-    px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/clone",
-                                        {"newid": vmid, "name": "essai-debian", "full": 0}))
-    px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/config",
-               {"ciuser": "vforge", "cipassword": mot_de_passe, "ipconfig0": "ip=dhcp"})
-    afficher("  Démarrage (KVM imbriqué)")
-    px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
-    time.sleep(attente)
-    etat = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current")
-    if etat.get("status") != "running":
-        raise ErreurProxmox(f"La VM d'essai ne tourne pas ({etat.get('status')}).")
-    resultat = f"VM {vmid} en marche depuis {etat.get('uptime', 0)} s, {etat.get('cpus')} vCPU"
+    vlan, reseau = ZONE_ESSAI
+    machines = {9101: (f"{reseau}.1", "essai-debian-1"), 9102: (f"{reseau}.2", "essai-debian-2")}
+    for vmid, (adresse, nom) in machines.items():
+        if vmid in px.machines(noeud):
+            _supprimer(px, noeud, vmid)
+        afficher(f"  Clone lié {vmid} ({nom}) : zone VLAN {vlan} sur {PONT_LAB}, {adresse}/24")
+        px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/clone",
+                                            {"newid": vmid, "name": nom, "full": 0}))
+        px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/config", {
+            "net0": f"virtio,bridge={PONT_LAB},tag={vlan}", "ipconfig0": f"ip={adresse}/24",
+            "ciuser": "vforge", "cipassword": mot_de_passe})
+        px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
+    afficher("  Attente de l'agent invité des deux VM")
+    for vmid in machines:
+        attendre_agent(px, noeud, vmid)
+    code, sortie, _ = executer(px, noeud, 9101, ["sh", "-c", ". /etc/os-release && echo $PRETTY_NAME"])
+    systeme = sortie.strip() or "?"
+    code_ip, sortie_ip, _ = executer(px, noeud, 9102, ["ip", "-4", "-br", "addr"])
+    if f"{reseau}.2/24" not in sortie_ip:
+        raise ErreurProxmox(f"cloud-init n'a pas appliqué l'adresse {reseau}.2 : {sortie_ip.strip()}")
+    afficher(f"  {systeme} ; adresse {reseau}.2 appliquée par cloud-init")
+    # ping, ou à défaut une connexion au port SSH de l'autre VM (bash) : l'image cloud n'a pas toujours ping
+    code_ping, sortie_ping, _ = executer(px, noeud, 9101, ["bash", "-c", f"ping -c 3 -W 2 {reseau}.2 2>/dev/null || "
+                                                           f"timeout 5 bash -c 'echo > /dev/tcp/{reseau}.2/22'"])
+    if code_ping != 0:
+        raise ErreurProxmox(f"essai-debian-1 ne joint pas essai-debian-2 dans le VLAN {vlan} : {sortie_ping.strip()}")
+    resultat = f"{systeme}, agent invité OK, {reseau}.1 joint {reseau}.2 dans le VLAN {vlan}"
     if not garder:
-        _supprimer(px, noeud, vmid)
-        resultat += ", puis supprimée"
+        for vmid in machines:
+            _supprimer(px, noeud, vmid)
+        resultat += " ; VM d'essai supprimées"
     return resultat
 
 

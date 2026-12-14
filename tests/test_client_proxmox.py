@@ -64,10 +64,11 @@ class FauxProxmox(pxm.Proxmox):
 
     def requete(self, methode, chemin, donnees=None):
         self.appels.append((methode, chemin, donnees))
-        for (m, debut), reponse in self.reponses.items():
-            if m == methode and chemin.startswith(debut):
-                return reponse(donnees) if callable(reponse) else reponse
-        return None
+        candidats = [(debut, r) for (m, debut), r in self.reponses.items() if m == methode and chemin.startswith(debut)]
+        if not candidats:
+            return None
+        _, reponse = max(candidats, key=lambda c: len(c[0]))  # le chemin le plus précis l'emporte
+        return reponse(donnees) if callable(reponse) else reponse
 
 
 def test_pont_vlan_cree_puis_reconnu():
@@ -106,3 +107,63 @@ def test_liste_envoyee_en_parametres_repetes(monkeypatch):
     monkeypatch.setattr(px, "_connexion", lambda: Connexion(journal, donnees={"pid": 1}))
     px.requete("POST", "/nodes/n/qemu/1/agent/exec", {"command": ["ls", "-l"]})
     assert journal[0][2] == "command=ls&command=-l"
+
+
+class FauxHote:
+    def __init__(self):
+        self.snippets = {}
+
+    def deposer_snippet(self, nom, contenu):
+        self.snippets[nom] = contenu
+
+    def supprimer_snippet(self, nom):
+        self.snippets.pop(nom, None)
+
+
+def test_modele_debian_avec_agent_prepare_puis_fige(monkeypatch):
+    monkeypatch.setattr(pxm.time, "sleep", lambda _: None)
+    monkeypatch.setattr(pxm, "sommes_debian", lambda ouvrir: "f" * 128)
+    hote = FauxHote()
+    vus = {}
+
+    def creer(donnees):
+        if donnees and "vmid" in donnees:  # création de la VM (le passage en modèle n'a pas de paramètres)
+            vus["creation"] = donnees
+            assert pxm.SNIPPET_MODELE in hote.snippets  # snippet en place avant la création
+        return "UPID:creer"
+
+    px = FauxProxmox({("GET", "/nodes/n/qemu/9001/status/current"): {"status": "stopped"},
+                      ("GET", "/nodes/n/qemu"): [], ("GET", "/nodes/n/tasks"): {"status": "stopped", "exitstatus": "OK"},
+                      ("GET", "/nodes"): [{"node": "n"}], ("GET", "/storage/local"): {"content": "iso,vztmpl"},
+                      ("GET", "/nodes/n/storage/local/content"): [], ("POST", "/nodes/n/qemu/9001/status/start"): "UPID:s",
+                      ("POST", "/nodes/n/storage/local/download-url"): "UPID:dl", ("POST", "/nodes/n/qemu"): creer})
+    pxm.creer_modele_debian(px, None, hote, afficher=lambda _: None)
+    assert "snippets" in next(a[2]["content"] for a in px.appels if a[:2] == ("PUT", "/storage/local"))
+    assert vus["creation"]["cicustom"] == f"user=local:snippets/{pxm.SNIPPET_MODELE}"
+    assert "qemu-guest-agent" in pxm.CLOUD_INIT_MODELE and "power_state" in pxm.CLOUD_INIT_MODELE
+    chemins = [a[:2] for a in px.appels]
+    assert chemins.index(("PUT", "/nodes/n/qemu/9001/config")) < chemins.index(("POST", "/nodes/n/qemu/9001/template"))
+    assert hote.snippets == {}  # snippet retiré de l'hôte
+
+
+def test_essai_dans_une_zone_vlan(monkeypatch):
+    monkeypatch.setattr(pxm.time, "sleep", lambda _: None)
+    sorties = {"os-release": "Debian GNU/Linux 13 (trixie)\n", "addr": "eth0 UP 10.99.10.2/24\n", "ping": ""}
+
+    def lancer(donnees):
+        texte = " ".join(donnees["command"])
+        lancer.dernier = next(c for c in sorties if c in texte)
+        return {"pid": 1}
+
+    px = FauxProxmox({("GET", "/nodes"): [{"node": "n"}], ("GET", "/nodes/n/qemu/"): {"status": "running"},
+                      ("GET", "/nodes/n/qemu"): [], ("GET", "/nodes/n/tasks"): {"status": "stopped", "exitstatus": "OK"},
+                      ("POST", "/nodes/n/qemu/9101/agent/exec"): lancer, ("POST", "/nodes/n/qemu/9102/agent/exec"): lancer,
+                      ("GET", "/nodes/n/qemu/9101/agent/exec-status"): lambda _: {"exited": 1, "exitcode": 0,
+                                                                                  "out-data": sorties[lancer.dernier]},
+                      ("GET", "/nodes/n/qemu/9102/agent/exec-status"): lambda _: {"exited": 1, "exitcode": 0,
+                                                                                  "out-data": sorties[lancer.dernier]},
+                      ("POST", "/nodes/n/qemu/"): "UPID:x", ("DELETE", "/nodes/n/qemu/"): "UPID:x"})
+    resultat = pxm.essai_vm(px, "Lab4127!", afficher=lambda _: None)
+    assert "Debian GNU/Linux 13" in resultat and "10.99.10.1 joint 10.99.10.2 dans le VLAN 10" in resultat
+    reglages = [a[2] for a in px.appels if a[:2] == ("PUT", "/nodes/n/qemu/9101/config")][0]
+    assert reglages["net0"] == "virtio,bridge=vmbr1,tag=10" and reglages["ipconfig0"] == "ip=10.99.10.1/24"
