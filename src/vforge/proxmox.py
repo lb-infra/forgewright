@@ -222,6 +222,20 @@ class HoteSSH:
         finally:
             client.close()
 
+    def capturer_ecran(self, vmid: int, destination) -> None:
+        """Capture PNG de l'écran d'une VM (moniteur QEMU par la bibliothèque de Proxmox), rapatriée par SFTP."""
+        distant = f"/tmp/vforge-ecran-{vmid}.png"
+        client = self._connecter()
+        try:
+            self._commande(client, "sudo perl -MPVE::QemuServer::Monitor=mon_cmd -e "
+                                   f"'mon_cmd({int(vmid)}, \"screendump\", filename => \"{distant}\", format => \"png\")'"
+                                   f" && sudo chmod 644 {distant}")
+            with client.open_sftp() as sftp:
+                sftp.get(distant, str(destination))
+            self._commande(client, f"sudo rm -f {distant}")
+        finally:
+            client.close()
+
     def supprimer_snippet(self, nom: str) -> None:
         client = self._connecter()
         try:

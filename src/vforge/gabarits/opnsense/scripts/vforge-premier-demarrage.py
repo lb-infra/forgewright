@@ -1,7 +1,7 @@
 #!/usr/local/bin/python3
 """Premier démarrage d'un clone OPNsense VForge (crochet « early », avant la configuration).
 
-VForge transmet par guestinfo :
+VForge transmet par guestinfo (VMware) ou par /conf/vforge/config.json déposé par l'agent invité (Proxmox) :
   vforge.cartes  « MAC=zone=adresse/masque;... » (zone « wan » en DHCP)
   vforge.lan     nom de la zone d'administration (interface LAN d'OPNsense)
   vforge.nom     nom d'hôte, vforge.domaine, vforge.mdp (mot de passe root)
@@ -23,18 +23,50 @@ FAIT = Path("/var/db/vforge/premier-demarrage.fait")  # contient la génération
 JOURNAL = Path("/var/log/vforge-premier-demarrage.log")
 
 
+RPCTOOL = Path("/usr/local/bin/vmware-rpctool")
+# Proxmox (et tout hyperviseur sans guestinfo) : VForge dépose les mêmes valeurs dans un fichier JSON par
+# l'agent invité QEMU, et relit l'état par le même chemin.
+CONFIG_AGENT = Path("/conf/vforge/config.json")
+ETAT_AGENT = Path("/var/db/vforge/etat")
+
+
+def _valeurs_agent():
+    import json
+    try:
+        return json.loads(CONFIG_AGENT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def lire(nom):
-    resultat = subprocess.run(["/usr/local/bin/vmware-rpctool", f"info-get guestinfo.vforge.{nom}"],
-                              capture_output=True, text=True)
+    if CONFIG_AGENT.exists():
+        return str(_valeurs_agent().get(nom, "")).strip()
+    if not RPCTOOL.exists():
+        return ""
+    resultat = subprocess.run([str(RPCTOOL), f"info-get guestinfo.vforge.{nom}"], capture_output=True, text=True)
     return resultat.stdout.strip() if resultat.returncode == 0 else ""
 
 
+def effacer_mdp():
+    """Le mot de passe ne reste pas là où VForge l'a déposé (guestinfo ou fichier de l'agent)."""
+    if CONFIG_AGENT.exists():
+        import json
+        valeurs = _valeurs_agent()
+        valeurs.pop("mdp", None)
+        CONFIG_AGENT.write_text(json.dumps(valeurs), encoding="utf-8")
+    elif RPCTOOL.exists():
+        subprocess.run([str(RPCTOOL), "info-set guestinfo.vforge.mdp "])
+
+
 def signaler(texte):
-    subprocess.run(["/usr/local/bin/vmware-rpctool", f"info-set guestinfo.vforge.etat {texte}"])
+    ETAT_AGENT.parent.mkdir(parents=True, exist_ok=True)
+    ETAT_AGENT.write_text(texte, encoding="utf-8")
+    if RPCTOOL.exists():
+        subprocess.run([str(RPCTOOL), f"info-set guestinfo.vforge.etat {texte}"])
 
 
 def cartes_par_mac():
-    """MAC -> nom d'interface FreeBSD (vmx0, vmx1...)."""
+    """MAC -> nom d'interface FreeBSD (vmx0... sous VMware, vtnet0... sous Proxmox)."""
     sortie = subprocess.run(["ifconfig", "-a", "ether"], capture_output=True, text=True).stdout
     noms, courant = {}, None
     for ligne in sortie.splitlines():
@@ -255,7 +287,7 @@ def main():
         for utilisateur in systeme.findall("user"):
             if utilisateur.findtext("name") == "root":
                 element(utilisateur, "password", empreinte)
-        subprocess.run(["/usr/local/bin/vmware-rpctool", "info-set guestinfo.vforge.mdp "])
+        effacer_mdp()
 
     arbre.write(CONFIG, encoding="utf-8", xml_declaration=True)
     Path("/tmp/config.cache").unlink(missing_ok=True)
