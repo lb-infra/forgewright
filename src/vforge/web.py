@@ -177,7 +177,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
         for cle, valeur in (entetes or {}).items():
             self.send_header(cle, valeur)
@@ -296,8 +296,12 @@ class _Gestionnaire(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if not self._hote_valide() or not self._session_valide():
             return self._refuser()
+        # Formulaire de cette page uniquement : Origin du site, ou à défaut Sec-Fetch-Site posé par le navigateur
+        # lui-même (Edge et Chrome envoient « Origin: null » selon la politique de référent).
         origine = self.headers.get("Origin", "")
-        if origine not in (f"http://127.0.0.1:{self.app.port}", f"http://localhost:{self.app.port}"):
+        site = self.headers.get("Sec-Fetch-Site", "")
+        locales = (f"http://127.0.0.1:{self.app.port}", f"http://localhost:{self.app.port}")
+        if origine not in locales and not (origine in ("", "null") and site == "same-origin"):
             return self._refuser("Origine du formulaire non autorisée.")
         morceaux = [urllib.parse.unquote(m) for m in urllib.parse.urlsplit(self.path).path.strip("/").split("/")]
         if len(morceaux) != 3 or morceaux[0] != "lab" or morceaux[2] not in ("verifier", "deployer"):
