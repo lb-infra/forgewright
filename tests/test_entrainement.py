@@ -135,3 +135,31 @@ def test_chaque_panne_a_un_controle():
     for sujet in ent.catalogue():
         for panne in sujet.pannes:
             assert panne.get("controle"), (sujet.id, panne["description"])
+
+
+def test_chaque_sujet_a_sa_procedure_sans_variable_inconnue():
+    plan = _plan()
+    valeurs = ent.contexte(plan)
+    for sujet in ent.catalogue():
+        texte = ent.procedure(sujet.id, valeurs)
+        inconnues = set(ent.VARIABLE.findall(texte)) - set(valeurs)
+        assert not inconnues, (sujet.id, inconnues)
+        assert "–" not in texte and "—" not in texte
+
+
+def test_procedure_de_depannage_ne_revele_pas_la_panne():
+    plan = _plan()
+    valeurs = ent.contexte(plan)
+    for sujet in ent.catalogue():
+        if sujet.type != "depannage":
+            continue
+        texte = ent.procedure(sujet.id, valeurs)
+        for panne in sujet.pannes:
+            assert ent.remplacer(panne["description"], valeurs) not in texte
+            for action in panne["actions"]:
+                assert ent.remplacer(action["commande"], valeurs) not in texte
+
+
+def test_procedure_remplace_les_valeurs_du_lab():
+    texte = ent.procedure("nouvel-arrivant", ent.contexte(_plan()))
+    assert "OU=Informatique,OU=Utilisateurs,OU=ESSAI,DC=essai,DC=internal" in texte

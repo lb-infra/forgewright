@@ -23,6 +23,9 @@ depot_app = typer.Typer(help="Gérer le dépôt local d'ISO.", no_args_is_help=T
 app.add_typer(depot_app, name="depot")
 lab_app = typer.Typer(help="Planifier, déployer et détruire des labs.", no_args_is_help=True)
 app.add_typer(lab_app, name="lab")
+entrainement_app = typer.Typer(help="S'entraîner à l'épreuve E6 sur un lab déployé (sujets, pannes, recette).",
+                               no_args_is_help=True)
+app.add_typer(entrainement_app, name="entrainement")
 
 
 def _contexte():
@@ -581,6 +584,76 @@ def lab_fiche(
         typer.echo(f"Lab {plan.lab} non déployé : fiches calculées depuis la topologie.")
 
 
+@entrainement_app.command("procedure")
+def entrainement_procedure(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    sujet: str = typer.Option("", "--sujet", help="Sujet à étudier sans exercice en cours (avec --topologie)"),
+    topologie: Path | None = typer.Option(None, "--topologie", help="Topologie YAML, si aucun exercice n'est en cours"),
+    ouvrir: bool = typer.Option(True, "--ouvrir/--sans-ouvrir", help="Ouvrir la procédure dans l'éditeur par défaut"),
+) -> None:
+    """Mode opératoire de l'exercice en cours (notions, schéma, commandes expliquées), avec les valeurs du lab."""
+    import os
+
+    from vforge import entrainement as ent
+    from vforge import lab as labs
+
+    params, journal = _contexte()
+    session = ent.lire_session(params, lab)
+    if session:
+        if session.get("examen"):
+            _erreur("Exercice en mode examen : pas de procédure VForge, seulement tes notes personnelles.")
+        _, plan = _plan_valide(Path(session["topologie"]), params)
+        identifiant = session["sujet"]
+    else:
+        if not (sujet and topologie):
+            _erreur(f"Aucun exercice en cours sur {lab}. Pour étudier un sujet : "
+                    f"vforge entrainement procedure {lab} --sujet <id> --topologie <fichier.yml>")
+        _, plan = _plan_valide(topologie, params)
+        identifiant = sujet
+    try:
+        texte = ent.procedure(identifiant, ent.contexte(plan))
+    except ent.ErreurEntrainement as exc:
+        _erreur(exc)
+    dossier = labs.dossier_lab(params, lab) / "entrainement"
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / f"procedure-{identifiant}.md"
+    chemin.write_text(texte, encoding="utf-8")
+    journal.info("Procédure du sujet %s affichée pour %s", identifiant, lab)
+    typer.echo(f"Procédure : {chemin}")
+    if ouvrir and hasattr(os, "startfile"):
+        os.startfile(chemin)  # noqa: S606 (fichier écrit par VForge)
+
+
+@lab_app.command("console")
+def lab_console(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    machine: str = typer.Argument(..., help="Nom de la machine (ex. SRV-GLPI)"),
+) -> None:
+    """Ouvre la console de la machine dans VMware Workstation (sans chercher son fichier .vmx)."""
+    import os
+    import subprocess
+
+    from vforge import lab as labs
+
+    params, _ = _contexte()
+    machines = labs.lire_etat(params, lab).get("machines", {})
+    nom = next((n for n in machines if n.upper() == machine.upper()), None)
+    if not nom:
+        _erreur(f"Machine {machine} absente du lab {lab} : {', '.join(machines) or 'lab non déployé'}")
+    vmx = Path(machines[nom]["vmx"])
+    if hasattr(os, "startfile"):
+        os.startfile(vmx)  # noqa: S606 (.vmx associé à VMware Workstation)
+    else:
+        subprocess.Popen(["vmware", str(vmx)])  # noqa: S603,S607
+    from vforge.modeles import CATALOGUE
+
+    modele = CATALOGUE.get(machines[nom].get("modele", ""))
+    windows = modele is not None and modele.systeme == "windows"
+    typer.echo(f"Console de {nom} ouverte dans VMware Workstation. Clique dans l'écran, puis appuie sur Entrée.")
+    typer.echo("Compte : " + ("<NETBIOS>\\Administrateur" if windows else "vforge") +
+               ", mot de passe du lab (vforge lab fiche <topologie> " + nom + " --secrets).")
+
+
 @lab_app.command("acces")
 def lab_acces(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
     """Indique comment ouvrir depuis ce PC les services publiés en HTTPS (rien n'est modifié sur le PC)."""
@@ -825,6 +898,196 @@ def lab_verifier(fichier: Path = typer.Argument(..., exists=True, readable=True,
         typer.secho(f"{len(ecarts)} écart(s) sur {len(resultats)} test(s).", fg=typer.colors.RED, bold=True)
         raise typer.Exit(code=1)
     typer.secho(f"Cloisonnement conforme : {len(resultats)} test(s) sur {len(resultats)}.", fg=typer.colors.GREEN, bold=True)
+
+
+@entrainement_app.command("sujets")
+def entrainement_sujets(
+    fichier: Path | None = typer.Argument(None, help="Topologie YAML : indique les sujets réalisables sur ce lab"),
+) -> None:
+    """Liste le catalogue de sujets d'entraînement."""
+    from vforge import entrainement as ent
+
+    params, _ = _contexte()
+    possibles = None
+    if fichier:
+        _, plan = _plan_valide(fichier, params)
+        possibles = {s.id for s in ent.sujets_possibles(plan)}
+    for sujet in ent.catalogue():
+        marque = "" if possibles is None else ("  [réalisable]" if sujet.id in possibles else "  [non réalisable sur ce lab]")
+        typer.echo(f"{ent.TYPES[sujet.type]:<13}{sujet.id:<20}{sujet.titre}{marque}")
+
+
+@entrainement_app.command("demarrer")
+def entrainement_demarrer(
+    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML du lab déployé"),
+    sujet: str = typer.Option("", "--sujet", help="Identifiant du sujet (tiré au sort si absent)"),
+    type_sujet: str = typer.Option("", "--type", help="evolution, modification ou depannage"),
+    examen: bool = typer.Option(False, "--examen", help="Conditions d'examen : ni procédure ni questions affichées"),
+) -> None:
+    """Instantané du lab, sujet tiré au sort, panne injectée pour un dépannage, puis minutage de l'épreuve."""
+    import time as horloge
+
+    from vforge import entrainement as ent
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware, VMware
+
+    params, journal = _contexte()
+    _, plan = _plan_valide(fichier, params)
+    if ent.lire_session(params, plan.lab):
+        _erreur(f"Un entraînement est déjà en cours sur {plan.lab} : vforge entrainement etat {plan.lab}, "
+                f"ou vforge entrainement terminer {plan.lab}")
+    if type_sujet and type_sujet not in ent.TYPES:
+        _erreur(f"Type inconnu « {type_sujet} » : {', '.join(ent.TYPES)}")
+    etat = labs.lire_etat(params, plan.lab)
+    absentes = [vm.nom for vm in plan.vms if vm.nom not in etat["machines"]]
+    if absentes:
+        _erreur(f"Lab {plan.lab} incomplet ou non déployé (absentes : {', '.join(absentes)}) : vforge lab deployer {fichier}")
+    try:
+        choix, variante = ent.choisir(plan, sujet, type_sujet)
+    except ent.ErreurEntrainement as exc:
+        _erreur(exc)
+    maitre = _maitre()
+    try:
+        mot_de_passe = Coffre(params.coffre).lire(maitre, labs.secret_admin(plan.lab))
+    except ErreurCoffre as exc:
+        _erreur(exc)
+    vmware = VMware()
+    typer.secho("Préparation de l'exercice (instantané de sécurité, environ 2 min)", bold=True)
+    try:
+        labs.instantane(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(f"{exc}" + (f" (ancien exercice : vforge entrainement terminer {plan.lab})"
+                            if "existe déjà" in str(exc) else ""))
+    valeurs = ent.contexte(plan)
+    if variante is not None:
+        try:
+            ent.injecter(vmware, plan, etat, mot_de_passe, choix, variante, valeurs)
+        except (ent.ErreurEntrainement, ErreurVMware) as exc:
+            typer.echo("Retour à l'instantané...")
+            labs.restaurer(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=lambda _: None)
+            labs.supprimer_instantane(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=lambda _: None)
+            _erreur(exc)
+    debut = horloge.time()
+    ent.ecrire_session(params, plan.lab, {"sujet": choix.id, "variante": variante, "debut": debut,
+                                          "topologie": str(fichier.resolve()), "examen": examen})
+    journal.info("Entraînement E6 démarré sur %s : sujet %s", plan.lab, choix.id)  # la panne n'est pas journalisée
+    typer.echo("")
+    for ligne in ent.enonce(choix, ent.contexte(plan, debut)):
+        typer.secho(ligne, bold=ligne.startswith(ent.TYPES[choix.type]))
+    typer.echo("")
+    typer.secho("Minutage de l'épreuve :", bold=True)
+    for ligne in ent.minutage(debut):
+        typer.echo(ligne)
+    typer.echo("")
+    if examen:
+        typer.secho("Mode examen : tes notes personnelles seulement, pas de procédure VForge.", bold=True)
+    else:
+        typer.echo(f"Procédure   : vforge entrainement procedure {plan.lab}")
+    typer.echo(f"Console     : vforge lab console {plan.lab} <machine>")
+    typer.echo(f"Où en suis-je : vforge entrainement etat {plan.lab}")
+    typer.echo(f"Recette     : vforge entrainement recette {plan.lab}")
+    typer.echo(f"Recommencer : vforge entrainement terminer {plan.lab}")
+
+
+def _session(params, lab: str):
+    from vforge import entrainement as ent
+
+    session = ent.lire_session(params, lab)
+    if not session:
+        _erreur(f"Aucun entraînement en cours sur {lab} : vforge entrainement demarrer <topologie>")
+    _, plan = _plan_valide(Path(session["topologie"]), params)
+    return session, plan, ent.sujet_par_id(session["sujet"])
+
+
+@entrainement_app.command("etat")
+def entrainement_etat(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+    """Phase de l'épreuve en cours et temps restant ; questions probables pendant l'entretien."""
+    import time as horloge
+
+    from vforge import entrainement as ent
+
+    params, _ = _contexte()
+    session, plan, sujet = _session(params, lab)
+    valeurs = ent.contexte(plan, session["debut"])
+    ecoule = (horloge.time() - session["debut"]) / 60
+    nom, reste = ent.phase(ecoule)
+    typer.secho(f"{ent.TYPES[sujet.type]} - {ent.remplacer(sujet.titre, valeurs)}", bold=True)
+    typer.echo(f"Écoulé : {ecoule:.0f} min. Phase : {nom}" + (f" ({reste:.0f} min restantes)" if reste else ""))
+    if nom.startswith("Entretien") and not session.get("examen"):
+        typer.echo("")
+        typer.secho("Questions probables sur votre démarche :", bold=True)
+        for question in sujet.questions:
+            typer.echo(f"  - {ent.remplacer(question, valeurs)}")
+    typer.echo("")
+    for ligne in ent.minutage(session["debut"]):
+        typer.echo(ligne)
+
+
+@entrainement_app.command("recette")
+def entrainement_recette(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+    """Tests automatiques du sujet, cause de la panne révélée et compte rendu Markdown."""
+    from datetime import datetime
+
+    from vforge import entrainement as ent
+    from vforge import lab as labs
+    from vforge.vmware import VMware
+
+    params, journal = _contexte()
+    session, plan, sujet = _session(params, lab)
+    maitre = _maitre()
+    try:
+        mot_de_passe = Coffre(params.coffre).lire(maitre, labs.secret_admin(lab))
+    except ErreurCoffre as exc:
+        _erreur(exc)
+    vmware = VMware()
+    valeurs = ent.contexte(plan, session["debut"])
+    acces = labs.acces(params, plan, vmware) if plan.proxy else {"adresse": ""}
+
+    def https(service: str) -> str:
+        if not acces["adresse"]:
+            return ""
+        return labs.requete_https(acces["adresse"], f"{service}.{plan.domaine}", acces["ac"])
+
+    typer.secho(f"Recette : {ent.remplacer(sujet.titre, valeurs)}", bold=True)
+    resultats = ent.recette(vmware, plan, labs.lire_etat(params, lab), mot_de_passe, sujet, valeurs,
+                            https=https, afficher=typer.echo)
+    reussis = sum(1 for r in resultats if r["ok"])
+    couleur = typer.colors.GREEN if reussis == len(resultats) else typer.colors.YELLOW
+    typer.secho(f"{reussis}/{len(resultats)} test(s) réussi(s).", fg=couleur, bold=True)
+    if session.get("variante") is not None:
+        typer.echo(f"Panne injectée : {ent.remplacer(sujet.pannes[session['variante']]['description'], valeurs)}.")
+    dossier = labs.dossier_lab(params, lab) / "entrainement"
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / f"rapport-{sujet.id}-{datetime.now():%Y%m%d-%H%M}.md"
+    chemin.write_text(ent.rapport(plan, sujet, session, resultats, valeurs), encoding="utf-8")
+    journal.info("Entraînement E6 sur %s : recette %d/%d (%s)", lab, reussis, len(resultats), sujet.id)
+    typer.echo(f"Compte rendu : {chemin}")
+
+
+@entrainement_app.command("terminer")
+def entrainement_terminer(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    garder: bool = typer.Option(False, "--garder", help="Garder le lab dans son état actuel (pas de retour en arrière)"),
+) -> None:
+    """Remet le lab dans son état d'avant l'exercice (ou garde le travail avec --garder)."""
+    from vforge import entrainement as ent
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    etat = labs.lire_etat(params, lab)
+    try:
+        if ent.INSTANTANE in etat.get("instantanes", {}):
+            if not garder:
+                typer.secho("Retour à l'état d'avant l'exercice", bold=True)
+                labs.restaurer(params, lab, ent.INSTANTANE, afficher=typer.echo)
+            labs.supprimer_instantane(params, lab, ent.INSTANTANE, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(exc)
+    ent.fichier_session(params, lab).unlink(missing_ok=True)
+    journal.info("Entraînement E6 terminé sur %s (%s)", lab, "travail conservé" if garder else "lab restauré")
+    typer.secho(f"Entraînement terminé sur {lab}" + (" (travail conservé)." if garder else " : lab restauré."),
+                fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":

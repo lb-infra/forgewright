@@ -60,3 +60,56 @@ def test_modele_sans_configuration_garde_l_usine(tmp_path, monkeypatch):
     module, config, signaux = charger(tmp_path, {}, monkeypatch)
     module.main()
     assert config.read_text(encoding="utf-8") == USINE and signaux == ["pret"]
+
+
+def test_publication_web(tmp_path, monkeypatch):
+    valeurs = {"cartes": "00:50:56:00:00:01=wan=dhcp;00:50:56:00:00:02=serveurs=10.1.10.254/24;"
+                         "00:50:56:00:00:03=dmz=10.1.30.254/24;00:50:56:00:00:04=admin=10.1.99.254/24",
+               "lan": "admin", "publication": "10.1.30.10|10.1.10.10:80"}
+    module, config, _ = charger(tmp_path, valeurs, monkeypatch)
+    module.main()
+    racine = ET.parse(config).getroot()
+    redirections = racine.find("nat").findall("rule")
+    assert [r.findtext("destination/port") for r in redirections] == ["80", "443"]
+    assert all(r.findtext("target") == "10.1.30.10" and r.findtext("pass") == "pass"
+               and r.findtext("destination/network") == "wanip" for r in redirections)
+    flux = next(r for r in racine.find("filter").findall("rule") if "reverse proxy" in (r.findtext("descr") or ""))
+    assert flux.findtext("interface") == "opt2"  # zone dmz
+    assert flux.findtext("source/address") == "10.1.30.10" and flux.findtext("destination/address") == "10.1.10.10"
+    assert flux.findtext("destination/port") == "80"
+
+
+def test_echec_signale_et_mot_de_passe_applique(tmp_path, monkeypatch):
+    valeurs = {"cartes": "00:50:56:00:00:09=wan=dhcp", "mdp": "Lab1234!"}  # MAC absente : échec
+    module, config, signaux = charger(tmp_path, valeurs, monkeypatch)
+    monkeypatch.setattr(module, "JOURNAL", tmp_path / "journal.log")
+    monkeypatch.setattr(module.subprocess, "run",
+                        lambda *a, **k: type("R", (), {"stdout": "$2y$10$empreinte", "returncode": 0})())
+    try:
+        module.main()
+    except Exception as exc:  # noqa: BLE001
+        module.secours(exc)
+    assert signaux and signaux[0].startswith("erreur KeyError")
+    assert "Traceback" in (tmp_path / "journal.log").read_text()
+    racine = ET.parse(config).getroot()
+    root = next(u for u in racine.find("system").findall("user") if u.findtext("name") == "root")
+    assert root.findtext("password") == "$2y$10$empreinte"
+    assert (tmp_path / "fait").exists()
+
+
+def test_flux_de_service(tmp_path, monkeypatch):
+    valeurs = {"cartes": "00:50:56:00:00:01=wan=dhcp;00:50:56:00:00:02=serveurs=10.5.10.254/24;"
+                         "00:50:56:00:00:03=applis=10.5.30.254/24;00:50:56:00:00:04=admin=10.5.99.254/24",
+               "lan": "admin",
+               "flux": "10.5.30.10|10.5.10.1|tcp|636|SRV-GLPI vers SRV-DC01 : LDAPS;"
+                       "10.5.30.10|10.5.10.1|tcp|49152-65535|SRV-GLPI vers SRV-DC01 : RPC dynamique"}
+    module, config, _ = charger(tmp_path, valeurs, monkeypatch)
+    module.main()
+    regles = [r for r in ET.parse(config).getroot().find("filter").findall("rule")
+              if "SRV-GLPI vers SRV-DC01" in (r.findtext("descr") or "")]
+    assert len(regles) == 2
+    ldaps = regles[0]
+    assert ldaps.findtext("interface") == "opt2"  # zone applis : la règle s'applique à l'entrée de la zone source
+    assert ldaps.findtext("source/address") == "10.5.30.10" and ldaps.findtext("destination/address") == "10.5.10.1"
+    assert ldaps.findtext("protocol") == "tcp" and ldaps.findtext("destination/port") == "636"
+    assert regles[1].findtext("destination/port") == "49152-65535"

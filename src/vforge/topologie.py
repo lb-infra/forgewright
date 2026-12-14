@@ -75,6 +75,23 @@ class Topologie(BaseModel):
         return f"10.{self.site.id}.{vlan}.{machine.ip}"
 
 
+def flux_autorise(politique: str, zone_source: str, zone_cible: str) -> bool:
+    """Politique « base » du pare-feu VForge (zone à zone)."""
+    if zone_source == zone_cible or zone_source == "admin":
+        return True
+    return zone_source == "clients" and zone_cible == "serveurs"
+
+
+def noms_services(machine: Machine) -> list[str]:
+    return [s if isinstance(s, str) else next(iter(s)) for s in machine.services]
+
+
+# Services qui placent leur base sur le serveur MariaDB du lab, s'il y en a un.
+APPLICATIONS_BDD = ("glpi",)
+# Zone exposée : aucun flux de service vers l'intérieur (seul le reverse proxy y joint ce qu'il publie).
+ZONE_EXPOSEE = "dmz"
+
+
 def valider(topo: Topologie) -> list[str]:
     """Applique les règles métier et renvoie la liste des erreurs (vide si tout va bien)."""
     erreurs: list[str] = []
@@ -143,6 +160,22 @@ def valider(topo: Topologie) -> list[str]:
     for m in topo.machines:
         if m.domaine and not dc:
             erreurs.append(f"{m.nom} : jonction au domaine demandée mais aucun contrôleur de domaine (rôle ad-foret).")
+        elif m.domaine and m.zone == ZONE_EXPOSEE:
+            erreurs.append(f"{m.nom} : une machine de la zone {ZONE_EXPOSEE} ne rejoint pas le domaine (un serveur "
+                           "exposé ne porte pas d'identité du domaine).")
+
+    # Règle 6 : serveur de bases à IP fixe, joignable par les applications à travers le pare-feu
+    bdd = [m for m in topo.machines if "mariadb" in noms_services(m)]
+    if len(bdd) > 1:
+        erreurs.append(f"Un seul serveur MariaDB par lab ({', '.join(m.nom for m in bdd)}).")
+    for serveur in bdd[:1]:
+        if serveur.ip == "dhcp":
+            erreurs.append(f"{serveur.nom} : un serveur de bases a besoin d'une IP fixe.")
+        for m in topo.machines:
+            for service in noms_services(m):
+                if service in APPLICATIONS_BDD and ZONE_EXPOSEE in (m.zone, serveur.zone) and m.zone != serveur.zone:
+                    erreurs.append(f"{m.nom} ({service}) et {serveur.nom} : pas de flux de base de données depuis "
+                                   f"ou vers la zone {ZONE_EXPOSEE}.")
 
     return erreurs
 
@@ -159,4 +192,13 @@ def charger(chemin: Path) -> tuple[Topologie | None, list[str]]:
         return None, [
             f"{'.'.join(str(p) for p in err['loc'])} : {err['msg']}" for err in exc.errors()
         ]
-    return topo, valider(topo)
+    erreurs = valider(topo)
+    if topo.utilisateurs:
+        # Fichier CSV des utilisateurs : chemin relatif au fichier de topologie.
+        from vforge import annuaire
+        csv_utilisateurs = (chemin.parent / topo.utilisateurs).resolve()
+        topo.utilisateurs = str(csv_utilisateurs)
+        if not [m for m in topo.machines if "ad-foret" in m.roles]:
+            erreurs.append("utilisateurs : un fichier d'utilisateurs exige un contrôleur de domaine (rôle ad-foret).")
+        erreurs += annuaire.lire(csv_utilisateurs)[1]
+    return topo, erreurs

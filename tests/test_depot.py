@@ -203,3 +203,44 @@ def test_glpi_derniere_corrective_verifiee(params):
 
     archive = depot.preparer_glpi(params, afficher=lambda _: None, ouvrir=ouvrir)
     assert archive.name == "glpi-11.0.10.tgz" and archive.read_bytes() == contenu
+
+
+def test_nettoyage_du_depot(params):
+    from vforge import depot as d
+    (params.racine / "depot" / "packer-cache").mkdir(parents=True)
+    (params.racine / "depot" / "packer-cache" / "x.iso").write_bytes(b"0" * 10)
+    params.iso.mkdir(parents=True, exist_ok=True)
+    for nom in ("debian-13.1.0-amd64-netinst.iso", "debian-13.2.0-amd64-netinst.iso"):
+        (params.iso / nom).write_bytes(b"0" * 100)
+    (params.iso / "OPNsense-26.7-dvd-amd64.iso").write_bytes(b"0" * 100)
+    (params.iso / "OPNsense-26.7-dvd-amd64.iso.bz2").write_bytes(b"0" * 50)
+    version = params.modeles / "debian13" / "20261207-1751"
+    version.mkdir(parents=True)
+    (version / "modele.json").write_text("{}")
+    elements = {e["chemin"].name: e for e in d.a_nettoyer(params)}
+    assert elements["packer-cache"]["supprimable"]
+    assert elements["debian-13.1.0-amd64-netinst.iso"]["supprimable"]          # ancienne version
+    assert elements["debian-13.2.0-amd64-netinst.iso"]["supprimable"]          # modèle construit, retéléchargeable
+    assert not elements["OPNsense-26.7-dvd-amd64.iso"]["supprimable"]          # modèle pas encore construit
+    assert elements["OPNsense-26.7-dvd-amd64.iso.bz2"]["supprimable"]          # archive décompressée
+    libere = d.nettoyer(params, list(elements.values()))
+    assert libere == 10 + 100 + 100 + 50
+    assert (params.iso / "OPNsense-26.7-dvd-amd64.iso").exists()
+    assert not (params.racine / "depot" / "packer-cache").exists()
+
+
+def test_iso_partage_par_deux_modeles_compte_une_fois(params):
+    from vforge import depot as d
+    from vforge.modeles import CATALOGUE
+    params.iso.mkdir(parents=True, exist_ok=True)
+    iso = params.iso / "winserver2025-eval-fr.iso"
+    iso.write_bytes(b"0" * 100)
+    for nom in ("winserver2025-core", "winserver2025-gui"):
+        if iso.name not in {i.name for motif in CATALOGUE[nom].motifs_iso for i in params.iso.glob(motif)}:
+            return  # motifs différents : pas de partage à tester
+        (params.modeles / nom / "20261207-2210").mkdir(parents=True)
+        (params.modeles / nom / "20261207-2210" / "modele.json").write_text("{}")
+    elements = [e for e in d.a_nettoyer(params, windows=True) if e["chemin"] == iso]
+    assert len(elements) == 1 and elements[0]["supprimable"]
+    assert "winserver2025-core, winserver2025-gui" in elements[0]["raison"]
+    assert d.nettoyer(params, elements) == 100

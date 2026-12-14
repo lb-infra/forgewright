@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-SOUS_DOSSIERS = ("depot/iso", "depot/paquets", "depot/packer-plugins", "modeles", "labs", "coffre", "journaux")
+SOUS_DOSSIERS = ("depot/iso", "depot/paquets", "modeles", "labs", "coffre", "journaux")
 
 
 def racine_par_defaut() -> Path:
@@ -35,9 +35,6 @@ class Parametres:
     def paquets(self) -> Path:
         return self.racine / "depot" / "paquets"
 
-    @property
-    def plugins_packer(self) -> Path:
-        return self.racine / "depot" / "packer-plugins"
 
     @property
     def modeles(self) -> Path:

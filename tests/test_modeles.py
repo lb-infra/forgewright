@@ -99,3 +99,24 @@ def test_nettoyage_garde_les_versions_utilisees(params):
         def info(self, *a): pass
     modeles.nettoyer(params, Journal(), DEBIAN, appliquer=True, afficher=lambda _: None)
     assert not ancienne.exists() and utilisee.exists() and actuelle.exists()
+
+
+def test_iso_libre_retelecharge_s_il_manque(tmp_path, monkeypatch):
+    from vforge import depot, modeles
+    from vforge.config import Parametres
+    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    params = Parametres.charger()
+    params.initialiser()
+    appels = []
+
+    def recuperer(p, nom, afficher=print):
+        appels.append(nom)
+        (p.iso / "OPNsense-26.7-dvd-amd64.iso").write_bytes(b"iso")
+
+    monkeypatch.setattr(depot, "recuperer", recuperer)
+    iso = modeles.iso_ou_telechargement(params, modeles.CATALOGUE["opnsense"], afficher=lambda _: None)
+    assert iso.name == "OPNsense-26.7-dvd-amd64.iso" and appels == ["opnsense"]
+    # Windows : pas de téléchargement (l'ISO doit être fourni), l'erreur d'origine est conservée.
+    import pytest
+    with pytest.raises(modeles.ErreurModele, match="Microsoft Evaluation Center"):
+        modeles.iso_ou_telechargement(params, modeles.CATALOGUE["win11"], afficher=lambda _: None)

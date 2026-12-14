@@ -16,9 +16,11 @@ du réseau, donc elle fonctionne même dans une zone isolée et hors connexion.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from vforge.modeles import CATALOGUE
-from vforge.topologie import PASSERELLE, Machine, Topologie
+from vforge.topologie import (APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, Machine, Topologie,  # noqa: F401
+                               flux_autorise)
 
 # Mémoire (Mo) et processeurs par modèle, selon le profil du PC hôte.
 RESSOURCES = {
@@ -31,6 +33,8 @@ RESSOURCES = {
 RESERVE_HOTE = {"16go": 6 * 1024, "32go": 10 * 1024}
 MEMOIRE_HOTE = {"16go": 16 * 1024, "32go": 32 * 1024}
 MODELE_PARE_FEU = "opnsense"
+# Services web publiés par le reverse proxy, sous <service>.<domaine>
+SERVICES_WEB = ("glpi", "nextcloud")
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,16 @@ class Plan:
     etendues: dict[str, list[tuple[str, str, str, str, str]]] = field(default_factory=dict)
     # Zone sans serveur DHCP local -> adresse du serveur (relais sur le pare-feu)
     relais: dict[str, str] = field(default_factory=dict)
+    # Publication web : adresse du reverse proxy et services relayés (nom, adresse, port)
+    proxy: str = ""
+    publies: list[tuple[str, str, int]] = field(default_factory=list)
+    # Serveur de bases MariaDB : (nom, adresse), vide si chaque application garde sa base locale
+    bdd: tuple[str, str] | None = None
+    # Flux de service ouverts sur le pare-feu entre zones : (source, destination, protocole, port, motif)
+    flux: list[tuple[str, str, str, str, str]] = field(default_factory=list)
+    # Utilisateurs de l'annuaire (fichier CSV de la topologie)
+    comptes: list = field(default_factory=list)
+    examen: bool = False  # mode examen : mots de passe simples, pas de changement imposé
 
     @property
     def memoire_totale(self) -> int:
@@ -75,6 +89,43 @@ class Plan:
     @property
     def modeles_utilises(self) -> list[str]:
         return sorted({vm.modele for vm in self.vms})
+
+
+# Flux de service : seuls les ports dont un service a besoin sont ouverts entre deux zones,
+# et seulement si la politique par zones ne les autorise pas déjà (moindre privilège).
+FLUX_DOMAINE = [  # machine jointe au domaine -> contrôleur de domaine
+    ("tcp/udp", "53", "DNS"), ("tcp/udp", "88", "Kerberos"), ("udp", "123", "heure"), ("tcp", "135", "RPC"),
+    ("tcp/udp", "389", "LDAP signé"), ("tcp", "445", "SMB (stratégies de groupe)"),
+    ("tcp/udp", "464", "mot de passe Kerberos"), ("tcp", "636", "LDAPS"), ("tcp", "3268-3269", "catalogue global"),
+    ("tcp", "49152-65535", "RPC dynamique"),
+]
+FLUX_ANNUAIRE = [("tcp/udp", "53", "DNS"), ("tcp", "636", "LDAPS")]   # application -> annuaire (GLPI)
+FLUX_BDD = [("tcp", "3306", "MariaDB")]                                # application -> serveur de bases
+
+
+def calculer_flux(topo: Topologie) -> list[tuple[str, str, str, str, str]]:
+    machines = [m for m in topo.machines if m.ip != "dhcp"]
+    dc = next((m for m in machines if "ad-foret" in m.roles), None)
+    bdd = next((m for m in machines if "mariadb" in _services(m)), None)
+    flux, vus = [], set()
+
+    def ouvrir(source, cible, liste, pour):
+        if source.zone == cible.zone or flux_autorise(topo.pare_feu.regles, source.zone, cible.zone):
+            return
+        for protocole, port, motif in liste:
+            cle = (topo.adresse(source), topo.adresse(cible), protocole, port)
+            if cle not in vus:
+                vus.add(cle)
+                flux.append((*cle, f"{source.nom} vers {cible.nom} : {motif} ({pour})"))
+
+    for m in machines:
+        if dc and m is not dc and m.domaine:
+            ouvrir(m, dc, FLUX_DOMAINE, "jonction au domaine")
+        if dc and m is not dc and "glpi" in _services(m):
+            ouvrir(m, dc, FLUX_ANNUAIRE, "annuaire de GLPI")
+        if bdd and m is not bdd and any(s in APPLICATIONS_BDD for s in _services(m)):
+            ouvrir(m, bdd, FLUX_BDD, "base de GLPI")
+    return flux
 
 
 def nom_segment(lab: str, zone: str) -> str:
@@ -94,6 +145,7 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
 
     controleurs = [m for m in topo.machines if "ad-foret" in m.roles and m.ip != "dhcp"]
     dns_domaine = topo.adresse(controleurs[0]) if controleurs else ""
+    zone_dc = controleurs[0].zone if controleurs else ""
 
     vms: list[VMPlanifiee] = []
     memoire, cpu = RESSOURCES[profil][MODELE_PARE_FEU]
@@ -109,9 +161,13 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
             continue
         memoire, cpu = RESSOURCES[profil].get(m.modele, (2048, 2))
         adresse = "dhcp" if m.ip == "dhcp" else f"{topo.adresse(m)}/24"
-        # Le contrôleur de domaine se sert de lui-même comme DNS ; les autres de lui, sinon du pare-feu.
+        # DNS : le contrôleur de domaine si le pare-feu laisse la zone le joindre (la DMZ ne parle pas
+        # aux serveurs internes), sinon le résolveur du pare-feu.
         passerelle = f"{reseau(m.zone)}.{PASSERELLE}"
-        dns = dns_domaine if dns_domaine else passerelle
+        # (ou si un flux de service l'ouvre : machine jointe, application qui lit l'annuaire)
+        besoin_dc = m.domaine or "glpi" in _services(m)
+        dns = dns_domaine if dns_domaine and (flux_autorise(topo.pare_feu.regles, m.zone, zone_dc)
+                                              or (besoin_dc and m.zone != ZONE_EXPOSEE)) else passerelle
         vms.append(VMPlanifiee(
             nom=m.nom, modele=m.modele, memoire=memoire, processeurs=cpu,
             cartes=[Carte(segments[m.zone], adresse, m.zone)],
@@ -132,6 +188,22 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
              f"{reseau(nom_zone)}.{PASSERELLE}"))
         if serveur.zone != nom_zone and serveur.ip != "dhcp":
             plan.relais[nom_zone] = topo.adresse(serveur)
+    proxies = [m for m in topo.machines if "reverse-proxy" in _services(m) and m.ip != "dhcp"]
+    if proxies:
+        plan.proxy = topo.adresse(proxies[0])
+        plan.publies = [(service, topo.adresse(m), 80) for m in topo.machines if m.ip != "dhcp"
+                        for service in _services(m) if service in SERVICES_WEB]
+
+    plan.examen = topo.mode == "examen"
+    if topo.utilisateurs:
+        from vforge import annuaire
+        plan.comptes = annuaire.lire(Path(topo.utilisateurs))[0]
+
+    serveurs_bdd = [m for m in topo.machines if "mariadb" in _services(m) and m.ip != "dhcp"]
+    if serveurs_bdd:
+        plan.bdd = (serveurs_bdd[0].nom, topo.adresse(serveurs_bdd[0]))
+
+    plan.flux = calculer_flux(topo)
 
     budget = MEMOIRE_HOTE[profil] - RESERVE_HOTE[profil]
     if plan.memoire_totale > budget:
@@ -163,6 +235,10 @@ def decrire(plan: Plan) -> list[str]:
         details = vm.roles + vm.services + (["jonction au domaine"] if vm.domaine else [])
         if details:
             lignes.append(f"      rôles et services : {', '.join(details)}")
+    if plan.comptes:
+        services = sorted({c.service for c in plan.comptes})
+        lignes += ["", f"Annuaire : {len(plan.comptes)} utilisateur(s), {len(services)} service(s) "
+                       f"({', '.join(services)})"]
     lignes += ["", f"Mémoire des VM : {plan.memoire_totale / 1024:.1f} Go au total"]
     if plan.avertissements:
         lignes += ["", "À savoir :"] + [f"  ! {a}" for a in plan.avertissements]
