@@ -38,6 +38,7 @@ SERVICES = {
     "mariadb": "serveur de bases MariaDB",
     "reverse-proxy": "reverse proxy HTTPS (nginx)",
     "nextcloud": "Nextcloud",
+    "proxmox": "hyperviseur Proxmox VE (imbriqué)",
 }
 
 
@@ -90,7 +91,8 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
     # Réseau
     for carte in vm.cartes:
         if carte.reseau == "nat":
-            fiche.reseau.append("WAN : NAT VMware (accès Internet), adresse donnée par le DHCP de VMware")
+            role = "WAN" if systeme == "opnsense" else "administration"
+            fiche.reseau.append(f"{role} : NAT VMware (joignable depuis le PC), adresse donnée par le DHCP de VMware")
             continue
         vlan = _vlan(carte.adresse)
         fiche.reseau.append(f"zone {carte.zone}" + (f" (VLAN {vlan})" if vlan else "") + f" : {carte.adresse}")
@@ -148,6 +150,10 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
             fiche.notes.append(f"base glpi sur {plan.bdd[0]} ({plan.bdd[1]}:3306)")
         else:
             fiche.notes.append("base glpi locale (MariaDB sur la même machine)")
+    if "proxmox" in vm.services:
+        fiche.services.append("Proxmox VE : https://<adresse vue>:8006 (domaine « Proxmox VE authentication server »)")
+        fiche.acces.append(Acces("interface web et API de Proxmox VE", "admin@pve", admin, "rôle Administrator sur /"))
+        fiche.notes.append("hyperviseur imbriqué : nécessite VT-x exposé (vhv.enable) et Hyper-V désactivé sur l'hôte")
     if "mariadb" in vm.services:
         fiche.services.append(f"MariaDB : {ip}:3306 (n'écoute que sur cette adresse)")
         clients = [(v.nom, _ip(v.cartes[0].adresse)) for v in plan.vms if "glpi" in v.services]

@@ -88,6 +88,9 @@ def noms_services(machine: Machine) -> list[str]:
 
 # Services qui placent leur base sur le serveur MariaDB du lab, s'il y en a un.
 APPLICATIONS_BDD = ("glpi",)
+# Zone spéciale : la carte de la machine est sur le réseau NAT de VMware (hors pare-feu du lab), pour
+# qu'un hyperviseur imbriqué (Proxmox) soit administrable depuis le PC, comme un serveur physique.
+ZONE_HOTE = "nat"
 # Zone exposée : aucun flux de service vers l'intérieur (seul le reverse proxy y joint ce qu'il publie).
 ZONE_EXPOSEE = "dmz"
 
@@ -125,6 +128,11 @@ def valider(topo: Topologie) -> list[str]:
     # Règle 3 : zone existante, IP dans la plage et unique, .254 réservée
     ips: dict[tuple[str, int], str] = {}
     for m in topo.machines:
+        if m.zone == ZONE_HOTE:
+            # Réseau NAT de VMware, joignable depuis le PC : réservé à un hyperviseur (Proxmox) à administrer.
+            if m.ip != "dhcp" or "proxmox" not in noms_services(m):
+                erreurs.append(f"{m.nom} : la zone « {ZONE_HOTE} » est réservée à un hôte Proxmox, avec ip: dhcp.")
+            continue
         if m.zone not in topo.zones:
             erreurs.append(f"{m.nom} : zone « {m.zone} » inconnue.")
             continue

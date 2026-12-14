@@ -70,6 +70,9 @@ def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") ->
     suivantes, ajoutées pour le pare-feu, sont en vmxnet3.
     """
     reglages = {"displayName": vm.nom, "memsize": str(vm.memoire), "numvcpus": str(vm.processeurs)}
+    if "proxmox" in vm.services:
+        # Virtualisation imbriquée : VT-x/EPT exposés à la VM (impossible si Hyper-V tourne sur l'hôte).
+        reglages["vhv.enable"] = "TRUE"
     for numero, carte in enumerate(vm.cartes):
         prefixe = f"ethernet{numero}"
         reglages[f"{prefixe}.present"] = "TRUE"

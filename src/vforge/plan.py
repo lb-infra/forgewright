@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vforge.modeles import CATALOGUE
-from vforge.topologie import (APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, Machine, Topologie,  # noqa: F401
+from vforge.topologie import (APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, ZONE_HOTE, Machine, Topologie,  # noqa: F401
                                flux_autorise)
 
 # Mémoire (Mo) et processeurs par modèle, selon le profil du PC hôte.
@@ -29,6 +29,8 @@ RESSOURCES = {
     "32go": {"debian13": (2048, 2), "winserver2025-core": (3072, 2), "winserver2025-gui": (4096, 2),
              "win11": (4096, 2), "opnsense": (2048, 2)},
 }
+# Hôte Proxmox imbriqué (mémoire en Mo, vCPU)
+RESSOURCES_PROXMOX = {"16go": (4096, 2), "32go": (6144, 4)}
 # Mémoire laissée à Windows et aux applications de l'hôte.
 RESERVE_HOTE = {"16go": 6 * 1024, "32go": 10 * 1024}
 MEMOIRE_HOTE = {"16go": 16 * 1024, "32go": 32 * 1024}
@@ -160,6 +162,14 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
             avertissements.append(f"{m.nom} : modèle « {m.modele} » inconnu (voir vforge modele liste).")
             continue
         memoire, cpu = RESSOURCES[profil].get(m.modele, (2048, 2))
+        if "proxmox" in _services(m):  # hyperviseur imbriqué : de quoi faire tourner quelques VM
+            memoire, cpu = RESSOURCES_PROXMOX[profil]
+        if m.zone == ZONE_HOTE:
+            vms.append(VMPlanifiee(
+                nom=m.nom, modele=m.modele, memoire=memoire, processeurs=cpu,
+                cartes=[Carte("nat", "dhcp", ZONE_HOTE)], passerelle="", dns="",
+                roles=list(m.roles), services=_services(m), domaine=False))
+            continue
         adresse = "dhcp" if m.ip == "dhcp" else f"{topo.adresse(m)}/24"
         # DNS : le contrôleur de domaine si le pare-feu laisse la zone le joindre (la DMZ ne parle pas
         # aux serveurs internes), sinon le résolveur du pare-feu.

@@ -1,0 +1,8 @@
+﻿prenom;nom;service;fonction;groupes
+Claire;Morel;Direction;Directrice générale;
+Julien;Petit;Comptabilité;Comptable;
+Inès;Lefèvre;Comptabilité;Responsable comptable;
+Karim;Benali;Informatique;Technicien support;GLPI-Techniciens
+Sophie;Garnier;Informatique;Technicienne support;GLPI-Techniciens
+Thomas;Roux;Informatique;Responsable informatique;GLPI-Admins,GLPI-Techniciens
+Élodie;Faure;Ressources humaines;Chargée de recrutement;
