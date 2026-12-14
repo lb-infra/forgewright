@@ -233,7 +233,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     ecrire_etat(params, etat)
 
     from vforge import roles
-    if any(vm.roles or vm.domaine for vm in plan.vms if vm.modele != "opnsense"):
+    if any(vm.roles or vm.domaine or vm.services for vm in plan.vms if vm.modele != "opnsense"):
         afficher("Rôles et services :")
         try:
             roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, vmware=vmware,

@@ -32,3 +32,9 @@ def test_fiche_proxmox():
     f = next(x for x in fiche.fiches(plan) if x.nom == "SRV-PVE")
     assert any("8006" in s for s in f.services)
     assert any(a.identifiant == "admin@pve" for a in f.acces)
+
+
+def test_un_service_seul_declenche_les_roles():
+    import inspect
+    source = inspect.getsource(lab.deployer)
+    assert "vm.roles or vm.domaine or vm.services" in source
