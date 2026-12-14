@@ -416,8 +416,12 @@ def supprimer_instantane(params: Parametres, lab: str, nom: str, vmware: VMware 
     for machine, donnees in etat["machines"].items():
         if machine not in comprises:  # machine ajoutée après l'instantané : rien à supprimer
             continue
+        vmx = Path(donnees["vmx"])
+        if PREFIXE_INSTANTANE + nom not in vmware.instantanes(vmx):  # déjà supprimé (reprise après échec)
+            afficher(f"  {machine} : « {nom} » déjà supprimé")
+            continue
         afficher(f"  {machine} : suppression de « {nom} »")
-        vmware.supprimer_instantane(Path(donnees["vmx"]), PREFIXE_INSTANTANE + nom)
+        vmware.supprimer_instantane(vmx, PREFIXE_INSTANTANE + nom)
     del etat["instantanes"][nom]
     ecrire_etat(params, etat)
 

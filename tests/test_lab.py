@@ -319,8 +319,14 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
     lab.restaurer(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
     supprimes = []
     VM.supprimer_instantane = lambda self, v, nom: supprimes.append(v.name)
+    VM.instantanes = lambda self, v: ["vforge-initial"]
     lab.supprimer_instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
     assert ("demarrer", "SRV-RP.vmx") not in actions and supprimes == ["SRV-DC01.vmx"]
+    # Instantané déjà supprimé dans VMware (reprise après un échec) : seul l'état est nettoyé.
+    lab.instantane(params, "essai", "reprise", vmware=VM(), afficher=lambda _: None)
+    VM.instantanes = lambda self, v: []
+    lab.supprimer_instantane(params, "essai", "reprise", vmware=VM(), afficher=lambda _: None)
+    assert "reprise" not in lab.lire_etat(params, "essai")["instantanes"]
 
 
 def test_verification_des_flux_de_service(params, tmp_path):
