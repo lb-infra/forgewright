@@ -185,3 +185,19 @@ def test_appliquer_annule_si_la_verification_echoue(tmp_path, monkeypatch):
                                 "maitre-de-test-1", True, vmware=VMwareEnregistreuse(), afficher=lambda _: None)
     assert restaurations[0].startswith("avant-") and restaurations[1] == "suppression"  # pas d'instantané orphelin
     assert lab.lire_etat(params, "essai-web")["plan"] == deploye  # le plan d'avant reste la référence
+
+
+def test_passage_en_https_detaille_et_applicable():
+    avant, erreurs = charger(EXEMPLE.with_name("essai-https.yml"))
+    assert not erreurs
+    apres, erreurs = charger(EXEMPLE.with_name("essai-https-modif.yml"))
+    assert not erreurs
+    changements = {c.cible: c for c in comparer(resume_plan(plan.planifier(avant)), plan.planifier(apres))}
+    assert {"zone dmz", "SRV-RP", "publication glpi"} <= set(changements)
+    assert all(c.possible for c in changements.values())
+    publication = changements["publication glpi"]
+    assert "glpi.https.internal" in publication.resume
+    assert any("adresse publique" in a for a in publication.actions)
+    # Une fois publié, rien de nouveau à publier.
+    assert "publication glpi" not in {c.cible for c in comparer(resume_plan(plan.planifier(apres)),
+                                                                plan.planifier(apres))}

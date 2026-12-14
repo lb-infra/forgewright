@@ -390,8 +390,12 @@ def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware
         disponibles = ", ".join(etat.get("instantanes", {})) or "aucun"
         raise ErreurLab(f"Pas d'instantané « {nom} » pour le lab {lab} (disponibles : {disponibles}).")
     debut = time.monotonic()
+    comprises = etat["instantanes"][nom].get("roles", {})
     for machine, donnees in etat["machines"].items():
         vmx = Path(donnees["vmx"])
+        if machine not in comprises:  # machine ajoutée après l'instantané : elle n'en a pas
+            afficher(f"  {machine} : ajoutée après « {nom} », inchangée")
+            continue
         afficher(f"  {machine} : retour à « {nom} »")
         vmware.restaurer_instantane(vmx, PREFIXE_INSTANTANE + nom)
         vmware.demarrer(vmx)  # reprend là où la VM en était (instantané à chaud) ou redémarre
@@ -408,7 +412,10 @@ def supprimer_instantane(params: Parametres, lab: str, nom: str, vmware: VMware 
     etat = lire_etat(params, lab)
     if nom not in etat.get("instantanes", {}):
         raise ErreurLab(f"Pas d'instantané « {nom} » pour le lab {lab}.")
+    comprises = etat["instantanes"][nom].get("roles", {})
     for machine, donnees in etat["machines"].items():
+        if machine not in comprises:  # machine ajoutée après l'instantané : rien à supprimer
+            continue
         afficher(f"  {machine} : suppression de « {nom} »")
         vmware.supprimer_instantane(Path(donnees["vmx"]), PREFIXE_INSTANTANE + nom)
     del etat["instantanes"][nom]

@@ -86,6 +86,8 @@ UPDATE glpi_users SET is_active=0 WHERE name IN ('tech','normal','post-only');"
 fi
 
 
+# Sans contrôleur de domaine dans le lab : comptes internes de GLPI seulement.
+if [ -n "${DC:-}" ]; then
 echo "==> Annuaire Active Directory (LDAPS ${DC}, port 636)"
 # Windows Server 2025 refuse les liaisons LDAP simples non chiffrées : GLPI passe par LDAPS,
 # en vérifiant le certificat du contrôleur avec l'AC du lab (ajoutée aux autorités du système).
@@ -144,6 +146,9 @@ INSERT INTO glpi_ruleactions (rules_id, action_type, field, value) VALUES
     (@regle, 'assign', 'entities_id', '0'),
     (@regle, 'assign', 'is_recursive', '1');"
 done
+else
+    echo "==> Pas de contrôleur de domaine dans le lab : comptes internes de GLPI (glpi) seulement"
+fi
 
 echo "==> Site web Apache (racine : /var/www/glpi/public)"
 cat > /etc/apache2/sites-available/glpi.conf <<APACHE

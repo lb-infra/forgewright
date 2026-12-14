@@ -1,0 +1,29 @@
+# Démonstration « passer un service en HTTPS » (sujet type de l'E6), état cible :
+# GLPI publié en HTTPS par un reverse proxy nginx en DMZ (certificat de l'autorité du lab).
+# Seul le reverse proxy peut joindre GLPI ; le pare-feu redirige 80/443 de son adresse WAN vers lui.
+#   vforge lab deployer exemples/essai-https.yml
+#   vforge lab plan-modif exemples/essai-https-modif.yml   (aperçu)
+#   vforge lab appliquer exemples/essai-https-modif.yml    (instantané, modification, tests, retour arrière si écart)
+lab: essai-https
+profil: 16go
+mode: examen
+site:
+  id: 7                      # plan 10.7.x.x
+  domaine: https.internal
+  netbios: HTTPS
+zones:
+  serveurs: { vlan: 10 }
+  dmz:      { vlan: 20 }   # nouveau : zone exposée
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services:
+      - glpi: { publier: { via: reverse-proxy, https: true } }   # nouveau
+  - nom: SRV-RP              # nouveau : reverse proxy HTTPS
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
