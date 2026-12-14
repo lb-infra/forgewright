@@ -112,6 +112,24 @@ class Executant:
             time.sleep(15)
 
 
+TAILLE_STOCKAGE_PROXMOX_MO = 80 * 1024  # disque dynamique : n'occupe sur le PC que ce que les VM écrivent
+
+
+def ajouter_disque_proxmox(vmware: VMware, vmx: Path, afficher=print) -> bool:
+    """Ajoute un second disque (stockage des VM de Proxmox) s'il manque. Renvoie True si la machine a redémarré."""
+    from vforge.constructeur import creer_disque
+    from vforge.lab import regler_vmx
+
+    if "nvme0:1.present" in vmx.read_text(encoding="utf-8", errors="replace").lower():
+        return False
+    afficher(f"  {vmx.stem} : ajout d'un disque de {TAILLE_STOCKAGE_PROXMOX_MO // 1024} Go pour les VM (arrêt, ajout, redémarrage)")
+    vmware.arreter(vmx)
+    creer_disque(vmware, vmx.parent / "stockage-vm.vmdk", TAILLE_STOCKAGE_PROXMOX_MO)
+    regler_vmx(vmx, {"nvme0:1.present": "TRUE", "nvme0:1.fileName": "stockage-vm.vmdk"})
+    vmware.demarrer(vmx)
+    return True
+
+
 def redemarrer_linux(executant: "Executant") -> None:
     """Redémarre une machine Linux et attend que les VMware Tools répondent de nouveau."""
     executant.commande("/bin/sh", "-c", "sudo systemctl reboot", delai=30)  # la connexion se coupe : sans importance
@@ -130,7 +148,8 @@ def base_dn(domaine: str) -> str:
 
 def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal: Logger,
               vmware: VMware | None = None, afficher=print, enregistrer=lambda: None,
-              secret=lambda nom: "", paquet=lambda nom: None, ac=lambda: ("", "")) -> None:
+              secret=lambda nom: "", paquet=lambda nom: None, ac=lambda: ("", ""),
+              garder_secret=lambda nom, valeur: None) -> None:
     """secret(nom) : mot de passe gardé dans le coffre (créé au besoin) ;
     paquet(nom) : archive vérifiée du dépôt (ex. « glpi ») ;
     ac() : (clé, certificat) PEM de l'autorité de certification du lab (créée au besoin)."""
@@ -367,3 +386,22 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                                   delai=60):
             raise ErreurRole(f"{vm.nom} : Proxmox VE ne répond pas après le redémarrage (pveversion, port 8006).")
         noter(vm, "proxmox")
+
+    for vm in services:
+        if "proxmox" not in vm.services or fait(vm, "proxmox-vforge"):
+            continue
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        vmx = Path(etat["machines"][vm.nom]["vmx"])
+        if ajouter_disque_proxmox(vmware, vmx, afficher):
+            executant.attendre(controle=("/bin/true",), delai=900)
+        afficher(f"  {vm.nom} : stockage des VM, jeton d'API de VForge, realm Proxmox VE par défaut")
+        executant.script_linux("proxmox-vforge")
+        jeton = dossier / vm.nom / "proxmox-jeton.txt"
+        try:
+            if not vmware.copier_depuis_invite(vmx, "vforge", mot_de_passe, "/tmp/vforge-jeton", jeton):
+                raise ErreurRole(f"{vm.nom} : jeton d'API introuvable dans la machine.")
+            garder_secret("proxmox-jeton", jeton.read_text(encoding="utf-8").strip())
+        finally:
+            jeton.unlink(missing_ok=True)  # secret : rangé dans le coffre, jamais laissé sur le disque
+            executant.commande("/bin/sh", "-c", "rm -f /tmp/vforge-jeton", delai=30)
+        noter(vm, "proxmox-vforge")
