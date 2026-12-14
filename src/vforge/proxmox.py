@@ -250,6 +250,19 @@ def _contenus_local(px: Proxmox, *voulus: str) -> None:
         px.requete("PUT", "/storage/local", {"content": ",".join(sorted(contenus | set(voulus)))})
 
 
+def figer_en_modele(px: Proxmox, noeud: str, vmid: int, delai: int = 300) -> None:
+    """Passe la VM en modèle et attend la fin : Proxmox renomme alors son disque (vm-... devient base-...),
+    et un clone lié lancé avant la fin échoue (« Linked clone feature is not supported »)."""
+    upid = px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/template")
+    if isinstance(upid, str) and upid.startswith("UPID:"):
+        px.attendre_tache(noeud, upid, delai=delai)
+    limite = time.monotonic() + delai
+    while int(px.machines(noeud).get(vmid, {}).get("template") or 0) != 1:
+        if time.monotonic() > limite:
+            raise ErreurProxmox(f"La VM {vmid} n'est pas devenue un modèle après {delai // 60} min.")
+        time.sleep(3)
+
+
 def attendre_arret(px: Proxmox, noeud: str, vmid: int, delai: int = 1200) -> None:
     limite = time.monotonic() + delai
     while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
@@ -288,7 +301,7 @@ def creer_modele_debian(px: Proxmox, ouvrir, hote: HoteSSH, afficher=print) -> s
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/status/start"))
         attendre_arret(px, noeud, ID_MODELE_DEBIAN)
         px.requete("PUT", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/config", {"delete": "cicustom"})
-        px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_DEBIAN}/template")
+        figer_en_modele(px, noeud, ID_MODELE_DEBIAN)
     finally:
         hote.supprimer_snippet(SNIPPET_MODELE)
     return noeud

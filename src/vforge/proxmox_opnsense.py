@@ -77,7 +77,8 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
     noeud = px.noeud()
     existante = px.machines(noeud).get(ID_MODELE_OPNSENSE)
     if existante and int(existante.get("template") or 0) == 1:
-        afficher(f"  Modèle {ID_MODELE_OPNSENSE} déjà présent")
+        afficher(f"  Modèle {ID_MODELE_OPNSENSE} déjà présent : essai d'un clone")
+        essayer(px, afficher=afficher)
         return
     if existante:  # construction précédente interrompue : on repart de zéro
         afficher(f"  VM {ID_MODELE_OPNSENSE} d'une construction interrompue : supprimée")
@@ -158,7 +159,7 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
         serveur.shutdown()
     pxm.attendre_arret(px, noeud, ID_MODELE_OPNSENSE, delai=600)
     px.requete("PUT", f"/nodes/{noeud}/qemu/{ID_MODELE_OPNSENSE}/config", {"memory": 1024, "delete": "ide2"})
-    px.requete("POST", f"/nodes/{noeud}/qemu/{ID_MODELE_OPNSENSE}/template")
+    pxm.figer_en_modele(px, noeud, ID_MODELE_OPNSENSE)
     afficher(f"  Modèle {ID_MODELE_OPNSENSE} figé ; essai d'un clone")
     essayer(px, afficher=afficher)
 

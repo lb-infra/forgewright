@@ -132,11 +132,21 @@ def test_modele_debian_avec_agent_prepare_puis_fige(monkeypatch):
             assert pxm.SNIPPET_MODELE in hote.snippets  # snippet en place avant la création
         return "UPID:creer"
 
+    modeles = []
+
+    def lister(_):
+        return [{"vmid": 9001, "template": 1}] if modeles else []
+
+    def creer_ou_figer(donnees):
+        if donnees is None:
+            modeles.append(9001)  # appel « template »
+        return creer(donnees)
+
     px = FauxProxmox({("GET", "/nodes/n/qemu/9001/status/current"): {"status": "stopped"},
-                      ("GET", "/nodes/n/qemu"): [], ("GET", "/nodes/n/tasks"): {"status": "stopped", "exitstatus": "OK"},
+                      ("GET", "/nodes/n/qemu"): lister, ("GET", "/nodes/n/tasks"): {"status": "stopped", "exitstatus": "OK"},
                       ("GET", "/nodes"): [{"node": "n"}], ("GET", "/storage/local"): {"content": "iso,vztmpl"},
                       ("GET", "/nodes/n/storage/local/content"): [], ("POST", "/nodes/n/qemu/9001/status/start"): "UPID:s",
-                      ("POST", "/nodes/n/storage/local/download-url"): "UPID:dl", ("POST", "/nodes/n/qemu"): creer})
+                      ("POST", "/nodes/n/storage/local/download-url"): "UPID:dl", ("POST", "/nodes/n/qemu"): creer_ou_figer})
     pxm.creer_modele_debian(px, None, hote, afficher=lambda _: None)
     assert "snippets" in next(a[2]["content"] for a in px.appels if a[:2] == ("PUT", "/storage/local"))
     assert vus["creation"]["cicustom"] == f"user=local:snippets/{pxm.SNIPPET_MODELE}"
