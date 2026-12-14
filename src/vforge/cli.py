@@ -1019,6 +1019,30 @@ def proxmox_modele_debian(lab: str = typer.Argument(..., help="Nom du lab qui co
                 f"{pxm.NOM_MODELE_DEBIAN}).", fg=typer.colors.GREEN)
 
 
+@proxmox_app.command("modele-opnsense")
+def proxmox_modele_opnsense(lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox")) -> None:
+    """Installe OPNsense dans Proxmox (installateur piloté au clavier), le prépare (agent invité) et l'essaie."""
+    from datetime import datetime
+
+    from vforge import constructeur, depot
+    from vforge import proxmox as pxm
+    from vforge import proxmox_opnsense
+
+    px, mot_de_passe, journal = _proxmox(lab)
+    params, _ = _contexte()
+    captures = params.journaux / f"captures-proxmox-opnsense-{datetime.now():%Y%m%d-%H%M}"
+    typer.echo(f"  Captures d'écran de chaque étape : {captures}")
+    try:
+        proxmox_opnsense.construire(px, px.hote_ssh, mot_de_passe, captures, depot.BASE_OPNSENSE + depot.IMAGE_OPNSENSE,
+                                    depot.EMPREINTE_OPNSENSE, constructeur.ip_hote_nat(), afficher=typer.echo)
+    except (pxm.ErreurProxmox, OSError) as exc:
+        journal.error("Lab %s : modèle OPNsense Proxmox en échec : %s", lab, exc)
+        _erreur(exc)
+    journal.info("Lab %s : modèle OPNsense créé et essayé dans Proxmox", lab)
+    typer.secho(f"Modèle OPNsense prêt dans Proxmox ({proxmox_opnsense.ID_MODELE_OPNSENSE} "
+                f"{proxmox_opnsense.NOM_MODELE_OPNSENSE}).", fg=typer.colors.GREEN)
+
+
 @proxmox_app.command("essai")
 def proxmox_essai(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
