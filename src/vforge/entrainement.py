@@ -32,9 +32,10 @@ from vforge.modeles import CATALOGUE  # noqa: E402
 from vforge.plan import Plan, VMPlanifiee
 
 DOSSIER_SUJETS = DOSSIER_GABARITS / "sujets"
+DOSSIER_PROCEDURES = DOSSIER_GABARITS / "procedures"
 INSTANTANE = "entrainement"
 TYPES = {"evolution": "Évolution", "modification": "Modification", "depannage": "Dépannage"}
-VARIABLE = re.compile(r"%([a-z_]+)%")
+VARIABLE = re.compile(r"%([a-z_]{2,})%")  # 2 lettres au moins : le %m% de « date +%Y%m%d » n'est pas une variable
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 # Phases de l'épreuve E6 SISR (minutes depuis le début)
@@ -298,3 +299,14 @@ def rapport(plan: Plan, sujet: Sujet, session: dict, resultats: list[dict], vale
     lignes += ["", "La documentation demandée fait partie de la production : un rapport manquant compte "
                    "comme une réponse partielle. Noter aussi les erreurs rencontrées et leur résolution.", ""]
     return "\n".join(lignes)
+
+
+def procedure(sujet_id: str, valeurs: dict[str, str], dossier: Path = DOSSIER_PROCEDURES) -> str:
+    """Mode opératoire du sujet, avec les valeurs du lab (noms, adresses, domaine) déjà remplacées.
+
+    Pour un dépannage, la fiche donne une méthode de diagnostic, jamais la panne injectée.
+    """
+    chemin = dossier / f"{sujet_id}.md"
+    if not chemin.exists():
+        raise ErreurEntrainement(f"Pas encore de procédure pour le sujet « {sujet_id} ».")
+    return remplacer(chemin.read_text(encoding="utf-8"), valeurs)

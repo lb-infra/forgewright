@@ -70,3 +70,30 @@ def test_structure_invalide(cle, tmp_path):
     fichier.write_text(yaml.safe_dump(donnees), encoding="utf-8")
     topo, erreurs = charger(fichier)
     assert topo is None and erreurs
+
+
+def test_serveur_de_bases_joignable_par_glpi():
+    donnees = base()
+    donnees["zones"]["dmz"] = {"vlan": 30}
+    donnees["machines"] += [
+        {"nom": "SRV-GLPI", "modele": "debian13", "zone": "serveurs", "ip": 10, "services": ["glpi"]},
+        {"nom": "SRV-BDD", "modele": "debian13", "zone": "serveurs", "ip": 11, "services": ["mariadb"]},
+    ]
+    assert valider(Topologie.model_validate(donnees)) == []
+    # Base en DMZ : aucun flux de base de données vers la zone exposée, la topologie est refusée.
+    donnees["machines"][2]["zone"] = "dmz"
+    assert any("pas de flux de base de données" in e for e in valider(Topologie.model_validate(donnees)))
+    donnees["machines"][2].update(zone="serveurs", ip="dhcp")
+    assert any("IP fixe" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_exemple_essai_web_valide():
+    _, erreurs = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    assert erreurs == []
+
+
+def test_jonction_refusee_depuis_la_dmz():
+    donnees = base()
+    donnees["zones"]["dmz"] = {"vlan": 30}
+    donnees["machines"].append({"nom": "SRV-RP", "modele": "debian13", "zone": "dmz", "ip": 10, "domaine": True})
+    assert any("ne rejoint pas le domaine" in e for e in valider(Topologie.model_validate(donnees)))

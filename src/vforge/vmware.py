@@ -60,6 +60,11 @@ class ErreurVMware(Exception):
     """Erreur renvoyée par vmrun ou délai dépassé."""
 
 
+def encoder_vmx(valeur: str) -> str:
+    """Encodage des valeurs de .vmx : « | » -> |7C, « " » -> |22 (format des fichiers de configuration VMware)."""
+    return valeur.replace("|", "|7C").replace('"', "|22")
+
+
 class VMware:
     def __init__(self, vmrun: Path | None = None) -> None:
         chemin = vmrun or trouver_vmrun()
@@ -98,6 +103,16 @@ class VMware:
         if INSTANTANE_BASE not in self.instantanes(vmx):
             self._vmrun("snapshot", str(vmx), INSTANTANE_BASE)
 
+    def prendre_instantane(self, vmx: Path, nom: str) -> None:
+        """Instantané d'une VM ; allumée, sa mémoire est enregistrée (reprise sans redémarrage)."""
+        self._vmrun("snapshot", str(vmx), nom, delai=600)
+
+    def restaurer_instantane(self, vmx: Path, nom: str) -> None:
+        self._vmrun("revertToSnapshot", str(vmx), nom, delai=600)
+
+    def supprimer_instantane(self, vmx: Path, nom: str) -> None:
+        self._vmrun("deleteSnapshot", str(vmx), nom, delai=600)
+
     def cloner(self, modele_vmx: Path, clone_vmx: Path, nom: str) -> None:
         if clone_vmx.exists():
             raise ErreurVMware(f"Une VM existe déjà : {clone_vmx}")
@@ -110,7 +125,9 @@ class VMware:
         """Ajoute des variables guestinfo au .vmx (VM éteinte), lues par la VM au démarrage."""
         lignes = [l for l in vmx.read_text(encoding="utf-8").splitlines()
                   if not any(l.lower().startswith(f"guestinfo.{cle}".lower()) for cle in valeurs)]
-        lignes += [f'guestinfo.{cle} = "{valeur}"' for cle, valeur in valeurs.items()]
+        # Dans un .vmx, « | » introduit un code hexadécimal (|22 = guillemet) : « |10 » deviendrait un caractère
+        # de contrôle. On encode donc « | » et « " » comme VMware, pour que la VM lise la valeur exacte.
+        lignes += [f'guestinfo.{cle} = "{encoder_vmx(valeur)}"' for cle, valeur in valeurs.items()]
         vmx.write_text("\n".join(lignes) + "\n", encoding="utf-8")
 
     def lire_variable_invite(self, vmx: Path, nom: str) -> str:

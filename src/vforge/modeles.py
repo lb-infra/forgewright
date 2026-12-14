@@ -117,6 +117,24 @@ def trouver_iso(params: Parametres, modele: Modele) -> Path:
     return isos[-1]
 
 
+def iso_ou_telechargement(params: Parametres, modele: Modele, afficher=print) -> Path:
+    """ISO du modèle ; s'il manque (ex. supprimé par « vforge depot nettoyer »), les ISO libres
+    (Debian, OPNsense) sont retéléchargés depuis la source officielle et vérifiés."""
+    try:
+        return trouver_iso(params, modele)
+    except ErreurModele:
+        if modele.systeme not in ("linux", "opnsense"):
+            raise
+    from vforge import depot
+    afficher(f"ISO de {modele.nom} absent du dépôt : téléchargement depuis la source officielle.")
+    try:
+        depot.recuperer(params, modele.nom, afficher=afficher)
+    except (depot.ErreurDepot, OSError) as exc:
+        raise ErreurModele(f"ISO de {modele.nom} absent et téléchargement impossible ({exc}). Sans Internet, "
+                           f"copier l'ISO dans {params.iso}.") from None
+    return trouver_iso(params, modele)
+
+
 def sha512(chemin: Path) -> str:
     empreinte = hashlib.sha512()
     with chemin.open("rb") as fichier:
@@ -198,7 +216,7 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     from vforge.vmware import VMware
 
     vmware = VMware()
-    iso = trouver_iso(params, modele)
+    iso = iso_ou_telechargement(params, modele, afficher)
     afficher(f"ISO : {iso.name} - vérification de l'empreinte...")
     empreinte = verifier(params, modele, iso)
     afficher("Empreinte conforme.")

@@ -16,8 +16,11 @@ import time
 from logging import Logger
 from pathlib import Path
 
+from vforge import annuaire, pki
+from vforge.coffre import generer_mot_de_passe
 from vforge.modeles import CATALOGUE
 from vforge.plan import Plan, VMPlanifiee
+from vforge.topologie import APPLICATIONS_BDD
 from vforge.vmware import ErreurVMware, VMware
 
 DOSSIER_ROLES = Path(__file__).parent / "gabarits" / "roles"
@@ -121,9 +124,10 @@ def base_dn(domaine: str) -> str:
 
 def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal: Logger,
               vmware: VMware | None = None, afficher=print, enregistrer=lambda: None,
-              secret=lambda nom: "", paquet=lambda nom: None) -> None:
+              secret=lambda nom: "", paquet=lambda nom: None, ac=lambda: ("", "")) -> None:
     """secret(nom) : mot de passe gardé dans le coffre (créé au besoin) ;
-    paquet(nom) : archive vérifiée du dépôt (ex. « glpi »)."""
+    paquet(nom) : archive vérifiée du dépôt (ex. « glpi ») ;
+    ac() : (clé, certificat) PEM de l'autorité de certification du lab (créée au besoin)."""
     vmware = vmware or VMware()
     windows = [vm for vm in plan.vms if vm.nom in etat["machines"] and CATALOGUE[vm.modele].systeme == "windows"]
 
@@ -166,11 +170,24 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in plan.vms:
         if not vm.domaine or vm.nom not in etat["machines"] or fait(vm, "domaine"):
             continue
-        if CATALOGUE[vm.modele].systeme != "windows":
-            afficher(f"  {vm.nom} : jonction au domaine des machines Linux pas encore prise en charge")
-            continue
         if not controleurs:
             raise ErreurRole(f"{vm.nom} : jonction demandée mais aucun contrôleur de domaine dans le lab.")
+        if CATALOGUE[vm.modele].systeme == "linux":
+            afficher(f"  {vm.nom} : jonction au domaine {plan.domaine} (realmd, SSSD)")
+            linux = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+            parametres = dossier / vm.nom / "role-jonction-linux.env"
+            parametres.parent.mkdir(parents=True, exist_ok=True)
+            parametres.write_text(f"DOMAINE={shlex.quote(plan.domaine)}\nMDP={shlex.quote(mot_de_passe)}\n",
+                                  encoding="utf-8", newline="\n")
+            try:
+                linux.deposer(parametres, "/tmp/role-jonction-linux.env")
+            finally:
+                parametres.unlink()  # contient le mot de passe de l'administrateur du domaine
+            linux.script_linux("jonction-linux")
+            noter(vm, "domaine")
+            continue
+        if CATALOGUE[vm.modele].systeme != "windows":
+            raise ErreurRole(f"{vm.nom} : jonction au domaine non prise en charge pour {vm.modele}.")
         afficher(f"  {vm.nom} : jonction au domaine {plan.domaine}")
         membre = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher)
         membre.script("jonction", "-Domaine", plan.domaine, "-Netbios", plan.netbios, "-Mdp", mot_de_passe,
@@ -197,6 +214,64 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                        "-Alias", ";".join(alias))
         noter(controleur, "dns-lab")
 
+    # LDAPS : Windows Server 2025 refuse les liaisons LDAP simples non chiffrées (signature exigée).
+    if controleur and not fait(controleur, "ldaps"):
+        fqdn = f"{controleur.nom}.{plan.domaine}".lower()
+        afficher(f"  {controleur.nom} : LDAPS (certificat de l'AC du lab pour {fqdn})")
+        cle_ac, certificat_ac = ac()
+        cle, certificat = pki.emettre(cle_ac, certificat_ac, [fqdn], rsa_2048=True)
+        mdp_pfx = generer_mot_de_passe(24)
+        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher)
+        fichiers = {"ldaps.pfx": pki.pfx(cle, certificat, certificat_ac, mdp_pfx),
+                    "ac-lab.crt": certificat_ac.encode("ascii")}
+        for nom, contenu in fichiers.items():
+            fichier = dossier / controleur.nom / nom
+            fichier.parent.mkdir(parents=True, exist_ok=True)
+            fichier.write_bytes(contenu)
+            try:
+                executant.deposer(fichier, f"{DOSSIER_INVITE}\\{nom}")
+            finally:
+                fichier.unlink()  # la clé privée ne reste pas sur le disque de l'hôte
+        executant.script("ldaps", "-Pfx", f"{DOSSIER_INVITE}\\ldaps.pfx", "-Mdp", mdp_pfx,
+                         "-Ac", f"{DOSSIER_INVITE}\\ac-lab.crt", "-Nom", fqdn)
+        noter(controleur, "ldaps")
+
+    # Annuaire : OU, groupes et utilisateurs du fichier CSV de la topologie.
+    if controleur and plan.comptes and not fait(controleur, "annuaire"):
+        afficher(f"  {controleur.nom} : annuaire ({len(plan.comptes)} utilisateur(s))")
+        fichier = dossier / controleur.nom / "annuaire.csv"
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        fichier.write_text(annuaire.vers_csv_windows(plan.comptes), encoding="utf-8-sig", newline="")
+        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher)
+        try:
+            executant.deposer(fichier, f"{DOSSIER_INVITE}\\annuaire.csv")
+        finally:
+            fichier.unlink()
+        executant.script("annuaire", "-Csv", f"{DOSSIER_INVITE}\\annuaire.csv", "-Racine", plan.netbios,
+                         "-Mdp", mot_de_passe, "-Changer", "0" if plan.examen else "1")
+        noter(controleur, "annuaire")
+
+    # Serveur de bases dédié : une base par application, accès réservé à l'adresse de l'application.
+    serveur_bdd = next((vm for vm in services if plan.bdd and vm.nom == plan.bdd[0]), None)
+    if serveur_bdd and not fait(serveur_bdd, "mariadb"):
+        if CATALOGUE[serveur_bdd.modele].systeme != "linux":
+            raise ErreurRole(f"{serveur_bdd.nom} : MariaDB est déployé sur Debian dans VForge.")
+        applications = [(service, vm.cartes[0].adresse.split("/")[0]) for vm in services
+                        for service in vm.services if service in APPLICATIONS_BDD]
+        afficher(f"  {serveur_bdd.nom} : serveur MariaDB ({', '.join(b for b, _ in applications) or 'aucune base'})")
+        bases = ";".join(f"{base}|{client}|{secret('bdd-' + base)}" for base, client in applications)
+        executant = _executant(vmware, etat, serveur_bdd, "vforge", mot_de_passe, dossier, afficher)
+        parametres = dossier / serveur_bdd.nom / "role-mariadb.env"
+        parametres.parent.mkdir(parents=True, exist_ok=True)
+        parametres.write_text(f"ADRESSE={shlex.quote(plan.bdd[1])}\nBASES={shlex.quote(bases)}\n",
+                              encoding="utf-8", newline="\n")
+        try:
+            executant.deposer(parametres, "/tmp/role-mariadb.env")
+        finally:
+            parametres.unlink()  # contient des mots de passe : jamais laissé sur le disque de l'hôte
+        executant.script_linux("mariadb")
+        noter(serveur_bdd, "mariadb")
+
     for vm in services:
         if "glpi" not in vm.services or fait(vm, "glpi"):
             continue
@@ -216,13 +291,47 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         parametres.parent.mkdir(parents=True, exist_ok=True)
         valeurs = {"VERSION": archive.stem.removeprefix("glpi-"), "ARCHIVE": f"/tmp/{archive.name}",
                    "MDP_ADMIN": mot_de_passe, "DOMAINE": plan.domaine, "BASEDN": base_dn(plan.domaine),
-                   "DC": controleur.cartes[0].adresse.split("/")[0] if controleur else "",
-                   "COMPTE_LDAP": compte, "MDP_LDAP": mdp_ldap, "NOM_WEB": f"glpi.{plan.domaine}"}
+                   "DC": f"{controleur.nom}.{plan.domaine}".lower() if controleur else "",
+                   "COMPTE_LDAP": compte, "MDP_LDAP": mdp_ldap, "NOM_WEB": f"glpi.{plan.domaine}",
+                   "URL_PUBLIQUE": f"https://glpi.{plan.domaine}" if plan.proxy else "",
+                   "BDD_HOTE": plan.bdd[1] if plan.bdd else "", "BDD_MDP": secret("bdd-glpi") if plan.bdd else ""}
         parametres.write_text("".join(f"{cle}={shlex.quote(valeur)}\n" for cle, valeur in valeurs.items()),
                               encoding="utf-8", newline="\n")
         try:
             executant.deposer(parametres, "/tmp/role-glpi.env")
         finally:
             parametres.unlink()  # contient des mots de passe : jamais laissé sur le disque de l'hôte
+        if controleur:  # AC du lab, pour vérifier le certificat LDAPS du contrôleur
+            fichier_ac = dossier / vm.nom / "vforge-ac.crt"
+            fichier_ac.write_text(ac()[1], encoding="ascii", newline="\n")
+            executant.deposer(fichier_ac, "/tmp/vforge-ac.crt")
+            fichier_ac.unlink()
         executant.script_linux("glpi")
         noter(vm, "glpi")
+
+    for vm in services:
+        if "reverse-proxy" not in vm.services or fait(vm, "reverse-proxy"):
+            continue
+        if CATALOGUE[vm.modele].systeme != "linux":
+            raise ErreurRole(f"{vm.nom} : le reverse proxy est déployé sur Debian dans VForge.")
+        noms = [f"{service}.{plan.domaine}" for service, _, _ in plan.publies]
+        if not noms:
+            afficher(f"  {vm.nom} : aucun service web à publier, reverse proxy ignoré")
+            continue
+        afficher(f"  {vm.nom} : reverse proxy HTTPS ({', '.join(noms)})")
+        cle_ac, certificat_ac = ac()
+        cle, certificat = pki.emettre(cle_ac, certificat_ac, noms)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        sites = ";".join(f"{service}.{plan.domaine}|{ip}:{port}" for service, ip, port in plan.publies)
+        temporaires = {"vforge-web.crt": certificat + certificat_ac, "vforge-web.key": cle,
+                       "role-reverse-proxy.env": f"SITES={shlex.quote(sites)}\n"}
+        for nom, contenu in temporaires.items():
+            fichier = dossier / vm.nom / nom
+            fichier.parent.mkdir(parents=True, exist_ok=True)
+            fichier.write_text(contenu, encoding="utf-8", newline="\n")
+            try:
+                executant.deposer(fichier, f"/tmp/{nom}")
+            finally:
+                fichier.unlink()  # la clé privée ne reste pas sur le disque de l'hôte
+        executant.script_linux("reverse-proxy")
+        noter(vm, "reverse-proxy")

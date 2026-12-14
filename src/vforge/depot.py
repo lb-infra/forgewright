@@ -8,6 +8,7 @@ sommes officiel de l'éditeur, téléchargé en HTTPS depuis le même site.
 from __future__ import annotations
 
 import re
+import shutil
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -410,3 +411,74 @@ def preparer_glpi(params: Parametres, branche: str = BRANCHE_GLPI, afficher=prin
             raise ErreurDepot(f"GLPI : empreinte incorrecte pour {archive.name}, fichier supprimé.")
     afficher(f"GLPI : {archive.name} vérifié")
     return archive
+
+
+# --- Nettoyage du dépôt -------------------------------------------------------------------------------
+
+RESTES_PACKER = ("packer-cache", "packer-plugins")  # Packer n'est plus utilisé depuis le 06/12/2026
+
+
+def taille(chemin: Path) -> int:
+    if chemin.is_file():
+        return chemin.stat().st_size
+    return sum(f.stat().st_size for f in chemin.rglob("*") if f.is_file())
+
+
+def a_nettoyer(params: Parametres, windows: bool = False) -> list[dict]:
+    """Ce qui peut quitter le dépôt sans rien casser. Chaque entrée : chemin, taille, raison, supprimable.
+
+    - restes de Packer ;
+    - ISO dont un modèle est déjà construit : Debian et OPNsense se retéléchargent seuls (empreinte vérifiée) ;
+      les ISO Windows ne sont proposés qu'avec windows=True, car il faudrait les refournir pour reconstruire ;
+    - anciennes versions d'un même ISO et archives déjà décompressées (.bz2).
+    """
+    from vforge.modeles import CATALOGUE, _cle_version, versions
+
+    elements = []
+    for nom in RESTES_PACKER:
+        dossier = params.racine / "depot" / nom
+        if dossier.exists():
+            elements.append({"chemin": dossier, "taille": taille(dossier), "supprimable": True,
+                             "raison": "reste de Packer, plus utilisé"})
+    # Un même ISO peut servir à plusieurs modèles (Server Core et GUI) : une seule entrée par fichier.
+    usages: dict[Path, list] = {}
+    for modele in CATALOGUE.values():
+        isos = sorted({i for motif in modele.motifs_iso for i in params.iso.glob(motif)}, key=_cle_version)
+        for iso in isos:
+            usages.setdefault(iso, []).append((modele, iso == isos[-1]))
+    for iso, modeles in sorted(usages.items()):
+        noms = ", ".join(m.nom for m, _ in modeles)
+        actuels = [m for m, recent in modeles if recent]
+        non_construits = [m.nom for m in actuels if not versions(params, m)]
+        if not actuels:
+            raison, supprimable = f"ancienne version de l'ISO ({noms})", True
+        elif non_construits:
+            raison, supprimable = f"nécessaire : modèle {', '.join(non_construits)} pas encore construit", False
+        elif all(m.systeme in ("linux", "opnsense") for m in actuels):
+            raison, supprimable = f"modèle {noms} construit, ISO retéléchargeable (vforge depot telecharger)", True
+        else:
+            raison = (f"modèle {noms} construit ; pour le reconstruire il faudra refournir l'ISO"
+                      " (Microsoft Evaluation Center) puis « vforge depot enregistrer »")
+            supprimable = windows
+        elements.append({"chemin": iso, "taille": taille(iso), "supprimable": supprimable, "raison": raison})
+    for archive in params.iso.glob("*.bz2"):
+        if archive.with_suffix("").exists():
+            elements.append({"chemin": archive, "taille": taille(archive), "supprimable": True,
+                             "raison": "archive déjà décompressée"})
+    return elements
+
+
+def nettoyer(params: Parametres, elements: list[dict]) -> int:
+    """Supprime les éléments supprimables (dans le dépôt uniquement) ; renvoie la place libérée en octets."""
+    racine = (params.racine / "depot").resolve()
+    libere = 0
+    for element in elements:
+        chemin = element["chemin"]
+        if not element["supprimable"] or racine not in chemin.resolve().parents:
+            continue
+        if chemin.is_dir():
+            shutil.rmtree(chemin)
+        else:
+            chemin.unlink(missing_ok=True)
+        libere += element["taille"]
+    return libere

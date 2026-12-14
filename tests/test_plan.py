@@ -18,7 +18,7 @@ def test_plan_du_lab_de_reference():
     dc = next(vm for vm in p.vms if vm.nom == "SRV-DC01")
     assert dc.cartes[0].adresse == "10.1.10.1/24" and dc.passerelle == "10.1.10.254" and dc.dns == "10.1.10.1"
     rp = next(vm for vm in p.vms if vm.nom == "SRV-RP")
-    assert rp.cartes[0].reseau == "vforge-tp-ad-glpi-dmz" and rp.dns == "10.1.10.1"
+    assert rp.cartes[0].reseau == "vforge-tp-ad-glpi-dmz" and rp.dns == "10.1.30.254"
     client = next(vm for vm in p.vms if vm.nom == "CLI-W11-01")
     assert client.cartes[0].adresse == "dhcp" and client.domaine
     # Profil 16 Go : 8 Go de VM, sous le budget ; seul le pare-feu manque.
@@ -38,3 +38,12 @@ def test_description_lisible():
     topo, _ = charger(EXEMPLE)
     texte = "\n".join(plan.decrire(plan.planifier(topo)))
     assert "+ vforge-tp-ad-glpi-serveurs" in texte and "passerelle 10.1.10.254, DNS 10.1.10.1" in texte
+
+
+def test_dmz_utilise_le_resolveur_du_pare_feu():
+    from pathlib import Path
+    from vforge.topologie import charger
+    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    vms = {vm.nom: vm for vm in plan.planifier(topo).vms}
+    assert vms["SRV-RP"].dns == "10.5.20.254"   # la DMZ ne joint pas le contrôleur de domaine
+    assert vms["SRV-GLPI"].dns == "10.5.10.1"

@@ -102,7 +102,7 @@ def test_deployer_puis_redeployer_puis_detruire(params, monkeypatch):
     assert 'ethernet0.connectionType = "pvn"' in vmx and 'connectionType = "nat"' not in vmx
     assert f'ethernet0.pvnID = "{lab.identifiant_segment("vforge-tp-ad-glpi-dmz")}"' in vmx
     assert 'memsize = "1024"' in vmx and 'guestinfo.vforge.ip = "10.1.30.10/24"' in vmx
-    assert 'guestinfo.vforge.dns = "10.1.10.1"' in vmx
+    assert 'guestinfo.vforge.dns = "10.1.30.254"' in vmx  # DMZ : résolveur du pare-feu
     client = Path(etat["machines"]["CLI-W11-01"]["vmx"]).read_text(encoding="utf-8")
     assert 'guestinfo.vforge.ip = "dhcp"' in client and "vforge.passerelle" not in client
 
@@ -155,7 +155,7 @@ def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
             return True
 
         def copier_vers_invite(self, vmx, u, m, source, cible):
-            if source.name == "role-glpi.env":
+            if source.name in ("role-glpi.env", "role-reverse-proxy.env", "vforge-web.crt"):
                 deposes.append(source.read_text(encoding="utf-8"))
 
         def copier_depuis_invite(self, vmx, u, m, source, cible):
@@ -171,13 +171,163 @@ def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
     scripts = [(machine, script) for machine, script, _ in appels]
     assert scripts == [("SRV-DC01", "role-ad-foret.ps1"), ("SRV-DC01", "role-ad-apres.ps1"),
                        ("SRV-DC01", "role-dhcp.ps1"), ("CLI-W11-01", "role-jonction.ps1"),
-                       ("SRV-DC01", "role-dns.ps1"), ("SRV-DC01", "role-compte-service.ps1"),
-                       ("SRV-GLPI", "role-glpi.sh")]
+                       ("SRV-DC01", "role-dns.ps1"), ("SRV-DC01", "role-ldaps.ps1"),
+                       ("SRV-DC01", "role-compte-service.ps1"),
+                       ("SRV-GLPI", "role-glpi.sh"), ("SRV-RP", "role-reverse-proxy.sh")]
     assert appels[-1][2] == "vforge"  # Linux : compte d'automatisation, sudo dans le script
     # Paramètres GLPI transmis par fichier (jamais en ligne de commande), puis supprimés de l'hôte.
     assert "BASEDN=DC=vertex,DC=internal" in deposes[0] and "NOM_WEB=glpi.vertex.internal" in deposes[0]
+    assert "URL_PUBLIQUE=https://glpi.vertex.internal" in deposes[0]
     assert not (lab.dossier_lab(params, "tp-ad-glpi") / "SRV-GLPI" / "role-glpi.env").exists()
+    # Reverse proxy : certificat émis par l'AC du lab, clé privée jamais laissée sur l'hôte.
+    assert "BEGIN CERTIFICATE" in deposes[1] and "glpi.vertex.internal|10." in deposes[2]
+    assert not list((lab.dossier_lab(params, "tp-ad-glpi") / "SRV-RP").glob("*.key"))
+    assert lab.fichier_ac(params, "tp-ad-glpi").read_text().startswith("-----BEGIN CERTIFICATE")
+    assert etat["machines"]["SRV-RP"]["roles"] == ["reverse-proxy"]
     assert appels[1][2] == "VERTEX" + chr(92) + "Administrateur"  # après la promotion : compte du domaine
-    assert etat["machines"]["SRV-DC01"]["roles"] == ["ad-foret", "dhcp", "dns-lab"]
+    assert etat["machines"]["SRV-DC01"]["roles"] == ["ad-foret", "dhcp", "dns-lab", "ldaps"]
+    # LDAPS : le .pfx (clé privée) ne reste pas sur l'hôte ; GLPI vise le contrôleur par son nom complet.
+    assert not (lab.dossier_lab(params, "tp-ad-glpi") / "SRV-DC01" / "ldaps.pfx").exists()
+    assert "DC=srv-dc01.vertex.internal" in deposes[0]
     assert etat["machines"]["SRV-GLPI"]["roles"] == ["glpi"]
     assert etat["machines"]["CLI-W11-01"]["roles"] == ["domaine"]
+
+
+
+def test_acces_donne_adresse_wan_et_noms(params, tmp_path):
+    topo, _ = charger(EXEMPLE)
+    p = plan.planifier(topo)
+    vmx = tmp_path / "FW-01.vmx"
+    vmx.write_text("")
+    lab.ecrire_etat(params, {"lab": p.lab, "machines": {"FW-01": {"vmx": str(vmx), "modele": "opnsense"}}})
+
+    class VM(FausseVMware):
+        def en_marche(self):
+            return [vmx]
+
+        def lire_variable_invite(self, v, nom):
+            return "192.168.80.130" if nom == "ip" else ""
+
+    infos = lab.acces(params, p, vmware=VM())
+    assert infos["adresse"] == "192.168.80.130"
+    assert infos["noms"] == ["glpi.vertex.internal"]
+    assert infos["sujet"] == "AC VForge tp-ad-glpi"
+
+
+def test_attente_arretee_par_une_erreur_signalee(tmp_path):
+    vmx = tmp_path / "FW-01.vmx"
+
+    class VM(FausseVMware):
+        def lire_variable_invite(self, v, nom):
+            return "erreur KeyError: '00:50:56:00:00:09'" if nom == "vforge.etat" else ""
+
+    etat = {"lab": "essai", "machines": {"FW-01": {"vmx": str(vmx)}}}
+    with pytest.raises(lab.ErreurLab, match="FW-01 signale une erreur.*KeyError.*lab diagnostic essai FW-01"):
+        lab.attendre_prets(VM(), etat, ["FW-01"], afficher=lambda _: None)
+
+
+def test_guestinfo_encode_le_caractere_d_echappement_vmware(tmp_path):
+    from vforge.vmware import VMware
+    vmx = tmp_path / "FW-01.vmx"
+    vmx.write_text('displayName = "FW-01"\n', encoding="utf-8")
+    VMware.definir_guestinfo(vmx, {"vforge.publication": "10.5.20.10|10.5.10.10:80"})
+    # « |10 » non encodé serait lu par VMware comme le caractère de contrôle 0x10.
+    assert 'guestinfo.vforge.publication = "10.5.20.10|7C10.5.10.10:80"' in vmx.read_text(encoding="utf-8")
+
+
+def test_base_glpi_sur_serveur_dedie(params, archive_glpi):
+    """essai-web : MariaDB avant GLPI, compte de base limité à l'adresse de GLPI, mot de passe hors de l'hôte."""
+    from vforge import pki, roles
+    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    p = plan.planifier(topo)
+    assert p.bdd == ("SRV-BDD", "10.5.10.11")
+    vmx = {vm.nom: params.racine / f"{vm.nom}.vmx" for vm in p.vms}
+    etat = {"lab": p.lab, "machines": {vm.nom: {"vmx": str(vmx[vm.nom]), "modele": vm.modele} for vm in p.vms}}
+    ordre, deposes = [], {}
+
+    class VM(FausseVMware):
+        def copier_vers_invite(self, v, u, m, source, cible):
+            if source.name.endswith(".env"):
+                deposes[source.name] = source.read_text(encoding="utf-8")
+            if "role-" in cible and (cible.endswith(".sh") or cible.endswith(".ps1")):
+                ordre.append(cible.rsplit("role-", 1)[1])
+
+    secrets = {}
+    roles.appliquer(p, etat, "Lab1234!", params.racine / "labs" / p.lab, logging.getLogger("t"), vmware=VM(),
+                    afficher=lambda _: None, secret=lambda n: secrets.setdefault(n, f"S3cret#{n}"),
+                    paquet=lambda n: archive_glpi, ac=lambda: pki.creer_ac(p.lab, p.domaine))
+    assert ordre.index("mariadb.sh") < ordre.index("glpi.sh")
+    assert ordre.count("jonction-linux.sh") == 2 and ordre.index("annuaire.ps1") < ordre.index("glpi.sh")
+    assert "MDP='Lab1234!'" in deposes["role-jonction-linux.env"]
+    assert "glpi|10.5.10.10|S3cret#bdd-glpi" in deposes["role-mariadb.env"]
+    assert "BDD_HOTE=10.5.10.11" in deposes["role-glpi.env"]
+    assert not list((params.racine / "labs" / p.lab).rglob("*.env"))
+
+
+def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
+    """Instantané : nom contrôlé, espace disque vérifié, état des rôles sauvegardé puis restauré."""
+    import shutil as sh
+    vmx = tmp_path / "SRV-DC01.vmx"
+    vmx.write_text('memsize = "2048"\n', encoding="utf-8")
+    lab.ecrire_etat(params, {"lab": "essai", "machines": {"SRV-DC01": {"vmx": str(vmx), "roles": ["ad-foret"]}}})
+    actions = []
+
+    class VM(FausseVMware):
+        def en_marche(self):
+            return [vmx]
+
+        def prendre_instantane(self, v, nom):
+            actions.append(("prendre", nom))
+
+        def restaurer_instantane(self, v, nom):
+            actions.append(("restaurer", nom))
+
+        def demarrer(self, v):
+            actions.append(("demarrer", v.name))
+
+    with pytest.raises(lab.ErreurLab, match="invalide"):
+        lab.instantane(params, "essai", "Avant Examen", vmware=VM(), afficher=lambda _: None)
+    # Pas assez de place : refus avant toute action.
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": 1024**3})())
+    with pytest.raises(lab.ErreurLab, match="Espace disque insuffisant : 4.0 Go"):
+        lab.instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    assert actions == []
+    monkeypatch.setattr(sh, "disk_usage", lambda p: type("U", (), {"free": 100 * 1024**3})())
+    lab.instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    # Après l'instantané, un rôle est ajouté (ex. pendant un exercice) puis le lab est restauré.
+    etat = lab.lire_etat(params, "essai")
+    etat["machines"]["SRV-DC01"]["roles"].append("dhcp")
+    lab.ecrire_etat(params, etat)
+    lab.restaurer(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    assert actions == [("prendre", "vforge-initial"), ("restaurer", "vforge-initial"), ("demarrer", "SRV-DC01.vmx")]
+    assert lab.lire_etat(params, "essai")["machines"]["SRV-DC01"]["roles"] == ["ad-foret"]
+    with pytest.raises(lab.ErreurLab, match="existe déjà"):
+        lab.instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+
+
+def test_verification_des_flux_de_service(params, tmp_path):
+    """Chaque port de service testé doit passer, le port témoin 3389 doit rester bloqué."""
+    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web-modif.yml")
+    p = plan.planifier(topo)
+    etat = {"lab": p.lab, "machines": {vm.nom: {"vmx": str(tmp_path / f"{vm.nom}.vmx"), "modele": vm.modele}
+                                       for vm in p.vms}}
+    lab.ecrire_etat(params, etat)
+    lab.mot_de_passe_lab(params, "maitre-de-test-1", p.lab, True)
+    essais = []
+
+    class VM(FausseVMware):
+        def executer_invite(self, vmx, utilisateur, mdp, programme, *arguments, **k):
+            if programme == "/bin/bash":
+                port = arguments[-1].split("/dev/tcp/")[1].split("'")[0].split("/")[1]
+                essais.append(port)
+                return port not in ("9389", "22")  # le pare-feu ne laisse passer que les ports ouverts
+            return True
+
+        def en_marche(self):
+            return []
+
+    resultats = lab.verifier(params, p, "maitre-de-test-1", vmware=VM(), afficher=lambda _: None)
+    flux = [r for r in resultats if " port " in r["test"]]
+    assert all(r["attendu"] == r["obtenu"] for r in flux)
+    assert "3306" in essais and "636" in essais and "49152-65535" not in essais
+    assert essais.count("9389") == 1 and essais.count("22") == 1  # un témoin par couple : DC (ADWS), base (SSH)

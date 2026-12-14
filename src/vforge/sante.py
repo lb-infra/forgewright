@@ -264,7 +264,12 @@ def tester_opnsense(params: Parametres, journal: Logger, modele, modele_vmx: Pat
             etat = vmware.lire_variable_invite(clone_vmx, "vforge.etat")
         resultats.append(Resultat("Premier démarrage VForge", etat == "pret",
                                   f"signalé en {time.monotonic() - debut:.0f} s" if etat == "pret" else "aucun signal en 10 min"))
-        adresse = vmware.lire_variable_invite(clone_vmx, "ip")
+        # Les VMware Tools publient l'adresse peu après le signal du script : on lui laisse 2 min.
+        adresse, limite = "", time.monotonic() + 120
+        while not adresse and time.monotonic() < limite:
+            adresse = vmware.lire_variable_invite(clone_vmx, "ip")
+            if not adresse:
+                time.sleep(5)
         resultats.append(Resultat("VMware Tools actifs", bool(adresse), adresse or "aucune adresse publiée"))
         for r in resultats:
             afficher(f"  [{'ok' if r.reussi else 'ÉCHEC'}] {r.nom} : {r.detail}")
