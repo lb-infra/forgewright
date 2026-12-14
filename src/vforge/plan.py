@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vforge.modeles import CATALOGUE
-from vforge.topologie import (APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, ZONE_HOTE, Machine, Topologie,  # noqa: F401
+from vforge.topologie import (APPLICATIONS_ANNUAIRE, APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, ZONE_HOTE, Machine, Topologie,  # noqa: F401
                                flux_autorise)
 
 # Mémoire (Mo) et processeurs par modèle, selon le profil du PC hôte.
@@ -102,6 +102,7 @@ FLUX_DOMAINE = [  # machine jointe au domaine -> contrôleur de domaine
     ("tcp", "49152-65535", "RPC dynamique"),
 ]
 FLUX_ANNUAIRE = [("tcp/udp", "53", "DNS"), ("tcp", "636", "LDAPS")]   # application -> annuaire (GLPI)
+NOMS_APPLIS = {"glpi": "GLPI", "nextcloud": "Nextcloud"}
 FLUX_BDD = [("tcp", "3306", "MariaDB")]                                # application -> serveur de bases
 
 
@@ -123,10 +124,12 @@ def calculer_flux(topo: Topologie) -> list[tuple[str, str, str, str, str]]:
     for m in machines:
         if dc and m is not dc and m.domaine:
             ouvrir(m, dc, FLUX_DOMAINE, "jonction au domaine")
-        if dc and m is not dc and "glpi" in _services(m):
-            ouvrir(m, dc, FLUX_ANNUAIRE, "annuaire de GLPI")
-        if bdd and m is not bdd and any(s in APPLICATIONS_BDD for s in _services(m)):
-            ouvrir(m, bdd, FLUX_BDD, "base de GLPI")
+        applis = [s for s in _services(m) if s in APPLICATIONS_ANNUAIRE]
+        if dc and m is not dc and applis:
+            ouvrir(m, dc, FLUX_ANNUAIRE, "annuaire de " + " et ".join(NOMS_APPLIS[s] for s in applis))
+        bases = [s for s in _services(m) if s in APPLICATIONS_BDD]
+        if bdd and m is not bdd and bases:
+            ouvrir(m, bdd, FLUX_BDD, "base de " + " et ".join(NOMS_APPLIS[s] for s in bases))
     return flux
 
 
@@ -175,7 +178,7 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
         # aux serveurs internes), sinon le résolveur du pare-feu.
         passerelle = f"{reseau(m.zone)}.{PASSERELLE}"
         # (ou si un flux de service l'ouvre : machine jointe, application qui lit l'annuaire)
-        besoin_dc = m.domaine or "glpi" in _services(m)
+        besoin_dc = m.domaine or any(s in APPLICATIONS_ANNUAIRE for s in _services(m))
         dns = dns_domaine if dns_domaine and (flux_autorise(topo.pare_feu.regles, m.zone, zone_dc)
                                               or (besoin_dc and m.zone != ZONE_EXPOSEE)) else passerelle
         vms.append(VMPlanifiee(

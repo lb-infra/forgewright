@@ -87,7 +87,9 @@ def noms_services(machine: Machine) -> list[str]:
 
 
 # Services qui placent leur base sur le serveur MariaDB du lab, s'il y en a un.
-APPLICATIONS_BDD = ("glpi",)
+APPLICATIONS_BDD = ("glpi", "nextcloud")
+# Services qui lisent les comptes de l'annuaire Active Directory (LDAPS), s'il y a un contrôleur.
+APPLICATIONS_ANNUAIRE = ("glpi", "nextcloud")
 # Zone spéciale : la carte de la machine est sur le réseau NAT de VMware (hors pare-feu du lab), pour
 # qu'un hyperviseur imbriqué (Proxmox) soit administrable depuis le PC, comme un serveur physique.
 ZONE_HOTE = "nat"
