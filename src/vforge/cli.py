@@ -976,6 +976,23 @@ def proxmox_verifier(lab: str = typer.Argument(..., help="Nom du lab qui contien
     typer.echo(f"  {len(machines)} machine(s) : " + ", ".join(f"{i} {m.get('name', '')}" for i, m in sorted(machines.items())))
 
 
+@proxmox_app.command("reseau")
+def proxmox_reseau(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    ports: str = typer.Option("", "--ports", help="Carte physique reliée au switch (mini-PC), ex. enp2s0"),
+) -> None:
+    """Crée le pont vmbr1 compatible VLAN qui portera les zones des labs (une étiquette VLAN par zone)."""
+    from vforge import proxmox as pxm
+
+    px, _, journal = _proxmox(lab)
+    try:
+        cree = pxm.assurer_pont_vlan(px, px.noeud(), ports, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    journal.info("Lab %s : pont %s %s", lab, pxm.PONT_LAB, "créé" if cree else "déjà prêt")
+    typer.secho(f"Pont {pxm.PONT_LAB} prêt pour les zones des labs.", fg=typer.colors.GREEN)
+
+
 @proxmox_app.command("modele-debian")
 def proxmox_modele_debian(lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox")) -> None:
     """Crée dans Proxmox le modèle Debian 13 (image cloud officielle, cloud-init)."""
