@@ -372,7 +372,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             executant.script_linux("proxmox-noyau")
             noter(vm, "proxmox-noyau")
             redemarrer_linux(executant)
-        afficher(f"  {vm.nom} : Proxmox VE, phase 2 (paquets, pont vmbr0, compte admin@pve), puis redémarrage")
+        afficher(f"  {vm.nom} : Proxmox VE, phase 2 (paquets, compte admin@pve), puis redémarrage")
         parametres = dossier / vm.nom / "role-proxmox.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
         parametres.write_text(f"MDP={shlex.quote(mot_de_passe)}\n", encoding="utf-8", newline="\n")
@@ -386,6 +386,17 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                                   delai=60):
             raise ErreurRole(f"{vm.nom} : Proxmox VE ne répond pas après le redémarrage (pveversion, port 8006).")
         noter(vm, "proxmox")
+
+    for vm in services:
+        if "proxmox" not in vm.services or fait(vm, "proxmox-reseau"):
+            continue
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        afficher(f"  {vm.nom} : pont réseau vmbr0 pour les VM de Proxmox, puis redémarrage")
+        executant.script_linux("proxmox-reseau")
+        redemarrer_linux(executant)
+        if not executant.commande("/bin/sh", "-c", "ip -4 -br addr show vmbr0 | grep -q '[0-9]\\.'", delai=60):
+            raise ErreurRole(f"{vm.nom} : le pont vmbr0 n'a pas d'adresse après le redémarrage.")
+        noter(vm, "proxmox-reseau")
 
     for vm in services:
         if "proxmox" not in vm.services or fait(vm, "proxmox-vforge"):
