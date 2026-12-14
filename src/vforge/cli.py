@@ -428,6 +428,32 @@ def modele_preparer(
         raise typer.Exit(code=1)
 
 
+@app.command("web")
+def web(
+    port: int = typer.Option(0, "--port", help="Port local (0 : un port libre est choisi)"),
+    ouvrir: bool = typer.Option(True, "--ouvrir/--sans-ouvrir", help="Ouvrir le navigateur"),
+) -> None:
+    """Interface web locale : labs, machines, fiche, journaux ; vérifier ou déployer depuis le navigateur."""
+    import webbrowser
+
+    from vforge.web import Interface
+
+    params, journal = _contexte()
+    interface = Interface(params, port)
+    journal.info("Interface web ouverte sur le port %s (127.0.0.1 seulement)", interface.port)
+    typer.secho("Interface web de VForge (accessible depuis ce PC seulement)", bold=True)
+    typer.echo(f"  {interface.adresse}")
+    typer.echo("  Laissez cette fenêtre ouverte ; Ctrl+C pour arrêter.")
+    if ouvrir:
+        webbrowser.open(interface.adresse)
+    try:
+        interface.serveur.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("Interface web arrêtée.")
+    finally:
+        interface.serveur.server_close()
+
+
 @app.command("ecran")
 def ecran() -> None:
     """Capture l'écran des VM en cours de construction (sans interface) dans les journaux."""
