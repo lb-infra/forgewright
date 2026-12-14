@@ -240,7 +240,9 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
                             afficher=afficher, enregistrer=lambda: ecrire_etat(params, etat),
                             secret=lambda nom: secret_lab(params, maitre, plan.lab, nom),
                             paquet=lambda nom: _paquet(params, nom, afficher),
-                            ac=lambda: autorite(params, maitre, plan.lab, plan.domaine))
+                            ac=lambda: autorite(params, maitre, plan.lab, plan.domaine),
+                            garder_secret=lambda nom, valeur: Coffre(params.coffre).definir(
+                                maitre, f"labs/{plan.lab}/{nom}", valeur))
         except roles.ErreurRole as exc:
             raise ErreurLab(f"{exc} Relancer « vforge lab deployer » reprend là où ça s'est arrêté.") from None
     # Plan déployé, pour comparer avec une version modifiée du fichier (vforge lab plan-modif).

@@ -38,3 +38,24 @@ def test_un_service_seul_declenche_les_roles():
     import inspect
     source = inspect.getsource(lab.deployer)
     assert "vm.roles or vm.domaine or vm.services" in source
+
+
+def test_disque_de_stockage_ajoute_une_seule_fois(tmp_path, monkeypatch):
+    from vforge import constructeur, roles
+
+    vmx = tmp_path / "SRV-PVE.vmx"
+    vmx.write_text('nvme0:0.present = "TRUE"\n', encoding="utf-8")
+    actions = []
+
+    class Fausse:
+        def arreter(self, v, force=False):
+            actions.append("arret")
+
+        def demarrer(self, v, interface=False):
+            actions.append("demarrage")
+
+    monkeypatch.setattr(constructeur, "creer_disque", lambda vm, chemin, taille: actions.append(("disque", taille)))
+    assert roles.ajouter_disque_proxmox(Fausse(), vmx, afficher=lambda _: None) is True
+    assert actions == ["arret", ("disque", 80 * 1024), "demarrage"]
+    assert 'nvme0:1.fileName = "stockage-vm.vmdk"' in vmx.read_text(encoding="utf-8")
+    assert roles.ajouter_disque_proxmox(Fausse(), vmx, afficher=lambda _: None) is False
