@@ -311,6 +311,16 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
     assert lab.lire_etat(params, "essai")["machines"]["SRV-DC01"]["roles"] == ["ad-foret"]
     with pytest.raises(lab.ErreurLab, match="existe déjà"):
         lab.instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    # Machine ajoutée après l'instantané (ex. SRV-RP par lab appliquer) : ni restaurée ni nettoyée.
+    etat = lab.lire_etat(params, "essai")
+    etat["machines"]["SRV-RP"] = {"vmx": str(tmp_path / "SRV-RP.vmx"), "roles": []}
+    lab.ecrire_etat(params, etat)
+    actions.clear()
+    lab.restaurer(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    supprimes = []
+    VM.supprimer_instantane = lambda self, v, nom: supprimes.append(v.name)
+    lab.supprimer_instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
+    assert ("demarrer", "SRV-RP.vmx") not in actions and supprimes == ["SRV-DC01.vmx"]
 
 
 def test_verification_des_flux_de_service(params, tmp_path):

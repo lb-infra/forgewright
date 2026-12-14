@@ -110,12 +110,31 @@ def comparer(deploye: dict, plan: Plan) -> list[Changement]:
                         "machine vers une autre)",
             [f"ouvrir : {m}" for m in ouverts] + [f"fermer : {m}" for m in fermes]))
 
+    for service in nouveaux_publies(deploye, nouveau):
+        nom_web = f"{service}.{nouveau['domaine']}"
+        rp = next((n for n, vm in nouveau["vms"].items() if "reverse-proxy" in vm["services"]), "reverse proxy")
+        changements.append(Changement(
+            f"publication {service}", f"{nom_web} publié en HTTPS par {rp}",
+            [f"certificat de {nom_web} signé par l'autorité de certification du lab",
+             f"{rp} : site HTTPS (TLS 1.2/1.3), HTTP redirigé vers HTTPS",
+             f"pare-feu : 80 et 443 de l'adresse WAN redirigés vers {rp}, seul autorisé à joindre {service}"]
+            + ([f"GLPI : adresse publique https://{nom_web} (liens des notifications)"] if service == "glpi" else [])
+            + [f"test : https://{nom_web} répond depuis le PC avec un certificat valide"]))
+
     nouveaux_comptes = sorted(set(nouveau["comptes"]) - set(deploye["comptes"]))
     if nouveaux_comptes:
         changements.append(Changement("annuaire", f"{len(nouveaux_comptes)} utilisateur(s) ajouté(s)",
                                       ["comptes, OU et groupes créés (" + ", ".join(nouveaux_comptes[:5])
                                        + ("..." if len(nouveaux_comptes) > 5 else "") + ")"]))
     return changements
+
+
+def nouveaux_publies(deploye: dict, nouveau: dict) -> list[str]:
+    """Services web publiés par le nouveau plan et pas par le plan déployé."""
+    if not nouveau["proxy"]:
+        return []
+    avant = {p[0] for p in deploye.get("publies", [])} if deploye.get("proxy") else set()
+    return sorted({p[0] for p in nouveau["publies"]} - avant)
 
 
 def _depend_de(vm: dict, cible: dict) -> bool:
@@ -257,6 +276,11 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         for dc in [n for n, v in nouveau["vms"].items() if "ad-foret" in v["roles"]]:
             oublier(dc, "annuaire")
 
+    publies = nouveaux_publies(deploye, nouveau)
+    if publies:  # le reverse proxy déjà en place reçoit les nouveaux sites (rôle rejoué)
+        for machine in services_de("reverse-proxy"):
+            oublier(machine, "reverse-proxy")
+
     # Pare-feu : nouvelle configuration (zones, flux, publication) appliquée au redémarrage.
     pare_feu = next((vm for vm in plan.vms if vm.modele == "opnsense"), None)
     if pare_feu and (deplacees or nouveau["zones"] != deploye["zones"] or nouveau["flux"] != deploye.get("flux", [])
@@ -291,3 +315,13 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
 
     # Nouvelles machines, rôles et services à (re)jouer : le déploiement ne refait que ce qui manque.
     lab.deployer(params, journal, plan, fichier, maitre, examen, vmware=vmware, afficher=afficher)
+
+    if "glpi" in publies:  # GLPI déjà installé : son adresse publique passe en HTTPS
+        etat = lab.lire_etat(params, plan.lab)
+        url = f"https://glpi.{plan.domaine}"
+        for nom in services_de("glpi"):
+            afficher(f"  {nom} : adresse publique de GLPI -> {url}")
+            if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "vforge", mot_de_passe,
+                                          "/usr/bin/sudo", "-u", "www-data", "php", "/var/www/glpi/bin/console",
+                                          "config:set", "--context=core", "url_base", url):
+                raise lab.ErreurLab(f"{nom} : adresse publique de GLPI non modifiée.")
