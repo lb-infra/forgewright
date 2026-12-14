@@ -110,11 +110,19 @@ def test_deployer_puis_redeployer_puis_detruire(params, monkeypatch):
     mdp = Coffre(params.coffre).lire("maitre-de-test-1", lab.secret_admin("tp-ad-glpi"))
     assert mdp.startswith("Lab") and f'guestinfo.vforge.mdp = "{mdp}"' in vmx
 
-    # Deuxième déploiement : rien n'est recréé.
+    # Deuxième déploiement, machines allumées : rien n'est recréé ni redémarré.
     vmware2 = FausseVMware()
+    vmware2.demarrees = list(vmware.demarrees)
     lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=True,
                  vmware=vmware2, afficher=lambda _: None)
-    assert vmware2.demarrees == []
+    assert vmware2.demarrees == vmware.demarrees
+
+    # Troisième déploiement après un redémarrage du PC (machines suspendues) : elles sont rallumées.
+    vmware3 = FausseVMware()
+    sortie3 = []
+    lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=True,
+                 vmware=vmware3, afficher=sortie3.append)
+    assert len(vmware3.demarrees) == 5 and any("rallumée" in l for l in sortie3)
 
     assert lab.detruire(params, logging.getLogger("t"), "tp-ad-glpi", "maitre-de-test-1",
                         vmware=vmware, afficher=lambda _: None) == 5

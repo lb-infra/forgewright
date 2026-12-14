@@ -25,7 +25,7 @@ from vforge.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
 from vforge.config import Parametres
 from vforge.modeles import CATALOGUE, versions
 from vforge.plan import Plan, VMPlanifiee, flux_autorise
-from vforge.vmware import VMware
+from vforge.vmware import ErreurVMware, VMware
 
 DELAI_PRET = 1800  # secondes accordées à chaque machine pour son premier démarrage
 
@@ -184,13 +184,22 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     segments_ids = {nom: identifiant_segment(nom) for nom in plan.segments.values()}
 
     a_demarrer = []
+    try:
+        en_marche = {str(v).lower() for v in vmware.en_marche()}
+    except ErreurVMware:
+        en_marche = set()
     for vm in plan.vms:
         if vm.modele not in CATALOGUE:
             afficher(f"  - {vm.nom} : modèle {vm.modele} pas encore disponible, machine ignorée")
             continue
         deja = etat["machines"].get(vm.nom)
         if deja and Path(deja["vmx"]).exists():
-            afficher(f"  = {vm.nom} : déjà déployée")
+            if str(Path(deja["vmx"])).lower() in en_marche:
+                afficher(f"  = {vm.nom} : déjà déployée")
+            else:
+                # Machine éteinte ou suspendue (redémarrage du PC...) : vmrun start la rallume ou la reprend.
+                vmware.demarrer(Path(deja["vmx"]))
+                afficher(f"  = {vm.nom} : déjà déployée, rallumée")
             continue
         construites = versions(params, CATALOGUE[vm.modele])
         if not construites:
