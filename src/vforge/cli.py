@@ -961,6 +961,14 @@ def _proxmox(lab: str):
         labs.ecrire_etat(params, etat)
         typer.echo(f"Empreinte du certificat de {hote} enregistrée (épinglée) : {px.empreinte[:16]}...")
     typer.echo(f"Proxmox VE {version} sur {hote} ({adresse}), accès par jeton d'API")
+
+    def connecter_ssh():
+        from vforge import sante
+        from vforge.modeles import SECRET_CLE_SSH
+        return sante.connecter(adresse, Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH), delai=60,
+                               utilisateur="vforge")
+
+    px.hote_ssh = pxm.HoteSSH(connecter_ssh)  # seulement pour les snippets cloud-init (absents de l'API)
     return px, mot_de_passe, journal
 
 
@@ -1003,11 +1011,12 @@ def proxmox_modele_debian(lab: str = typer.Argument(..., help="Nom du lab qui co
     px, _, journal = _proxmox(lab)
     try:
         pxm.creer_modele_debian(px, lambda url: urllib.request.urlopen(urllib.request.Request(  # noqa: S310
-            url, headers={"User-Agent": "VForge"}), timeout=60), afficher=typer.echo)
+            url, headers={"User-Agent": "VForge"}), timeout=60), px.hote_ssh, afficher=typer.echo)
     except pxm.ErreurProxmox as exc:
         _erreur(exc)
     journal.info("Lab %s : modèle Debian 13 créé dans Proxmox", lab)
-    typer.secho("Modèle Debian 13 prêt dans Proxmox (9000 modele-debian13).", fg=typer.colors.GREEN)
+    typer.secho(f"Modèle Debian 13 avec agent invité prêt dans Proxmox ({pxm.ID_MODELE_DEBIAN} "
+                f"{pxm.NOM_MODELE_DEBIAN}).", fg=typer.colors.GREEN)
 
 
 @proxmox_app.command("essai")
@@ -1015,7 +1024,7 @@ def proxmox_essai(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
     garder: bool = typer.Option(False, "--garder", help="Garder la VM d'essai au lieu de la supprimer"),
 ) -> None:
-    """Clone lié du modèle Debian, démarré dans Proxmox : prouve la virtualisation imbriquée."""
+    """Deux clones Debian dans une zone VLAN de vmbr1 : agent invité, cloud-init et liaison entre les VM."""
     from vforge import proxmox as pxm
 
     px, mot_de_passe, journal = _proxmox(lab)
