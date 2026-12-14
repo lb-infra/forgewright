@@ -580,7 +580,7 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
 
         if "nextcloud" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
             obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "vforge", mot_de_passe, "/bin/sh",
-                                            "-c", "curl -fsS http://localhost/status.php | grep -q '\"installed\":true'")
+                                            "-c", "curl -fsS http://localhost/status.php | grep -q installed..true")
             resultats.append({"source": vm.nom, "test": "Nextcloud répond", "attendu": True, "obtenu": obtenu})
             afficher(f"  [{'ok' if obtenu else 'ÉCART':^5}] {vm.nom:<12} {'Nextcloud répond (status.php)':<38} "
                      f"{'oui' if obtenu else 'non'}")

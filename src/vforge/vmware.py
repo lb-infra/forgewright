@@ -148,8 +148,10 @@ class VMware:
             return False
 
     def copier_vers_invite(self, vmx: Path, utilisateur: str, mot_de_passe: str, source: Path, cible: str) -> None:
+        # Délai selon la taille : les VMware Tools copient parfois à moins de 1 Mo/s (archive Nextcloud : 240 Mo).
+        taille_mo = source.stat().st_size / 1024**2 if source.exists() else 0
         self._vmrun("-gu", utilisateur, "-gp", mot_de_passe, "CopyFileFromHostToGuest", str(vmx),
-                    str(source), cible, delai=120)
+                    str(source), cible, delai=int(120 + 2 * taille_mo))
 
     def copier_depuis_invite(self, vmx: Path, utilisateur: str, mot_de_passe: str, source: str, cible: Path) -> bool:
         try:
