@@ -3,14 +3,16 @@
 Même démarche que sur VMware (constructeur.construire_windows), avec trois différences propres à Proxmox :
 - pilotes : le disque (virtio-scsi) et la carte réseau (virtio) demandent les pilotes virtio-win, que
   l'installation de Windows charge depuis l'ISO officielle (chemins ajoutés au fichier de réponses) ;
-- agent : les outils invités virtio installent l'agent invité QEMU, après vérification de la signature
-  numérique de leur installateur (éditeur Red Hat), car l'ISO virtio-win ne publie pas d'empreinte ;
+- agent : les outils invités virtio installent l'agent invité QEMU. Le projet virtio-win ne signe pas cet
+  installateur et ne publie aucune empreinte : VForge fixe une version archivée de l'ISO (qui ne change plus)
+  et son empreinte SHA-256, que Proxmox vérifie au téléchargement. Les pilotes, eux, sont signés ;
 - configuration des clones : un fichier C:\\VForge\\config.json déposé par l'agent remplace guestinfo.
 La préparation et le scellement (sysprep) sont exactement ceux de VMware, en SSH par la clé de VForge.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import tempfile
 import time
@@ -20,11 +22,23 @@ from vforge import proxmox as pxm
 
 MODELES_WINDOWS = {"winserver2025-core": 9020, "winserver2025-gui": 9021, "win11": 9022}
 DECALAGE_ESSAI = 100  # clone d'essai : 9120, 9121, 9122
-ISO_VIRTIO = "virtio-win.iso"
-URL_VIRTIO = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
+# Version « stable » du 15/12/2026, prise dans les archives (adresse permanente, contrairement à « stable »).
+# Empreinte relevée sur deux téléchargements identiques ; changer de version = changer ces trois lignes.
+VERSION_VIRTIO = "0.1.302"
+ISO_VIRTIO = f"virtio-win-{VERSION_VIRTIO}.iso"
+URL_VIRTIO = ("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/"
+              f"virtio-win-{VERSION_VIRTIO}-1/{ISO_VIRTIO}")
+EMPREINTE_VIRTIO = "303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d"
 LECTEURS = "CDEFGHIJ"  # lettre des CD dans l'environnement d'installation : inconnue d'avance
+MEMOIRE_VM = 4096  # Mo, pendant la construction
+MARGE_MEMOIRE = 256  # Mo pour QEMU lui-même (4,4 Go libres suffisent : construction réussie à 14h38)
 MARGE_STOCKAGE = 1024**3  # 1 Go laissé libre sur le stockage « local » après l'envoi de l'ISO
 SCRIPTS = Path(__file__).parent / "gabarits" / "windows" / "scripts"
+# ISO que VForge peut retirer du stockage « local » pour faire de la place : les autres ISO Windows (recopiés
+# depuis le PC au besoin) et l'installateur OPNsense (le modèle 9010 est déjà construit ; Proxmox le
+# retéléchargerait seul pour le reconstruire). Jamais la version fixée de virtio-win.
+RETIRABLES = ("*SERVER_EVAL*", "winserver2025*", "*CLIENTENTERPRISEEVAL*", "win11*", "OPNsense-*",
+              "virtio-win.iso")  # ancienne copie « stable », non vérifiée
 
 
 def id_modele(nom: str) -> int:
@@ -65,9 +79,11 @@ def _isos(px: pxm.Proxmox, noeud: str) -> dict[str, int]:
 def assurer_virtio(px: pxm.Proxmox, noeud: str, afficher=print) -> None:
     if f"local:iso/{ISO_VIRTIO}" in _isos(px, noeud):
         return
-    afficher(f"  Téléchargement de {ISO_VIRTIO} (pilotes et agent invité, Fedora/Red Hat) par Proxmox")
+    afficher(f"  Téléchargement de {ISO_VIRTIO} (pilotes et agent invité, Fedora) par Proxmox, "
+             "empreinte SHA-256 fixée dans VForge vérifiée")
     px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/storage/local/download-url", {
-        "content": "iso", "filename": ISO_VIRTIO, "url": URL_VIRTIO}), delai=3600)
+        "content": "iso", "filename": ISO_VIRTIO, "url": URL_VIRTIO,
+        "checksum": EMPREINTE_VIRTIO, "checksum-algorithm": "sha256"}), delai=3600)
 
 
 def assurer_iso_windows(px: pxm.Proxmox, noeud: str, hote, iso: Path, sha256: str, afficher=print) -> str:
@@ -80,11 +96,14 @@ def assurer_iso_windows(px: pxm.Proxmox, noeud: str, hote, iso: Path, sha256: st
         afficher(f"  {iso.name} déjà présent sur l'hôte Proxmox")
         return volume
     libre = int(px.requete("GET", f"/nodes/{noeud}/storage/local/status").get("avail") or 0)
-    for autre, taille_autre in presents.items():
+    # Windows d'abord, l'installateur OPNsense en dernier recours
+    candidats = sorted(presents.items(), key=lambda c: c[0].split("/", 1)[-1].startswith("OPNsense-"))
+    for autre, taille_autre in candidats:
         if libre >= taille + MARGE_STOCKAGE:
             break
-        if autre == volume or any(m in autre for m in ("SERVER_EVAL", "CLIENTENTERPRISEEVAL")):
-            afficher(f"  Place insuffisante : {autre} retiré du stockage local ({taille_autre / 1024**3:.1f} Go)")
+        fichier = autre.split("/", 1)[-1]
+        if autre == volume or any(fnmatch.fnmatch(fichier, motif) for motif in RETIRABLES):
+            afficher(f"  Place insuffisante : {fichier} retiré du stockage local ({taille_autre / 1024**3:.1f} Go)")
             px.requete("DELETE", f"/nodes/{noeud}/storage/local/content/{autre}")
             libre += taille_autre
     if libre < taille + MARGE_STOCKAGE:
@@ -93,6 +112,29 @@ def assurer_iso_windows(px: pxm.Proxmox, noeud: str, hote, iso: Path, sha256: st
     afficher(f"  Copie de {iso.name} ({taille / 1024**3:.1f} Go) vers l'hôte Proxmox")
     hote.deposer_iso(iso, iso.name, sha256, afficher=afficher)
     return volume
+
+
+def verifier_memoire(px: pxm.Proxmox, noeud: str, besoin_mo: int = MEMOIRE_VM) -> None:
+    """Refuse de démarrer la VM si l'hôte n'a pas la mémoire libre : sinon QEMU est tué juste après le démarrage."""
+    memoire = px.requete("GET", f"/nodes/{noeud}/status").get("memory", {})
+    libre = int(memoire.get("available") or memoire.get("free") or 0) // 1024**2
+    if libre >= besoin_mo + MARGE_MEMOIRE:
+        return
+    allumees = [f"{i} {m.get('name', '')}" for i, m in sorted(px.machines(noeud).items()) if m.get("status") == "running"]
+    raise pxm.ErreurProxmox(
+        f"Mémoire libre insuffisante sur l'hôte Proxmox : {libre} Mo, il en faut {besoin_mo + MARGE_MEMOIRE}. "
+        f"VM allumées : {', '.join(allumees) or 'aucune'}. Détruire ou arrêter un lab d'essai, puis relancer.")
+
+
+def appuyer(px: pxm.Proxmox, noeud: str, vmid: int, touche: str) -> None:
+    """Touche envoyée à la VM ; une erreur passagère de la console est ignorée, un arrêt de la VM ne l'est pas."""
+    try:
+        px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/sendkey", {"key": touche})
+    except pxm.ErreurProxmox:
+        if px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "running":
+            raise pxm.ErreurProxmox(
+                f"La VM {vmid} s'est arrêtée juste après son démarrage (mémoire de l'hôte Proxmox insuffisante, "
+                "ou UEFI refusé) : voir le journal de la tâche « VM start » dans l'interface de Proxmox.") from None
 
 
 def adresse_ipv4(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 600) -> str:
@@ -162,12 +204,13 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
             "vforge.pub": (cle_publique + "\n").encode("ascii"),
         }, volume="VFORGE_CONFIG")
         hote.deposer_iso(config, nom_config, afficher=lambda _: None)
+    verifier_memoire(px, noeud)
     try:
         # UEFI sans clés Secure Boot préchargées (comme sur VMware : lab), disque virtio-scsi fin de 60 Go.
         afficher(f"  VM {vmid} ({nom_vm}) : 2 vCPU, 4 Go, disque de 60 Go sur {pxm.STOCKAGE_VM}, UEFI")
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu", {
             "vmid": vmid, "name": nom_vm, "ostype": "win11", "machine": "q35", "bios": "ovmf",
-            "efidisk0": f"{pxm.STOCKAGE_VM}:1,efitype=4m,pre-enrolled-keys=0", "memory": 4096, "cores": 2,
+            "efidisk0": f"{pxm.STOCKAGE_VM}:1,efitype=4m,pre-enrolled-keys=0", "memory": MEMOIRE_VM, "cores": 2,
             "cpu": "host", "scsihw": "virtio-scsi-single", "scsi0": f"{pxm.STOCKAGE_VM}:60,discard=on,iothread=1",
             "sata0": f"{volume_iso},media=cdrom", "sata1": f"local:iso/{ISO_VIRTIO},media=cdrom",
             "sata2": f"local:iso/{nom_config},media=cdrom", "boot": "order=scsi0;sata0",
@@ -176,7 +219,7 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
         # « Appuyez sur une touche pour démarrer à partir du CD » : quelques secondes seulement
         for _ in range(25):
-            px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/sendkey", {"key": "spc"})
+            appuyer(px, noeud, vmid, "spc")
             time.sleep(1)
         _capturer(hote, vmid, captures, "01-demarrage")
         afficher("  Installation de Windows (20 à 40 minutes en virtualisation imbriquée) ; "
@@ -240,7 +283,9 @@ def _attendre_scellement(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 36
     while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
         etat = _lire(px, noeud, vmid, r"C:\VForge\scellement.etat")
         if etat.startswith("echec"):
-            raise pxm.ErreurProxmox(f"Le scellement a échoué dans la VM : {etat[6:].strip()}")
+            journal = _lire(px, noeud, vmid, r"C:\VForge\scellement.log")
+            raise pxm.ErreurProxmox(f"Le scellement a échoué dans la VM : {etat[6:].strip()}\n"
+                                    f"Journal du scellement :\n{journal[-1500:] or '(illisible)'}")
         if time.monotonic() > limite:
             raise pxm.ErreurProxmox(f"La VM {vmid} ne s'est pas éteinte après {delai // 60} min (sysprep bloqué ?).")
         time.sleep(20)

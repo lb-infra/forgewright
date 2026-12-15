@@ -43,10 +43,16 @@ def test_scripts_powershell_en_utf8_avec_bom():
         assert (pw.SCRIPTS / nom).read_bytes().startswith(b"\xef\xbb\xbf"), nom
 
 
-def test_agent_verifie_la_signature_avant_installation():
+def test_agent_installe_sans_redemarrage():
     texte = (pw.SCRIPTS / "vforge-agent.ps1").read_text(encoding="utf-8-sig")
-    assert texte.index("Get-AuthenticodeSignature") < texte.index("Start-Process $installeur")
-    assert '"Valid"' in texte and "Red Hat" in texte
+    assert '"/install", "/quiet", "/norestart"' in texte
+
+
+def test_sysprep_attendu_jusqu_a_la_fin():
+    # sysprep.exe est graphique : lancé avec « & », il rend la main tout de suite (faux échec constaté sur Proxmox)
+    texte = (pw.SCRIPTS / "preparation.ps1").read_text(encoding="utf-8-sig")
+    assert "Start-Process -FilePath C:\\Windows\\System32\\Sysprep\\sysprep.exe -Wait" in texte
+    assert "& C:\\Windows\\System32\\Sysprep\\sysprep.exe" not in texte
 
 
 def test_premier_demarrage_proxmox_par_fichier_efface():
@@ -96,6 +102,21 @@ def test_iso_windows_fait_de_la_place_sans_toucher_aux_autres(tmp_path):
     assert volume == f"local:iso/{iso.name}"
     assert supprimes == ["/nodes/pve/storage/local/content/local:iso/22631.2428_CLIENTENTERPRISEEVAL_fr-fr.iso"]
     assert hote.isos == [(iso.name, "c" * 64)]
+
+
+def test_installateur_opnsense_retire_en_dernier_recours(tmp_path):
+    iso = tmp_path / "winserver2025-eval-fr.iso"
+    iso.write_bytes(b"0" * 1000)
+    supprimes = []
+    px = FauxProxmox({
+        ("GET", "/nodes/pve/storage/local/content"): [
+            {"volid": "local:iso/OPNsense-26.7-dvd-amd64.iso", "size": 2 * 1024**3},
+            {"volid": f"local:iso/{pw.ISO_VIRTIO}", "size": 700 * 1024**2}],
+        ("GET", "/nodes/pve/storage/local/status"): {"avail": 512 * 1024**2},
+        ("DELETE", "/nodes/pve/storage/local/content/"): lambda d: supprimes.append(px.appels[-1][1].rsplit("/", 1)[1]),
+    })
+    pw.assurer_iso_windows(px, "pve", Hote(), iso, "", afficher=lambda _: None)
+    assert supprimes == ["OPNsense-26.7-dvd-amd64.iso"]   # la version fixée de virtio-win reste
 
 
 def test_iso_windows_deja_present_non_recopie(tmp_path):
@@ -166,3 +187,38 @@ def test_essai_du_clone_configuration_lue_puis_effacee(monkeypatch):
 def test_modele_inconnu():
     with pytest.raises(pxm.ErreurProxmox, match="inconnu"):
         pw.id_modele("win10")
+
+
+def test_memoire_insuffisante_annoncee_avec_les_vm_allumees():
+    px = FauxProxmox({
+        ("GET", "/nodes/pve/status"): {"memory": {"total": 12 * 1024**3, "available": 2 * 1024**3}},
+        ("GET", "/nodes/pve/qemu"): [{"vmid": 10901, "name": "pve-web-fw-01", "status": "running"},
+                                     {"vmid": 9010, "name": "modele-opnsense", "status": "stopped"}],
+    })
+    with pytest.raises(pxm.ErreurProxmox, match="10901 pve-web-fw-01"):
+        pw.verifier_memoire(px, "pve")
+    px.reponses[("GET", "/nodes/pve/status")] = {"memory": {"available": 6 * 1024**3}}
+    pw.verifier_memoire(px, "pve")
+
+
+def test_touche_vm_arretee_erreur_claire():
+    def refus(_):
+        raise pxm.ErreurProxmox("500 client closed connection")
+    px = FauxProxmox({("PUT", "/nodes/pve/qemu/9020/sendkey"): refus,
+                      ("GET", "/nodes/pve/qemu/9020/status/current"): {"status": "stopped"}})
+    with pytest.raises(pxm.ErreurProxmox, match="arrêtée juste après"):
+        pw.appuyer(px, "pve", 9020, "spc")
+    px.reponses[("GET", "/nodes/pve/qemu/9020/status/current")] = {"status": "running"}
+    pw.appuyer(px, "pve", 9020, "spc")   # erreur passagère : ignorée
+
+
+def test_virtio_version_fixee_et_empreinte_verifiee_par_proxmox():
+    assert "stable-virtio" not in pw.URL_VIRTIO and pw.VERSION_VIRTIO in pw.URL_VIRTIO
+    assert len(pw.EMPREINTE_VIRTIO) == 64
+    demandes = []
+    px = FauxProxmox({("GET", "/nodes/pve/storage/local/content"): [],
+                      ("POST", "/nodes/pve/storage/local/download-url"): lambda d: demandes.append(d) or "UPID:dl",
+                      ("GET", "/nodes/pve/tasks/"): {"status": "stopped", "exitstatus": "OK"}})
+    pw.assurer_virtio(px, "pve", afficher=lambda _: None)
+    assert demandes[0]["checksum"] == pw.EMPREINTE_VIRTIO and demandes[0]["checksum-algorithm"] == "sha256"
+    assert demandes[0]["filename"] == pw.ISO_VIRTIO

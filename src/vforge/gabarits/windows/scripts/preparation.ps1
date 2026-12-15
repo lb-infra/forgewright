@@ -286,8 +286,11 @@ $erreurs = "C:\Windows\System32\Sysprep\Panther\setuperr.log"
 for ($essai = 1; $essai -le 3; $essai++) {
     $dejaLues = if (Test-Path $erreurs) { (Get-Content $erreurs).Count } else { 0 }
     Etape "lancement de sysprep (essai $essai)"
-    & C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /quiet /mode:vm "/unattend:$fichier"
-    Start-Sleep -Seconds 60  # en cas de succès, l'arrêt de la VM intervient pendant cette attente
+    # sysprep.exe est une application graphique : « & » rendrait la main tout de suite. On attend la fin du
+    # processus (plusieurs minutes en virtualisation imbriquée), puis l'arrêt qu'il déclenche en cas de succès.
+    Start-Process -FilePath C:\Windows\System32\Sysprep\sysprep.exe -Wait `
+        -ArgumentList "/generalize", "/oobe", "/shutdown", "/quiet", "/mode:vm", "/unattend:$fichier"
+    Start-Sleep -Seconds 120  # en cas de succès, l'arrêt de la VM intervient pendant cette attente
     $nouvelles = if (Test-Path $erreurs) { Get-Content $erreurs | Select-Object -Skip $dejaLues } else { @() }
     $nouvelles | ForEach-Object { Etape "  sysprep : $_" }
     $paquets = $nouvelles | ForEach-Object { if ($_ -match "Package (\S+) was installed for a user") { $Matches[1] } } | Sort-Object -Unique
