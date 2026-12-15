@@ -1,37 +1,68 @@
-"""Planning global de VForge : phases réalisées (dates réelles du journal de projet) et à venir.
+"""Planning prévisionnel global de VForge, du cadrage à l'oral E6.
 
-Réseau PERT en jours de travail ; chaque phase porte ses dates réelles (ou prévues) pour le Gantt.
+Style prévisionnel : chaque tâche a une durée estimée en jours ouvrés, et les tâches s'enchaînent sans
+interruption depuis le 01/12/2026 (les périodes sans séance sont comptées comme des jours de travail). Le
+réseau PERT (activités sur flèches) donne les dates au plus tôt et au plus tard et le chemin critique ; le
+Gantt en tire les dates. L'état d'avancement (réalisé, en cours, à venir) est celui du 15/12/2026.
 """
-from datetime import date
+from datetime import date, timedelta
 
-# code, libellé, durée (jours de travail), événement de départ, d'arrivée, périodes [(début, fin)], réalisée
-D = date
-PHASES = [
-    ("P1", "Cadrage et cahier des charges", 1, 1, 2, [(D(2026, 12, 3), D(2026, 12, 3))], True),
-    ("P2", "Fondations : dépôt, coffre, CLI", 2, 2, 3, [(D(2026, 12, 4), D(2026, 12, 5))], True),
-    ("P3", "Modèles Debian, Windows, OPNsense", 3, 3, 4, [(D(2026, 12, 5), D(2026, 12, 7))], True),
-    ("P4", "Réseau, pare-feu, déploiement", 1, 4, 5, [(D(2026, 12, 7), D(2026, 12, 7))], True),
-    ("P5", "Active Directory et utilisateurs", 2, 5, 6, [(D(2026, 12, 7), D(2026, 12, 9))], True),
-    ("P6", "Services : GLPI, MariaDB, HTTPS", 2, 6, 7, [(D(2026, 12, 8), D(2026, 12, 9))], True),
-    ("P7", "Instantanés et modifications", 1, 7, 8, [(D(2026, 12, 9), D(2026, 12, 9))], True),
-    ("P8", "Mode entraînement E6, procédures", 2, 8, 10,
-     [(D(2026, 12, 9), D(2026, 12, 9)), (D(2026, 12, 14), D(2026, 12, 14))], True),
-    ("P9", "Nextcloud, passage en HTTPS", 1, 8, 9, [(D(2026, 12, 14), D(2026, 12, 14))], True),
-    ("P10", "Interface web locale", 1, 9, 10, [(D(2026, 12, 14), D(2026, 12, 14))], True),
-    ("P11", "Note de justification, guide", 1, 10, 12, [(D(2026, 12, 14), D(2026, 12, 14))], True),
-    ("P12", "Proxmox imbriqué, pilotage par l'API", 1, 5, 11, [(D(2026, 12, 14), D(2026, 12, 14))], True),
-    ("P13", "Chantier Proxmox (zoom : tâches A à M)", 21, 11, 12,
-     [(D(2026, 12, 14), D(2026, 12, 14)), (D(2026, 12, 15), D(2027, 1, 14))], None),  # A à F faites le 14/12
+# code, libellé, durée (jours ouvrés), événement de départ, d'arrivée, état
+TACHES = [
+    ("T1", "Cadrage, cahier des charges, choix techniques", 3, 1, 2, "fait"),
+    ("T2", "Fondations : dépôt Git, coffre chiffré, CLI", 3, 2, 3, "fait"),
+    ("T3", "Modèles Debian, Windows, OPNsense (VMware)", 5, 3, 4, "fait"),
+    ("T4", "Réseau, pare-feu, déploiement des labs", 3, 4, 5, "fait"),
+    ("T5", "Active Directory, DNS, DHCP, annuaire", 4, 5, 6, "fait"),
+    ("T6", "Services : GLPI, MariaDB, reverse proxy HTTPS", 4, 6, 7, "fait"),
+    ("T7", "Instantanés et modifications (demandes du jury)", 2, 7, 8, "fait"),
+    ("T8", "Nextcloud", 2, 7, 9, "fait"),
+    ("T9", "Mode entraînement E6 et procédures", 3, 8, 10, "fait"),
+    ("T10", "Interface web locale", 3, 9, 10, "fait"),
+    ("T11", "Proxmox : pont VLAN, agent invité, modèles Linux", 5, 5, 11, "fait"),
+    ("T12", "Proxmox : labs et rôles Linux", 4, 11, 12, "fait"),
+    ("T13", "Proxmox : modèles et rôles Windows", 5, 11, 13, "fait"),
+    ("T14", "Proxmox : recette complète", 2, 13, 14, "fait"),
+    ("T15", "Note de justification et guide (v1)", 2, 10, 15, "fait"),
+    ("T16", "Matériel : mini-PC et switch Zyxel", 4, 14, 15, "en cours"),
+    ("T17", "Fournisseur VirtualBox", 5, 14, 16, "à venir"),
+    ("T18", "Documentation finale, Gantt et PERT", 3, 15, 17, "en cours"),
+    ("T19", "Infrastructure de l'épreuve E6", 6, 17, 18, "à venir"),
+    ("T20", "Portfolio E5 et site de présentation", 4, 17, 19, "à venir"),
+    ("T21", "Répétition de l'oral E6", 2, 18, 20, "à venir"),
 ]
-FICTIVES = []
-JALONS = [(D(2026, 12, 14), "Aujourd'hui : v1 complète (14/12)"), (D(2027, 1, 14), "Fin du chantier Proxmox (14/01)")]
-SANS_SEANCE = (D(2026, 12, 10), D(2026, 12, 13))
-VACANCES = (D(2026, 12, 19), D(2027, 1, 4))
-AUJOURDHUI = D(2026, 12, 14)
+# Tâches fictives (durée 0) : les rôles Linux de Proxmox reprennent les services faits sous VMware (7 -> 11),
+# la recette attend les labs Linux (12 -> 13), la documentation finale attend VirtualBox (16 -> 17), la
+# répétition attend le portfolio (19 -> 20).
+FICTIVES = [(7, 11), (12, 13), (16, 17), (19, 20)]
+DEBUT = date(2026, 12, 1)
+FERIES = {date(2026, 12, 25), date(2027, 1, 1)}
+VACANCES = (date(2026, 12, 19), date(2027, 1, 4))  # vacances de Noël, zone B (Angers)
+POINT = date(2026, 12, 15)  # date du point d'avancement
+
+
+def _jours_ouvres():
+    j, liste = DEBUT, []
+    while len(liste) < 120:
+        if j.weekday() < 5 and j not in FERIES:
+            liste.append(j)
+        j += timedelta(days=1)
+    return liste
+
+
+OUVRES = _jours_ouvres()
+
+
+def date_debut(n):  # début du jour ouvré n (0 = premier jour)
+    return OUVRES[n]
+
+
+def date_fin(n):  # dernier jour d'une tâche qui se termine après n jours ouvrés
+    return OUVRES[n - 1]
 
 
 def calculer():
-    arcs = [(d, a, duree) for _, _, duree, d, a, *_ in PHASES] + [(d, a, 0) for d, a in FICTIVES]
+    arcs = [(d, a, duree) for _, _, duree, d, a, _ in TACHES] + [(d, a, 0) for d, a in FICTIVES]
     evts = sorted({e for d, a, _ in arcs for e in (d, a)})
     tot = {e: 0 for e in evts}
     for e in evts:
@@ -44,11 +75,15 @@ def calculer():
         for d, a, duree in arcs:
             if d == e:
                 tard[e] = min(tard[e], tard[a] - duree)
-    crit = {c for c, _, duree, d, a, *_ in PHASES if tot[d] == tard[d] and tot[a] == tard[a] and tot[d] + duree == tot[a]}
-    return tot, tard, crit, fin
+    critiques = {c for c, _, duree, d, a, _ in TACHES
+                 if tot[d] == tard[d] and tot[a] == tard[a] and tot[d] + duree == tot[a]}
+    return tot, tard, critiques, fin
 
 
 if __name__ == "__main__":
     tot, tard, crit, fin = calculer()
-    print(fin, sorted(crit, key=lambda c: int(c[1:])))
-    print({e: (tot[e], tard[e]) for e in tot})
+    print("durée", fin, "jours ouvrés ; fin", date_fin(fin))
+    for c, l, duree, d, a, etat in TACHES:
+        marge = tard[a] - tot[d] - duree
+        print(f"{c:<4} {l:<50} {duree} j  {date_debut(tot[d]):%d/%m} - {date_fin(tot[d] + duree):%d/%m}  "
+              f"marge {marge}  {'*' if c in crit else ''} {etat}")
