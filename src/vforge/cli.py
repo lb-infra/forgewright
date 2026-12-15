@@ -1043,6 +1043,37 @@ def proxmox_modele_opnsense(lab: str = typer.Argument(..., help="Nom du lab qui 
                 f"{proxmox_opnsense.NOM_MODELE_OPNSENSE}).", fg=typer.colors.GREEN)
 
 
+@proxmox_app.command("deployer")
+def proxmox_deployer(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    fichier: Path = typer.Argument(..., help="Topologie du lab à déployer dans Proxmox"),
+) -> None:
+    """Déploie un lab dans Proxmox (pare-feu OPNsense, zones en VLAN, Debian), puis le vérifie."""
+    from vforge import plan as plans
+    from vforge import proxmox as pxm
+    from vforge import proxmox_lab
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    plan = plans.planifier(topo, set(proxmox_lab.MODELES))
+    px, mot_de_passe, journal = _proxmox(lab)
+    vlans = {zone: cfg.vlan for zone, cfg in topo.zones.items()}
+    typer.secho(f"Déploiement du lab {plan.lab} dans Proxmox", bold=True)
+    try:
+        ids = proxmox_lab.deployer(px, plan, vlans, topo.site.id, mot_de_passe, afficher=typer.echo)
+        typer.echo("Vérification :")
+        resultats = proxmox_lab.verifier(px, plan, ids, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        journal.error("Lab %s dans Proxmox : %s", plan.lab, exc)
+        _erreur(exc)
+    ecarts = [r for r in resultats if r["attendu"] != r["obtenu"]]
+    journal.info("Lab %s déployé dans Proxmox : %d test(s), %d écart(s)", plan.lab, len(resultats), len(ecarts))
+    if ecarts:
+        _erreur(f"{len(ecarts)} test(s) en écart.")
+    typer.secho(f"Lab {plan.lab} déployé et vérifié dans Proxmox ({len(resultats)} tests).", fg=typer.colors.GREEN)
+
+
 @proxmox_app.command("essai")
 def proxmox_essai(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
