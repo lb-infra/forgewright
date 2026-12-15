@@ -1054,6 +1054,8 @@ def proxmox_modele_windows(
 
     from vforge import constructeur, modeles, proxmox_windows
     from vforge import proxmox as pxm
+    from paramiko import SSHException
+
     from vforge.depot import preparer_openssh
 
     if modele not in proxmox_windows.MODELES_WINDOWS:
@@ -1077,7 +1079,7 @@ def proxmox_modele_windows(
         proxmox_windows.construire(
             px, px.hote_ssh, modele, dict(fiche.variables), iso, empreinte.removeprefix("sha256:"), msi_openssh,
             cle_publique, cle_privee, generer_mot_de_passe(24), captures, afficher=typer.echo)
-    except (pxm.ErreurProxmox, constructeur.ErreurConstruction, OSError) as exc:
+    except (pxm.ErreurProxmox, constructeur.ErreurConstruction, SSHException, OSError) as exc:
         journal.error("Lab %s : modèle %s Proxmox en échec : %s", lab, modele, exc)
         _erreur(exc)
     journal.info("Lab %s : modèle %s créé et essayé dans Proxmox", lab, modele)

@@ -222,3 +222,31 @@ def test_virtio_version_fixee_et_empreinte_verifiee_par_proxmox():
     pw.assurer_virtio(px, "pve", afficher=lambda _: None)
     assert demandes[0]["checksum"] == pw.EMPREINTE_VIRTIO and demandes[0]["checksum-algorithm"] == "sha256"
     assert demandes[0]["filename"] == pw.ISO_VIRTIO
+
+
+class FauxSSH:
+    """Client SSH simulé : heure de démarrage de Windows, et commande de fin d'installation."""
+
+    def __init__(self, demarrage):
+        self.demarrage, self.commandes, self.ferme = demarrage, [], False
+
+    def exec_command(self, commande, timeout=None):
+        import io
+        self.commandes.append(commande)
+        return None, io.BytesIO(self.demarrage.encode() if "LastBootUpTime" in commande else b""), None
+
+    def close(self):
+        self.ferme = True
+
+
+def test_redemarrage_attend_un_vrai_nouveau_demarrage(monkeypatch):
+    from vforge import constructeur
+    monkeypatch.setattr(pw.time, "sleep", lambda _: None)
+    monkeypatch.setattr(constructeur, "executer", lambda *a, **k: 0)
+    # 1re reconnexion : Windows pas encore arrêté (même heure de démarrage) ; 2e : redémarré
+    suivants = [FauxSSH("2026-12-15T16:30:00"), FauxSSH("2026-12-15T16:41:00")]
+    monkeypatch.setattr(constructeur, "connecter", lambda *a, **k: suivants.pop(0))
+    initial = FauxSSH("2026-12-15T16:30:00")
+    client = pw.redemarrer(initial, "192.168.12.252", "Administrateur", "cle", afficher=lambda _: None)
+    assert client.demarrage == "2026-12-15T16:41:00" and initial.ferme
+    assert any(c.startswith("shutdown /r") for c in initial.commandes)

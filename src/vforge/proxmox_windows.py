@@ -240,8 +240,7 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
         afficher(f"  Adresse de la VM : {ip}, attente de la fin de l'installation (SSH)")
         client = _attendre_windows(ip, admin, cle_privee, afficher)
         afficher("  Redémarrage (pilotes virtio)")
-        constructeur.executer(client, "shutdown /r /t 5", 60, afficher=lambda _: None)
-        client = constructeur.attendre_redemarrage(client, ip, admin, cle_privee)
+        client = redemarrer(client, ip, admin, cle_privee, afficher)
         constructeur.preparer_windows(client, admin, cle_publique, client_poste, "proxmox", afficher)
         constructeur.lancer_scellement(client, afficher)
         afficher("  Attente de l'arrêt (sysprep : 5 à 15 minutes)")
@@ -259,8 +258,48 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
     essayer(px, nom, afficher=afficher)
 
 
+COMMANDE_DEMARRAGE = "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')"
+
+
+def _sortie(client, commande: str) -> str:
+    _, sortie, _ = client.exec_command(commande, timeout=120)
+    return sortie.read().decode(errors="replace").strip()
+
+
+def redemarrer(client, ip: str, admin: str, cle_privee: str, afficher=print, delai: int = 1800):
+    """Redémarre Windows et renvoie une connexion SSH ouverte APRÈS le redémarrage.
+
+    Attendre un temps fixe ne suffit pas : Windows avec interface met parfois plus d'une minute à s'arrêter,
+    et une connexion ouverte pendant l'arrêt est coupée en pleine préparation (constaté le 15/12). On compare
+    l'heure de démarrage de Windows avant et après."""
+    import paramiko
+
+    from vforge import constructeur
+
+    avant = _sortie(client, COMMANDE_DEMARRAGE)
+    try:
+        client.exec_command("shutdown /r /t 5")
+    finally:
+        client.close()
+    limite = time.monotonic() + delai
+    while True:
+        time.sleep(30)
+        try:
+            nouveau = constructeur.connecter(ip, admin, 300, cle_privee=cle_privee)
+            if (_sortie(nouveau, COMMANDE_DEMARRAGE) not in ("", avant) and constructeur.executer(
+                    nouveau, constructeur.COMMANDE_WINDOWS_PRET, 60, afficher=lambda _: None) == 0):
+                return nouveau
+            nouveau.close()
+        except (constructeur.ErreurConstruction, paramiko.SSHException, OSError, EOFError):
+            pass
+        if time.monotonic() > limite:
+            raise pxm.ErreurProxmox(f"Windows n'est pas revenu en SSH sur {ip} {delai // 60} min après son redémarrage.")
+
+
 def _attendre_windows(ip: str, admin: str, cle_privee: str, afficher):
     """SSH répond dès la phase specialize : attendre que Windows ait fini de s'installer (OOBE comprise)."""
+    import paramiko
+
     from vforge import constructeur
 
     limite = time.monotonic() + 3600
@@ -270,7 +309,7 @@ def _attendre_windows(ip: str, admin: str, cle_privee: str, afficher):
             if constructeur.executer(client, constructeur.COMMANDE_WINDOWS_PRET, 60, afficher=lambda _: None) == 0:
                 return client
             client.close()
-        except constructeur.ErreurConstruction:
+        except (constructeur.ErreurConstruction, paramiko.SSHException, OSError, EOFError):
             if time.monotonic() > limite:
                 raise
         if time.monotonic() > limite:
