@@ -296,7 +296,8 @@ CONTROLES_SERVICES = {
 }
 
 
-# Rôles Windows : contrôle PowerShell lancé dans la machine (SYSTEM) ; {domaine} et {nom} remplacés.
+# Rôles Windows : contrôle PowerShell lancé dans la machine (SYSTEM) ; {domaine} et {nom} remplacés par
+# remplir() et non par str.format, qui prendrait les accolades de PowerShell pour des champs.
 CONTROLES_ROLES = {
     "ad-foret": ("domaine AD {domaine} répond", "Get-ADDomain -ErrorAction Stop | Out-Null"),
     "dns": ("DNS résout {nom}.{domaine}",
@@ -306,6 +307,10 @@ CONTROLES_ROLES = {
 }
 JONCTION = {"linux": "realm list --name-only | grep -qix {domaine}",
             "windows": "if (-not (Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 1 }"}
+
+
+def remplir(modele: str, domaine: str, nom: str = "") -> str:
+    return modele.replace("{domaine}", domaine).replace("{nom}", nom)
 
 
 def commande_vm(vm: VMPlanifiee, script: str) -> list[str]:
@@ -333,10 +338,9 @@ def verifier_services(px: pxm.Proxmox, plan: Plan, ids: dict[str, int], afficher
             for role in vm.roles:
                 if role in CONTROLES_ROLES:
                     libelle, script = CONTROLES_ROLES[role]
-                    controler(vm, libelle.format(domaine=plan.domaine, nom=vm.nom),
-                              script.format(domaine=plan.domaine, nom=vm.nom))
+                    controler(vm, remplir(libelle, plan.domaine, vm.nom), remplir(script, plan.domaine, vm.nom))
         if vm.domaine:
-            script = JONCTION["windows" if est_windows(vm) else "linux"].format(domaine=plan.domaine)
+            script = remplir(JONCTION["windows" if est_windows(vm) else "linux"], plan.domaine)
             controler(vm, f"membre du domaine {plan.domaine}", script)
     return resultats
 
