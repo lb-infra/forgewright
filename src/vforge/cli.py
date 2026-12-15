@@ -1092,7 +1092,7 @@ def proxmox_deployer(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
     fichier: Path = typer.Argument(..., help="Topologie du lab à déployer dans Proxmox"),
 ) -> None:
-    """Déploie un lab dans Proxmox (pare-feu OPNsense, zones en VLAN, Debian), puis le vérifie."""
+    """Déploie un lab dans Proxmox (pare-feu OPNsense, zones en VLAN, Debian et Windows, rôles), puis le vérifie."""
     from vforge import plan as plans
     from vforge import proxmox as pxm
     from vforge import proxmox_lab
@@ -1107,7 +1107,9 @@ def proxmox_deployer(
     typer.secho(f"Déploiement du lab {plan.lab} dans Proxmox", bold=True)
     try:
         ids = proxmox_lab.deployer(px, plan, vlans, topo.site.id, mot_de_passe, afficher=typer.echo)
-        if any(vm.services for vm in plan.vms):
+        a_faire = [vm for vm in plan.vms if vm.services or vm.domaine
+                   or any(r != "pare-feu" and not r.startswith("regles-") for r in vm.roles)]
+        if a_faire:
             from vforge import constructeur
             from vforge import lab as labs
             from vforge import roles
@@ -1122,8 +1124,10 @@ def proxmox_deployer(
             ip_pc, noeud = constructeur.ip_hote_nat(), px.noeud()
             typer.echo("Rôles et services (par l'agent invité) :")
             roles.appliquer(plan, etat, mot_de_passe, dossier, journal,
-                            fabrique=lambda vm, _utilisateur: proxmox_lab.ExecutantProxmox(
-                                px, noeud, ids[vm.nom], vm.nom, dossier / vm.nom, ip_pc, afficher=typer.echo),
+                            fabrique=lambda vm, utilisateur: proxmox_lab.ExecutantProxmox(
+                                px, noeud, ids[vm.nom], vm.nom, dossier / vm.nom, ip_pc, afficher=typer.echo,
+                                windows=proxmox_lab.est_windows(vm), utilisateur=utilisateur,
+                                mot_de_passe=mot_de_passe),
                             **labs.parametres_roles(params, px.maitre, plan, etat, typer.echo))
         typer.echo("Vérification :")
         resultats = proxmox_lab.verifier(px, plan, ids, afficher=typer.echo)

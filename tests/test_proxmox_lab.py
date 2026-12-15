@@ -60,9 +60,7 @@ def test_executant_proxmox_petit_fichier_par_agent_gros_par_le_pc(tmp_path, monk
 
     def executer(px, n, v, commande, delai=600):
         commandes.append(commande)
-        if commande[0] == "sha256sum":
-            return 0, hashlib.sha256(gros.read_bytes()).hexdigest() + "  /tmp/glpi.tgz\n", ""
-        return 0, "", ""
+        return 0, hashlib.sha256(gros.read_bytes()).hexdigest() + "  /tmp/glpi.tgz\n", ""
 
     monkeypatch.setattr(pxm, "executer", executer)
 
@@ -80,7 +78,7 @@ def test_executant_proxmox_petit_fichier_par_agent_gros_par_le_pc(tmp_path, monk
     assert ecrits == {"/tmp/role-glpi.env": b"MDP=x\n"} and not commandes      # petit : par l'agent
     ex.deposer(gros, "/tmp/glpi.tgz")
     assert servis["/fichier"] == gros.read_bytes() and Serveur.arrete            # gros : servi puis arrêté
-    assert "http://192.168.12.1:8100/fichier" in commandes[0][2] and commandes[1][0] == "sha256sum"
+    assert "http://192.168.12.1:8100/fichier" in commandes[0][2] and "sha256sum" in commandes[0][2]
 
 
 def test_lab_de_services_proxmox_valide():
@@ -88,3 +86,92 @@ def test_lab_de_services_proxmox_valide():
     assert not erreurs
     plan = plans.planifier(topo, set(pl.MODELES))
     assert plan.proxy and plan.bdd and any("glpi" in vm.services for vm in plan.vms)
+
+
+EXEMPLE_AD = Path(__file__).parent.parent / "exemples" / "pve-ad.yml"
+
+
+def _plan_ad():
+    topo, erreurs = charger(EXEMPLE_AD)
+    assert not erreurs
+    return topo, plans.planifier(topo, set(pl.MODELES))
+
+
+def test_lab_ad_proxmox_modeles_windows_disponibles():
+    topo, plan = _plan_ad()
+    assert not plan.avertissements
+    dc = next(vm for vm in plan.vms if vm.nom == "SRV-DC01")
+    assert pl.est_windows(dc) and pl.MODELES[dc.modele] == 9020
+    assert {"ad-foret", "dns", "dhcp"} <= set(dc.roles)
+    # même configuration que guestinfo sous VMware, sans le préfixe
+    assert {f"vforge.{k}": v for k, v in pl.config_windows(dc, "Lab!").items()} == guestinfo_vm(dc, "Lab!")
+    assert sum(vm.memoire for vm in plan.vms) <= 4352   # tient dans l'hôte Proxmox imbriqué
+
+
+def _executant_windows(tmp_path, monkeypatch, utilisateur, code=0):
+    import json
+
+    from vforge import proxmox as pxm
+
+    ecrits, commandes = {}, []
+    monkeypatch.setattr(pxm, "ecrire_fichier", lambda px, n, v, chemin, contenu: ecrits.__setitem__(chemin, contenu))
+    monkeypatch.setattr(pxm, "executer", lambda px, n, v, commande, delai=600: commandes.append(commande) or (code, "", ""))
+    journal = "\ufeff==> Installation du rôle DHCP\nERREUR : refus\n"
+    monkeypatch.setattr(pxm, "lire_fichier", lambda px, n, v, chemin: journal)
+    ex = pl.ExecutantProxmox(None, "n", 11102, "SRV-DC01", tmp_path / "j", "192.168.12.1", afficher=lambda _: None,
+                             windows=True, utilisateur=utilisateur, mot_de_passe="Lab4127!")
+    return ex, ecrits, commandes, json
+
+
+def test_role_windows_compte_du_domaine_par_le_lanceur(tmp_path, monkeypatch):
+    ex, ecrits, commandes, json = _executant_windows(tmp_path, monkeypatch, "PVEAD\\Administrateur")
+    ex.script("dhcp", "-Domaine", "pve-ad.internal", "-Etendues", "clients|10.11.20.0|a|b|c")
+    donnees = json.loads(ecrits["C:\\VForge\\role-dhcp.json"])
+    assert donnees == {"parametres": {"Domaine": "pve-ad.internal", "Etendues": "clients|10.11.20.0|a|b|c"},
+                       "compte": "PVEAD\\Administrateur", "mdp_compte": "Lab4127!"}
+    assert "C:\\VForge\\role-dhcp.ps1" in ecrits and "C:\\VForge\\executer-role.ps1" in ecrits
+    assert commandes[0][-3:] == ["C:\\VForge\\executer-role.ps1", "-Nom", "dhcp"]
+    assert not any("Lab4127!" in partie for partie in commandes[0])   # aucun mot de passe sur la ligne de commande
+    assert (tmp_path / "j" / "role-dhcp.log").read_text(encoding="utf-8").startswith("==> Installation")
+
+
+def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
+    import pytest
+
+    from vforge.roles import ErreurRole
+    ex, ecrits, _, json = _executant_windows(tmp_path, monkeypatch, "Administrateur", code=1)
+    with pytest.raises(ErreurRole, match="ERREUR : refus"):
+        ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Lab4127!")
+    # compte local : lancé sous ce compte comme avec les VMware Tools
+    assert json.loads(ecrits["C:\\VForge\\role-ad-foret.json"])["compte"] == "Administrateur"
+
+
+def test_premier_demarrage_windows_configuration_puis_pret(monkeypatch):
+    import json
+
+    from vforge import proxmox as pxm
+
+    _, plan = _plan_ad()
+    dc = next(vm for vm in plan.vms if vm.nom == "SRV-DC01")
+    ecrits, etats = {}, iter([pxm.ErreurProxmox("absent"), "", "\ufeffpret\r\n"])
+
+    def lire(px, n, v, chemin):
+        etat = next(etats)
+        if isinstance(etat, Exception):
+            raise etat
+        return etat
+
+    monkeypatch.setattr(pxm, "attendre_agent", lambda *a, **k: None)
+    monkeypatch.setattr(pxm, "ecrire_fichier", lambda px, n, v, chemin, contenu: ecrits.__setitem__(chemin, contenu))
+    monkeypatch.setattr(pxm, "lire_fichier", lire)
+    monkeypatch.setattr(pl.time, "sleep", lambda _: None)
+    pl.configurer_windows(None, "n", 11102, dc, "Lab!", afficher=lambda _: None)
+    config = json.loads(ecrits["C:\\VForge\\config.json"])
+    assert config["nom"] == "SRV-DC01" and config["mdp"] == "Lab!" and config["ip"].endswith("/24")
+
+
+def test_lanceur_de_roles_sans_mot_de_passe_en_clair_qui_reste():
+    texte = pl.LANCEUR_ROLES.read_text(encoding="utf-8-sig")
+    assert pl.LANCEUR_ROLES.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert 'Properties.Remove("mdp_compte")' in texte and "Unregister-ScheduledTask" in texte
+    assert texte.count("Remove-Item $fichier") >= 2   # paramètres effacés après lecture, et en cas d'échec
