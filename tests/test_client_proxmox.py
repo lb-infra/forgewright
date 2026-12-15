@@ -177,3 +177,8 @@ def test_essai_dans_une_zone_vlan(monkeypatch):
     assert "Debian GNU/Linux 13" in resultat and "10.99.10.1 joint 10.99.10.2 dans le VLAN 10" in resultat
     reglages = [a[2] for a in px.appels if a[:2] == ("PUT", "/nodes/n/qemu/9101/config")][0]
     assert reglages["net0"] == "virtio,bridge=vmbr1,tag=10" and reglages["ipconfig0"] == "ip=10.99.10.1/24"
+
+
+def test_lecture_de_fichier_accents_retablis():
+    px = FauxProxmox({("GET", "/nodes/n/qemu/1/agent/file-read"): {"content": "==> GLPI prÃªt"}})
+    assert pxm.lire_fichier(px, "n", 1, "/tmp/x") == "==> GLPI prêt"

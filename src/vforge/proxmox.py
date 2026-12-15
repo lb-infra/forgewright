@@ -173,7 +173,13 @@ def ecrire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str, contenu: byt
 
 
 def lire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str) -> str:
-    return px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/file-read", {"file": chemin}).get("content", "")
+    """Contenu d'un fichier de la VM, en texte. L'API renvoie les octets du fichier un par un (comme du
+    Latin-1) : on les ré-assemble puis on les lit en UTF-8, sinon « prêt » devient « prÃªt »."""
+    brut = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/file-read", {"file": chemin}).get("content", "")
+    try:
+        return brut.encode("latin-1").decode("utf-8", errors="replace")
+    except UnicodeEncodeError:  # déjà décodé correctement
+        return brut
 
 
 def sommes_debian(ouvrir) -> str:
