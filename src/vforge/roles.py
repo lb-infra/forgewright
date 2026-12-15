@@ -136,7 +136,12 @@ def redemarrer_linux(executant: "Executant") -> None:
     executant.attendre(controle=("/bin/true",), delai=900)
 
 
-def _executant(vmware, etat, vm: VMPlanifiee, utilisateur: str, mot_de_passe: str, dossier: Path, afficher):
+def _executant(vmware, etat, vm: VMPlanifiee, utilisateur: str, mot_de_passe: str, dossier: Path, afficher,
+               fabrique=None):
+    """Exécutant d'une machine : VMware Tools par défaut ; fabrique(vm, utilisateur) pour un autre hyperviseur
+    (Proxmox : agent invité QEMU), avec les mêmes méthodes."""
+    if fabrique:
+        return fabrique(vm, utilisateur)
     linux = CATALOGUE[vm.modele].systeme == "linux"
     return Executant(vmware, Path(etat["machines"][vm.nom]["vmx"]), "vforge" if linux else utilisateur,
                      mot_de_passe, dossier / vm.nom, afficher, linux=linux)
@@ -149,11 +154,11 @@ def base_dn(domaine: str) -> str:
 def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal: Logger,
               vmware: VMware | None = None, afficher=print, enregistrer=lambda: None,
               secret=lambda nom: "", paquet=lambda nom: None, ac=lambda: ("", ""),
-              garder_secret=lambda nom, valeur: None) -> None:
+              garder_secret=lambda nom, valeur: None, fabrique=None) -> None:
     """secret(nom) : mot de passe gardé dans le coffre (créé au besoin) ;
     paquet(nom) : archive vérifiée du dépôt (ex. « glpi ») ;
     ac() : (clé, certificat) PEM de l'autorité de certification du lab (créée au besoin)."""
-    vmware = vmware or VMware()
+    vmware = vmware or (None if fabrique else VMware())
     windows = [vm for vm in plan.vms if vm.nom in etat["machines"] and CATALOGUE[vm.modele].systeme == "windows"]
 
     def fait(vm, role):
@@ -170,11 +175,11 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         if fait(vm, "ad-foret"):
             continue
         afficher(f"  {vm.nom} : forêt Active Directory {plan.domaine} (10 à 15 minutes)")
-        local = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher)
+        local = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher, fabrique)
         local.script("ad-foret", "-Domaine", plan.domaine, "-Netbios", plan.netbios, "-Mdp", mot_de_passe,
                      redemarre=True)
         afficher(f"  {vm.nom} : redémarrage, puis attente du domaine")
-        domaine = _executant(vmware, etat, vm, admin_domaine, mot_de_passe, dossier, afficher)
+        domaine = _executant(vmware, etat, vm, admin_domaine, mot_de_passe, dossier, afficher, fabrique)
         domaine.attendre((POWERSHELL, "-NoProfile", "-Command", "Get-ADDomain -ErrorAction Stop | Out-Null"),
                          delai=1800)
         domaine.recuperer_journal("ad-foret")
@@ -187,7 +192,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         afficher(f"  {vm.nom} : serveur DHCP ({', '.join(e[0] for e in plan.etendues[vm.nom])})")
         utilisateur = admin_domaine if "ad-foret" in vm.roles else "Administrateur"
         etendues = ";".join("|".join(e) for e in plan.etendues[vm.nom])
-        _executant(vmware, etat, vm, utilisateur, mot_de_passe, dossier, afficher).script(
+        _executant(vmware, etat, vm, utilisateur, mot_de_passe, dossier, afficher, fabrique).script(
             "dhcp", "-Domaine", plan.domaine, "-Adresse", vm.cartes[0].adresse.split("/")[0],
             "-Dns", vm.dns or vm.cartes[0].adresse.split("/")[0], "-Etendues", etendues)
         noter(vm, "dhcp")
@@ -199,7 +204,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             raise ErreurRole(f"{vm.nom} : jonction demandée mais aucun contrôleur de domaine dans le lab.")
         if CATALOGUE[vm.modele].systeme == "linux":
             afficher(f"  {vm.nom} : jonction au domaine {plan.domaine} (realmd, SSSD)")
-            linux = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+            linux = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
             parametres = dossier / vm.nom / "role-jonction-linux.env"
             parametres.parent.mkdir(parents=True, exist_ok=True)
             parametres.write_text(f"DOMAINE={shlex.quote(plan.domaine)}\nMDP={shlex.quote(mot_de_passe)}\n",
@@ -214,7 +219,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         if CATALOGUE[vm.modele].systeme != "windows":
             raise ErreurRole(f"{vm.nom} : jonction au domaine non prise en charge pour {vm.modele}.")
         afficher(f"  {vm.nom} : jonction au domaine {plan.domaine}")
-        membre = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher)
+        membre = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher, fabrique)
         membre.script("jonction", "-Domaine", plan.domaine, "-Netbios", plan.netbios, "-Mdp", mot_de_passe,
                       redemarre=True)
         membre.attendre((POWERSHELL, "-NoProfile", "-Command",
@@ -226,7 +231,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     controleur = controleurs[0] if controleurs else None
 
     def sur_controleur(nom, *arguments):
-        _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher).script(nom, *arguments)
+        _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher, fabrique).script(nom, *arguments)
 
     services = [vm for vm in plan.vms if vm.nom in etat["machines"] and vm.services]
     if controleur and not fait(controleur, "dns-lab"):
@@ -246,7 +251,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         cle_ac, certificat_ac = ac()
         cle, certificat = pki.emettre(cle_ac, certificat_ac, [fqdn], rsa_2048=True)
         mdp_pfx = generer_mot_de_passe(24)
-        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher, fabrique)
         fichiers = {"ldaps.pfx": pki.pfx(cle, certificat, certificat_ac, mdp_pfx),
                     "ac-lab.crt": certificat_ac.encode("ascii")}
         for nom, contenu in fichiers.items():
@@ -267,7 +272,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         fichier = dossier / controleur.nom / "annuaire.csv"
         fichier.parent.mkdir(parents=True, exist_ok=True)
         fichier.write_text(annuaire.vers_csv_windows(plan.comptes), encoding="utf-8-sig", newline="")
-        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, controleur, admin_domaine, mot_de_passe, dossier, afficher, fabrique)
         try:
             executant.deposer(fichier, f"{DOSSIER_INVITE}\\annuaire.csv")
         finally:
@@ -285,7 +290,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                         for service in vm.services if service in APPLICATIONS_BDD]
         afficher(f"  {serveur_bdd.nom} : serveur MariaDB ({', '.join(b for b, _ in applications) or 'aucune base'})")
         bases = ";".join(f"{base}|{client}|{secret('bdd-' + base)}" for base, client in applications)
-        executant = _executant(vmware, etat, serveur_bdd, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, serveur_bdd, "vforge", mot_de_passe, dossier, afficher, fabrique)
         parametres = dossier / serveur_bdd.nom / "role-mariadb.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
         parametres.write_text(f"ADRESSE={shlex.quote(plan.bdd[1])}\nBASES={shlex.quote(bases)}\n",
@@ -310,7 +315,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             sur_controleur("compte-service", "-Nom", compte, "-Mdp", mdp_ldap,
                            "-Description", "VForge : lecture de l'annuaire par GLPI")
         afficher(f"  {vm.nom} : GLPI {archive.stem.removeprefix('glpi-')} (5 à 10 minutes)")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         executant.deposer(archive, f"/tmp/{archive.name}")
         parametres = dossier / vm.nom / "role-glpi.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
@@ -348,7 +353,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                            "-Description", "VForge : lecture de l'annuaire par Nextcloud")
         version = archive.name.removeprefix("nextcloud-").removesuffix(".tar.bz2")
         afficher(f"  {vm.nom} : Nextcloud {version} (5 à 10 minutes)")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         executant.deposer(archive, f"/tmp/{archive.name}")
         parametres = dossier / vm.nom / "role-nextcloud.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
@@ -384,7 +389,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         afficher(f"  {vm.nom} : reverse proxy HTTPS ({', '.join(noms)})")
         cle_ac, certificat_ac = ac()
         cle, certificat = pki.emettre(cle_ac, certificat_ac, noms)
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         sites = ";".join(f"{service}.{plan.domaine}|{ip}:{port}" for service, ip, port in plan.publies)
         temporaires = {"vforge-web.crt": certificat + certificat_ac, "vforge-web.key": cle,
                        "role-reverse-proxy.env": f"SITES={shlex.quote(sites)}\n"}
@@ -404,7 +409,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             continue
         if vm.modele != "debian13":
             raise ErreurRole(f"{vm.nom} : Proxmox VE s'installe sur le modèle debian13 (méthode officielle).")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         if not fait(vm, "proxmox-noyau"):
             afficher(f"  {vm.nom} : Proxmox VE, phase 1 (dépôt, noyau Proxmox), puis redémarrage")
             executant.script_linux("proxmox-noyau")
@@ -428,7 +433,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "proxmox" not in vm.services or fait(vm, "proxmox-reseau"):
             continue
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         afficher(f"  {vm.nom} : pont réseau vmbr0 pour les VM de Proxmox, puis redémarrage")
         executant.script_linux("proxmox-reseau")
         redemarrer_linux(executant)
@@ -439,7 +444,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "proxmox" not in vm.services or fait(vm, "proxmox-vforge"):
             continue
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher)
+        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
         vmx = Path(etat["machines"][vm.nom]["vmx"])
         if ajouter_disque_proxmox(vmware, vmx, afficher):
             executant.attendre(controle=("/bin/true",), delai=900)

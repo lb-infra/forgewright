@@ -165,10 +165,11 @@ def ecrire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str, contenu: byt
     """Dépose un petit fichier dans la VM (scripts, paramètres) ; les gros fichiers passent par un autre chemin."""
     import base64
 
-    if len(contenu) > TAILLE_MAX_FICHIER_AGENT:
-        raise ErreurProxmox(f"{chemin} : {len(contenu) // 1024} Ko, trop gros pour l'agent invité (60 Ko au plus).")
+    encode = base64.b64encode(contenu).decode("ascii")
+    if len(encode) > TAILLE_MAX_FICHIER_AGENT:  # la limite porte sur le texte envoyé (base64, un tiers plus gros)
+        raise ErreurProxmox(f"{chemin} : {len(contenu) // 1024} Ko, trop gros pour l'agent invité (45 Ko au plus).")
     px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/file-write",
-               {"file": chemin, "content": base64.b64encode(contenu).decode("ascii"), "encode": 0})
+               {"file": chemin, "content": encode, "encode": 0})
 
 
 def lire_fichier(px: Proxmox, noeud: str, vmid: int, chemin: str) -> str:

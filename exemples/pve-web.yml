@@ -1,0 +1,31 @@
+# Lab de services dans Proxmox VE (chantier Proxmox, tâche H) : GLPI, base sur un serveur MariaDB dédié,
+# publication HTTPS par un reverse proxy en DMZ. Rôles rejoués par l'agent invité QEMU :
+#   vforge proxmox deployer essai-proxmox exemples/pve-web.yml
+lab: pve-web
+profil: 16go
+mode: examen
+site:
+  id: 9                      # plan 10.9.x.x ; VM 10901, 10902... dans Proxmox
+  domaine: pve-web.internal
+  netbios: PVEWEB
+zones:
+  serveurs: { vlan: 10 }
+  dmz:      { vlan: 20 }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services:
+      - glpi: { publier: { via: reverse-proxy, https: true } }
+  - nom: SRV-BDD
+    modele: debian13
+    zone: serveurs
+    ip: 11
+    services: [mariadb]
+  - nom: SRV-RP
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
