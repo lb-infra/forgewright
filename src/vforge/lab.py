@@ -63,6 +63,28 @@ def adresse_mac(lab: str, machine: str, numero: int) -> str:
     return f"00:50:56:{octets[0] & 0x3F:02x}:{octets[1]:02x}:{octets[2]:02x}"
 
 
+def _valeur_vmx(vmx: Path, cle: str) -> str:
+    trouve = re.search(rf'^{re.escape(cle)}\s*=\s*"([^"]*)"', vmx.read_text(encoding="utf-8", errors="replace"),
+                       re.M | re.I)
+    return trouve.group(1) if trouve else ""
+
+
+def ajuster_materiel(vmware: VMware, vmx: Path, vm: VMPlanifiee, allumee: bool, afficher=print) -> bool:
+    """Machine déjà déployée dont le plan demande une autre mémoire ou un autre nombre de processeurs (nouvelle
+    version de VForge, profil changé) : arrêt propre, réglage, redémarrage. Renvoie True si elle a été ajustée."""
+    voulus = {"memsize": str(vm.memoire), "numvcpus": str(vm.processeurs)}
+    actuels = {cle: _valeur_vmx(vmx, cle) for cle in voulus}
+    if actuels == voulus:
+        return False
+    afficher(f"  ~ {vm.nom} : {actuels['memsize']} -> {vm.memoire} Mo, {actuels['numvcpus']} -> {vm.processeurs} "
+             "vCPU (arrêt propre, réglage, redémarrage)")
+    if allumee:
+        vmware.arreter(vmx)
+    regler_vmx(vmx, voulus)
+    vmware.demarrer(vmx)
+    return True
+
+
 def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") -> dict[str, str]:
     """Matériel du clone : mémoire, processeurs, une carte par réseau du plan avec une MAC fixe.
 
@@ -209,6 +231,9 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             continue
         deja = etat["machines"].get(vm.nom)
         if deja and Path(deja["vmx"]).exists():
+            if ajuster_materiel(vmware, Path(deja["vmx"]), vm, str(Path(deja["vmx"])).lower() in en_marche,
+                                afficher):
+                continue
             if str(Path(deja["vmx"])).lower() in en_marche:
                 afficher(f"  = {vm.nom} : déjà déployée")
             else:

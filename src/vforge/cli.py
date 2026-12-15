@@ -1142,6 +1142,37 @@ def proxmox_deployer(
     typer.secho(f"Lab {plan.lab} déployé et vérifié dans Proxmox ({len(resultats)} tests).", fg=typer.colors.GREEN)
 
 
+@proxmox_app.command("executer")
+def proxmox_executer(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+    machine: str = typer.Argument(..., help="Nom de la machine (ex. CLI-W11-01)"),
+    commande: str = typer.Argument(..., help="Commande PowerShell (Windows) ou bash (Linux)"),
+) -> None:
+    """Lance une commande dans une machine d'un lab Proxmox par l'agent invité (diagnostic, sans réseau)."""
+    from vforge import plan as plans
+    from vforge import proxmox as pxm
+    from vforge import proxmox_lab
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    plan = plans.planifier(topo, set(proxmox_lab.MODELES))
+    vm = next((v for v in plan.vms if v.nom.upper() == machine.upper()), None)
+    if not vm:
+        _erreur(f"Machine {machine} absente du lab {plan.lab} ({', '.join(v.nom for v in plan.vms)}).")
+    px, _, _ = _proxmox(lab)
+    vmid = proxmox_lab.identifiants(plan, topo.site.id)[vm.nom]
+    try:
+        code, sortie, erreurs_vm = pxm.executer(px, px.noeud(), vmid, proxmox_lab.commande_vm(vm, commande), delai=300)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    typer.echo(sortie.rstrip())
+    if erreurs_vm.strip():
+        typer.secho(erreurs_vm.rstrip(), fg=typer.colors.RED)
+    typer.echo(f"(code de sortie {code}, {vm.nom}, VM {vmid})")
+
+
 @proxmox_app.command("detruire")
 def proxmox_detruire(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),

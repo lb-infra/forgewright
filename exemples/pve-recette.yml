@@ -1,0 +1,48 @@
+# Recette du fournisseur Proxmox (chantier Proxmox, tâche K) : l'équivalent du lab de référence tp-ad-glpi,
+# déployé de bout en bout dans Proxmox VE. 4 zones en VLAN, contrôleur de domaine Windows (forêt, DNS, DHCP,
+# LDAPS, annuaire), GLPI relié à l'annuaire avec sa base sur un serveur MariaDB dédié, publié en HTTPS par un
+# reverse proxy en DMZ, poste Windows 11 en DHCP joint au domaine.
+#   vforge proxmox deployer essai-proxmox exemples/pve-recette.yml
+lab: pve-recette
+profil: 16go
+mode: examen
+utilisateurs: utilisateurs-essai.csv   # OU, groupes et comptes créés dans l'AD
+site:
+  id: 12                     # plan 10.12.x.x ; VM 11201, 11202... dans Proxmox
+  domaine: pve-recette.internal
+  netbios: PVERECETTE
+zones:
+  serveurs: { vlan: 10 }
+  clients:  { vlan: 20, dhcp: { plage: [100, 200], serveur: SRV-DC01 } }
+  dmz:      { vlan: 30 }
+  admin:    { vlan: 99 }
+pare-feu:
+  type: opnsense
+  regles: base
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns, dhcp]
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services:
+      - glpi: { ldap: SRV-DC01, publier: { via: reverse-proxy, https: true } }
+  - nom: SRV-BDD
+    modele: debian13
+    zone: serveurs
+    ip: 11
+    services: [mariadb]
+  - nom: SRV-RP
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
+  - nom: CLI-W11-01
+    modele: win11
+    zone: clients
+    ip: dhcp
+    domaine: true
