@@ -37,8 +37,8 @@ def est_windows(vm: VMPlanifiee) -> bool:
 class ExecutantProxmox:
     """Mêmes méthodes que roles.Executant (VMware Tools), par l'agent invité QEMU. Linux : les commandes
     tournent en root, le « sudo » des scripts de rôle est sans effet. Windows : les rôles passent par le
-    lanceur executer-role.ps1, qui les exécute sous le compte demandé (administrateur local ou du domaine),
-    comme les VMware Tools ; sans compte, en SYSTEM."""
+    lanceur executer-role.ps1 : sous le compte du domaine demandé (tâche planifiée temporaire), en SYSTEM pour
+    un compte local."""
 
     def __init__(self, px: pxm.Proxmox, noeud: str, vmid: int, nom: str, journaux, ip_pc: str, afficher=print,
                  windows: bool = False, utilisateur: str = "", mot_de_passe: str = ""):
@@ -107,29 +107,51 @@ class ExecutantProxmox:
             raise ErreurRole(f"Rôle {nom} en échec : {fin[0] if fin else 'voir le journal'} ({journal})")
 
     def script(self, nom: str, *arguments: str, delai: int = 1800, redemarre: bool = False) -> None:
-        """Rôle Windows : script et paramètres déposés par l'agent, lancés par executer-role.ps1 sous le compte
-        demandé (tâche planifiée temporaire). redemarre : le script programme un redémarrage, son journal
-        sera récupéré après (recuperer_journal)."""
+        """Rôle Windows : script et paramètres déposés par l'agent, lancés par executer-role.ps1 (tâche planifiée
+        sous le compte du domaine demandé, SYSTEM pour un compte local). redemarre : le script programme un
+        redémarrage, son journal sera récupéré après (recuperer_journal)."""
         import json
 
         from vforge.roles import DOSSIER_ROLES, ErreurRole
 
         if len(arguments) % 2 or not all(a.startswith("-") for a in arguments[0::2]):
             raise ErreurRole(f"Rôle {nom} : paramètres attendus par paires « -Nom valeur ».")
-        compte = self.utilisateur
+        compte = self.utilisateur if "\\" in self.utilisateur else ""  # compte local : SYSTEM (voir le lanceur)
         donnees = {"parametres": {a[1:]: v for a, v in zip(arguments[0::2], arguments[1::2])},
                    "compte": compte, "mdp_compte": self.mot_de_passe if compte else ""}
         self._ecrire(f"{DOSSIER_WINDOWS}\\executer-role.ps1", LANCEUR_ROLES.read_bytes())
         self._ecrire(f"{DOSSIER_WINDOWS}\\role-{nom}.ps1", (DOSSIER_ROLES / f"{nom}.ps1").read_bytes())
         self._ecrire(f"{DOSSIER_WINDOWS}\\role-{nom}.json", json.dumps(donnees).encode("utf-8"))
-        reussi = self.commande(POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                               f"{DOSSIER_WINDOWS}\\executer-role.ps1", "-Nom", nom, delai=delai)
+        try:
+            code, sortie, erreurs = pxm.executer(self.px, self.noeud, self.vmid, [
+                POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                f"{DOSSIER_WINDOWS}\\executer-role.ps1", "-Nom", nom], delai=delai)
+        except pxm.ErreurProxmox as exc:
+            if redemarre:
+                # Le rôle programme un redémarrage : l'agent peut disparaître avant la fin de la commande.
+                # Le contrôle qui suit (attendre) dira si le rôle a réussi.
+                self.afficher(f"      (agent invité interrompu, redémarrage probable : {str(exc)[:120]})")
+                return
+            code, sortie, erreurs = -1, "", f"ERREUR agent invité : {exc}"
+        reussi = code == 0
         if reussi and redemarre:
             return
         lignes = self.recuperer_journal(nom)
         if not reussi:
-            detail = next((l for l in lignes if l.startswith("ERREUR")), "voir le journal")
-            raise ErreurRole(f"Rôle {nom} en échec : {detail} ({self.journaux / f'role-{nom}.log'})")
+            # Sans journal du rôle, ce que le lanceur a vu (sa sortie, son propre journal) dit où ça a bloqué.
+            lanceur = self._lire(f"{DOSSIER_WINDOWS}\\lanceur-{nom}.log")
+            indices = [l.strip() for l in (lanceur + "\n" + sortie + "\n" + erreurs).splitlines() if l.strip()]
+            detail = next((l for l in lignes if l.startswith("ERREUR")), None) or \
+                next((l for l in reversed(indices) if "ERREUR" in l), None) or \
+                (indices[-1] if indices else "aucun journal")
+            raise ErreurRole(f"Rôle {nom} en échec sur {self.nom} (code {code}) : {detail[-300:]} "
+                             f"({self.journaux / f'role-{nom}.log'})")
+
+    def _lire(self, chemin: str) -> str:
+        try:
+            return pxm.lire_fichier(self.px, self.noeud, self.vmid, chemin).lstrip("\ufeff")
+        except pxm.ErreurProxmox:
+            return ""
 
     def recuperer_journal(self, nom: str) -> list[str]:
         try:
@@ -195,8 +217,12 @@ def _cloner(px, noeud, modele: int, vmid: int, nom: str, vm: VMPlanifiee, reglag
                {"memory": vm.memoire, "cores": vm.processeurs, "onboot": 1, **reglages})
 
 
-def _demarrer(px, noeud, vmid: int) -> None:
+def _demarrer(px, noeud, vmid: int, memoire: int = 0) -> None:
+    """Démarre la VM si besoin, après avoir vérifié que l'hôte a la mémoire libre : sans cela, Linux tue la plus
+    grosse VM quand la mémoire manque (constaté : poste Windows 11 arrêté net en pleine jonction au domaine)."""
     if px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "running":
+        if memoire:
+            pw.verifier_memoire(px, noeud, memoire)
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
 
 
@@ -215,7 +241,7 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
     deja = vmid_fw in px.machines(noeud)
     _cloner(px, noeud, MODELES["opnsense"], vmid_fw, f"{plan.lab}-{pare_feu.nom}".lower(), pare_feu,
             cartes_proxmox(pare_feu, plan.lab, vlans), afficher)
-    _demarrer(px, noeud, vmid_fw)
+    _demarrer(px, noeud, vmid_fw, pare_feu.memoire)
     pxm.attendre_agent(px, noeud, vmid_fw, delai=600)
     if not deja:
         afficher(f"  {pare_feu.nom} : configuration (zones, règles, flux) déposée par l'agent invité, redémarrage")
@@ -249,7 +275,7 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
                 **cartes_proxmox(vm, plan.lab, vlans), "ipconfig0": ipconfig,
                 "nameserver": vm.dns or vm.passerelle, "searchdomain": plan.domaine,
                 "ciuser": "vforge", "cipassword": mot_de_passe}, afficher)
-        _demarrer(px, noeud, ids[vm.nom])
+        _demarrer(px, noeud, ids[vm.nom], vm.memoire)
     for vm in nouvelles_windows:
         configurer_windows(px, noeud, ids[vm.nom], vm, mot_de_passe, afficher)
     for vm in plan.vms:

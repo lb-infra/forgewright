@@ -142,8 +142,8 @@ def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
     ex, ecrits, _, json = _executant_windows(tmp_path, monkeypatch, "Administrateur", code=1)
     with pytest.raises(ErreurRole, match="ERREUR : refus"):
         ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Lab4127!")
-    # compte local : lancé sous ce compte comme avec les VMware Tools
-    assert json.loads(ecrits["C:\\VForge\\role-ad-foret.json"])["compte"] == "Administrateur"
+    # compte local : SYSTEM (sur Windows 11, une tâche sous l'administrateur local reste en file d'attente)
+    assert json.loads(ecrits["C:\\VForge\\role-ad-foret.json"])["compte"] == ""
 
 
 def test_premier_demarrage_windows_configuration_puis_pret(monkeypatch):
@@ -198,3 +198,41 @@ def test_controles_des_roles_windows_et_de_la_jonction(monkeypatch):
     dhcp = next(c for v, c in lances if "Get-DhcpServerv4Scope" in c[-1])
     assert dhcp[0].endswith("powershell.exe") and "{ exit 1 }" in dhcp[-1]
     assert any(c[0] == "bash" and "realm list" in c[-1] and "pve-ad.internal" in c[-1] for _, c in lances)
+
+
+def test_recette_proxmox_tient_dans_l_hote_agrandi():
+    from vforge.plan import RESSOURCES_PROXMOX
+    topo, erreurs = charger(Path(__file__).parent.parent / "exemples" / "pve-recette.yml")
+    assert not erreurs
+    plan = plans.planifier(topo, set(pl.MODELES))
+    assert not plan.avertissements
+    modeles = {vm.modele for vm in plan.vms}
+    assert {"opnsense", "debian13", "winserver2025-core", "win11"} <= modeles
+    # mémoire de l'hôte Proxmox : Proxmox lui-même (1,5 Go) et le surcoût de QEMU (environ 300 Mo par VM)
+    # en plus des VM ; à 12 Go, la plus grosse VM était tuée faute de mémoire (constaté)
+    besoin = sum(vm.memoire + 300 for vm in plan.vms) + 1536
+    assert besoin <= RESSOURCES_PROXMOX["32go"][0] - 2048   # 2 Go de marge
+
+
+def test_materiel_ajuste_sur_une_machine_deja_deployee(tmp_path):
+    from vforge import lab
+    from vforge.plan import Carte, VMPlanifiee
+
+    vmx = tmp_path / "SRV-PVE.vmx"
+    vmx.write_text('displayName = "SRV-PVE"\nmemsize = "6144"\nnumvcpus = "4"\n', encoding="utf-8")
+    vm = VMPlanifiee(nom="SRV-PVE", modele="debian13", memoire=12288, processeurs=4,
+                     cartes=[Carte("nat", "dhcp", "nat")], services=["proxmox"])
+    actions = []
+
+    class FauxVMware:
+        def arreter(self, chemin, force=False):
+            actions.append(("arret", force))
+
+        def demarrer(self, chemin):
+            actions.append(("demarrage",))
+
+    assert lab.ajuster_materiel(FauxVMware(), vmx, vm, True, afficher=lambda _: None)
+    assert actions == [("arret", False), ("demarrage",)]          # arrêt propre, pas forcé
+    assert 'memsize = "12288"' in vmx.read_text(encoding="utf-8")
+    actions.clear()
+    assert not lab.ajuster_materiel(FauxVMware(), vmx, vm, True, afficher=lambda _: None) and not actions

@@ -30,7 +30,10 @@ RESSOURCES = {
              "win11": (4096, 2), "opnsense": (2048, 2)},
 }
 # Hôte Proxmox imbriqué (mémoire en Mo, vCPU)
-RESSOURCES_PROXMOX = {"16go": (4096, 2), "32go": (6144, 4)}
+# 32 Go : 16 Go, de quoi faire tenir un lab complet (contrôleur de domaine, GLPI, base, reverse proxy, poste
+# Windows 11 : 9 Go de VM, plus le surcoût de QEMU et Proxmox lui-même ; avec 12 Go, l'hôte manquait de
+# mémoire et tuait la plus grosse VM) ; il reste 10 Go à Windows et aux applications du PC (RESERVE_HOTE).
+RESSOURCES_PROXMOX = {"16go": (4096, 2), "32go": (16384, 4)}
 # Mémoire laissée à Windows et aux applications de l'hôte.
 RESERVE_HOTE = {"16go": 6 * 1024, "32go": 10 * 1024}
 MEMOIRE_HOTE = {"16go": 16 * 1024, "32go": 32 * 1024}

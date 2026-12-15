@@ -152,8 +152,18 @@ def executer(px: Proxmox, noeud: str, vmid: int, commande: list[str], delai: int
     """Lance une commande dans la VM par l'agent invité ; renvoie (code de sortie, sortie, erreurs)."""
     pid = px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/exec", {"command": commande})["pid"]
     limite = time.monotonic() + delai
+    echecs = 0
     while True:
-        etat = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/exec-status", {"pid": pid})
+        try:
+            etat = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/exec-status", {"pid": pid})
+            echecs = 0
+        except ErreurProxmox:
+            # Agent momentanément occupé (« got timeout ») : on réessaie une minute avant d'abandonner.
+            echecs += 1
+            if echecs > 20:
+                raise
+            time.sleep(3)
+            continue
         if etat.get("exited"):
             return int(etat.get("exitcode", 0)), etat.get("out-data", ""), etat.get("err-data", "")
         if time.monotonic() > limite:
