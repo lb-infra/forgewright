@@ -215,10 +215,39 @@ class HoteSSH:
     def __init__(self, connecter):
         self._connecter = connecter  # fonction sans argument qui renvoie un client paramiko connecté
 
-    def _commande(self, client, commande: str) -> None:
-        _, sortie, erreurs = client.exec_command(commande, timeout=60)
+    def _commande(self, client, commande: str, delai: int = 60) -> str:
+        _, sortie, erreurs = client.exec_command(commande, timeout=delai)
         if sortie.channel.recv_exit_status() != 0:
             raise ErreurProxmox(f"Hôte Proxmox : « {commande} » en échec ({erreurs.read().decode(errors='replace')})")
+        return sortie.read().decode(errors="replace")
+
+    def deposer_iso(self, local, nom: str, sha256: str = "", afficher=print) -> None:
+        """Copie un ISO dans le stockage « local » (SFTP vers /var/tmp, empreinte SHA-256 recalculée sur l'hôte,
+        puis déplacement dans /var/lib/vz/template/iso) : l'API n'accepte pas d'envoi aussi gros sans risque."""
+        taille = local.stat().st_size
+        partiel = f"/var/tmp/{nom}.part"
+        client = self._connecter()
+        try:
+            etapes = {"suivante": 10}
+
+            def progression(envoye: int, _total: int) -> None:
+                if envoye * 100 >= etapes["suivante"] * taille:
+                    afficher(f"    {etapes['suivante']} %")
+                    etapes["suivante"] += 10
+
+            with client.open_sftp() as sftp:
+                sftp.put(str(local), partiel, callback=progression)
+            if sha256:
+                vue = self._commande(client, f"sha256sum {partiel}", delai=1800).split()[0].lower()
+                if vue != sha256.lower():
+                    self._commande(client, f"rm -f {partiel}")
+                    raise ErreurProxmox(f"{nom} : empreinte différente après copie sur l'hôte ({vue[:16]}...).")
+                afficher("    empreinte SHA-256 identique sur l'hôte")
+            # mv et non install : même système de fichiers, donc aucune seconde copie de plusieurs Go
+            self._commande(client, f"sudo chown root:root {partiel} && sudo chmod 644 {partiel} && "
+                                   f"sudo mv {partiel} /var/lib/vz/template/iso/{nom}")
+        finally:
+            client.close()
 
     def deposer_snippet(self, nom: str, contenu: str) -> None:
         client = self._connecter()

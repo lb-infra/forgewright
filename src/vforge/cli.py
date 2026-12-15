@@ -1044,6 +1044,47 @@ def proxmox_modele_opnsense(lab: str = typer.Argument(..., help="Nom du lab qui 
                 f"{proxmox_opnsense.NOM_MODELE_OPNSENSE}).", fg=typer.colors.GREEN)
 
 
+@proxmox_app.command("modele-windows")
+def proxmox_modele_windows(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    modele: str = typer.Argument(..., help="winserver2025-core, winserver2025-gui ou win11"),
+) -> None:
+    """Installe Windows dans Proxmox (pilotes virtio, agent invité), le prépare et le scelle, puis l'essaie."""
+    from datetime import datetime
+
+    from vforge import constructeur, modeles, proxmox_windows
+    from vforge import proxmox as pxm
+    from vforge.depot import preparer_openssh
+
+    if modele not in proxmox_windows.MODELES_WINDOWS:
+        _erreur(f"Modèle Windows inconnu : {modele} (possibles : {', '.join(proxmox_windows.MODELES_WINDOWS)}).")
+    px, _, journal = _proxmox(lab)
+    params, _ = _contexte()
+    fiche = modeles.obtenir(modele)
+    try:
+        iso = modeles.trouver_iso(params, fiche)
+        typer.echo(f"  ISO : {iso.name} - vérification de l'empreinte...")
+        empreinte = modeles.verifier(params, fiche, iso)
+        coffre = Coffre(params.coffre)
+        cle_publique = modeles.cle_publique_ssh(params, coffre, px.maitre)
+        cle_privee = coffre.lire(px.maitre, modeles.SECRET_CLE_SSH)
+        msi_openssh = preparer_openssh(params, afficher=typer.echo)
+    except (modeles.ErreurModele, ErreurCoffre, depot.ErreurDepot, OSError) as exc:
+        _erreur(exc)
+    captures = params.journaux / f"captures-proxmox-{modele}-{datetime.now():%Y%m%d-%H%M}"
+    typer.echo(f"  Empreinte conforme ; captures d'écran : {captures}")
+    try:
+        proxmox_windows.construire(
+            px, px.hote_ssh, modele, dict(fiche.variables), iso, empreinte.removeprefix("sha256:"), msi_openssh,
+            cle_publique, cle_privee, generer_mot_de_passe(24), captures, afficher=typer.echo)
+    except (pxm.ErreurProxmox, constructeur.ErreurConstruction, OSError) as exc:
+        journal.error("Lab %s : modèle %s Proxmox en échec : %s", lab, modele, exc)
+        _erreur(exc)
+    journal.info("Lab %s : modèle %s créé et essayé dans Proxmox", lab, modele)
+    typer.secho(f"Modèle {modele} prêt dans Proxmox ({proxmox_windows.MODELES_WINDOWS[modele]} modele-{modele}).",
+                fg=typer.colors.GREEN)
+
+
 @proxmox_app.command("deployer")
 def proxmox_deployer(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),

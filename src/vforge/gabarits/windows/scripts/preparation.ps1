@@ -1,9 +1,15 @@
 ﻿# Préparation du modèle Windows Server 2025 VForge (lancé par VForge en SSH).
 # 1. SSH par clé (OpenSSH, intégré à Windows Server 2025)
-# 2. Script de premier démarrage des clones (lit sa configuration dans guestinfo)
+# 2. Script de premier démarrage des clones (configuration par guestinfo sous VMware,
+#    par un fichier déposé par l'agent invité QEMU sous Proxmox)
 # 3. Script de scellement (lancé par VForge juste avant l'arrêt)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force C:\VForge | Out-Null
+# Le dossier reçoit la configuration des clones (mot de passe compris, effacé après lecture) :
+# accès réservé au système et aux administrateurs.
+icacls C:\VForge /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$hyperviseur = if ($env:VFORGE_HYPERVISEUR) { $env:VFORGE_HYPERVISEUR } else { "vmware" }
+Set-Content -Path C:\VForge\hyperviseur.txt -Value $hyperviseur -Encoding ascii
 
 Write-Output "==> Serveur OpenSSH"
 # Windows Server 2025 l'intègre ; sinon (Windows 11), paquet MSI officiel de
@@ -69,15 +75,33 @@ Write-Output "==> Script de premier démarrage des clones"
 # Windows 11 n'exécute pas toujours après un sysprep. Elle s'efface après usage.
 Set-Content -Path C:\VForge\premier-demarrage.ps1 -Encoding utf8 -Value @'
 # Premier démarrage d'un clone VForge (tâche planifiée VForgePremierDemarrage, en SYSTEM).
-# VForge peut transmettre un mot de passe et un nom par les variables VMware
-# guestinfo.vforge.mdp et guestinfo.vforge.nom ; elles sont effacées après lecture.
+# VForge transmet mot de passe, nom et adresse par les variables VMware guestinfo.vforge.*,
+# ou sous Proxmox par le fichier C:\VForge\config.json déposé par l'agent invité QEMU.
+# Chaque valeur est effacée après lecture (variable vidée, clé retirée du fichier).
 $journal = "C:\VForge\premier-demarrage.log"
 $rpc = "C:\Program Files\VMware\VMware Tools\rpctool.exe"
+$configuration = "C:\VForge\config.json"
 function Ecrire($texte) { "$(Get-Date -Format s) $texte" | Out-File $journal -Append -Encoding utf8 }
 function Lire($nom) {
-    $valeur = & $rpc "info-get guestinfo.vforge.$nom" 2>$null
-    if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.vforge.$nom " | Out-Null; return $valeur }
+    if (Test-Path $rpc) {
+        $valeur = & $rpc "info-get guestinfo.vforge.$nom" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.vforge.$nom " | Out-Null; return $valeur }
+    }
+    if (Test-Path $configuration) {
+        $config = Get-Content $configuration -Raw -Encoding UTF8 | ConvertFrom-Json
+        $valeur = $config.$nom
+        if ($valeur) {
+            $config.PSObject.Properties.Remove($nom)
+            $config | ConvertTo-Json -Compress | Set-Content $configuration -Encoding UTF8
+            return [string]$valeur
+        }
+    }
     return $null
+}
+# Fin du premier démarrage, lue par VForge : fichier (agent invité) et variable VMware.
+function Signaler($etat) {
+    Set-Content -Path C:\VForge\etat -Value $etat -Encoding ascii
+    if (Test-Path $rpc) { & $rpc "info-set guestinfo.vforge.etat $etat" | Out-Null }
 }
 Ecrire "premier démarrage"
 Remove-Item C:\Windows\System32\Sysprep\vforge-unattend.xml -Force -ErrorAction SilentlyContinue
@@ -105,6 +129,18 @@ while ((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\S
     Start-Sleep -Seconds 10
 }
 Ecrire "personnalisation de Windows terminée"
+
+# 2 bis. Proxmox : attendre la configuration déposée par VForge (une seule fois : après le
+#        redémarrage du renommage, ce qui reste du fichier suffit).
+$surProxmox = (Get-Content C:\VForge\hyperviseur.txt -ErrorAction SilentlyContinue) -eq "proxmox"
+if ($surProxmox -and -not (Test-Path C:\VForge\config.recue)) {
+    $limite = (Get-Date).AddMinutes(20)
+    while (-not (Test-Path $configuration) -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 5 }
+    Start-Sleep -Seconds 2  # laisse l'agent finir d'écrire le fichier
+    if (Test-Path $configuration) { Ecrire "configuration reçue par l'agent invité" }
+    else { Ecrire "aucune configuration reçue en 20 min : réglages par défaut" }
+    New-Item -ItemType File -Force C:\VForge\config.recue | Out-Null
+}
 
 # 3. Compte administrateur intégré (sysprep peut le désactiver sur Windows 11)
 $admin = (Get-LocalUser | Where-Object { $_.SID -like "S-1-5-21-*-500" }).Name
@@ -152,7 +188,8 @@ if ($nom -and $nom -ne $env:COMPUTERNAME) {
 # 5. Fin : marqueur pour VForge, puis la tâche s'efface
 Ecrire "premier démarrage terminé ($env:COMPUTERNAME)"
 New-Item -ItemType File -Force C:\VForge\premier-demarrage.fait | Out-Null
-& $rpc "info-set guestinfo.vforge.etat pret" | Out-Null  # lu par VForge sur l'hôte (vmrun readVariable)
+Remove-Item $configuration -Force -ErrorAction SilentlyContinue
+Signaler "pret"  # lu par VForge : vmrun readVariable (VMware) ou lecture du fichier par l'agent (Proxmox)
 Unregister-ScheduledTask -TaskName VForgePremierDemarrage -Confirm:$false -ErrorAction SilentlyContinue
 '@
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
@@ -186,6 +223,7 @@ $ErrorActionPreference = "Stop"
 function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\VForge\scellement.log -Append -Encoding utf8 }
 # Message renvoyé à VForge par les VMware Tools (lu sur l'hôte avec vmrun readVariable).
 function Signaler($texte) {
+    Set-Content -Path C:\VForge\scellement.etat -Value $texte -Encoding utf8  # lu par l'agent invité (Proxmox)
     $outil = "C:\Program Files\VMware\VMware Tools\vmtoolsd.exe"
     if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.vforge.scellement $texte" | Out-Null }
 }
@@ -264,4 +302,9 @@ Signaler "echec: sysprep a refuse de sceller ($premiere) - dernier refus : $glob
 $specialize = '<settings pass="specialize">' + $deploiementClient +
     '<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>*</ComputerName></component></settings>'
 Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value $scellement.Replace("__OOBE_CLIENT__", $oobeClient).Replace("__SPECIALIZE_CLIENT__", $specialize).Replace("__CLIENT__", "$env:VFORGE_CLIENT")
+if ($hyperviseur -eq "proxmox") {
+    # Disque fin (LVM-thin) : rendre au stockage les blocs libérés pendant la construction.
+    Write-Output "==> Libération des blocs inutilisés du disque (TRIM)"
+    Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
+}
 Write-Output "==> Préparation terminée"

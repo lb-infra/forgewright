@@ -1,0 +1,168 @@
+import base64
+import json
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from vforge import proxmox as pxm
+from vforge import proxmox_windows as pw
+from vforge.constructeur import DOSSIER_GABARITS
+from vforge.gabarits import rendre
+
+NS = {"u": "urn:schemas-microsoft-com:unattend"}
+SERVEUR = {"image_index": "1", "poste_client": "false"}
+POSTE = {"image_index": "1", "poste_client": "true"}
+
+
+def _chemins_pilotes(xml: str) -> list[str]:
+    racine = ET.fromstring(xml.encode("utf-8"))
+    return [p.text for p in racine.iterfind(".//u:DriverPaths/u:PathAndCredentials/u:Path", NS)]
+
+
+def test_reponses_proxmox_avec_pilotes_virtio_du_bon_systeme():
+    serveur = _chemins_pilotes(pw.fichier_reponses(SERVEUR, "Construction1!"))
+    poste = _chemins_pilotes(pw.fichier_reponses(POSTE, "Construction1!"))
+    assert len(serveur) == len(pw.LECTEURS) * 2
+    assert "E:\\vioscsi\\2k25\\amd64" in serveur and "E:\\NetKVM\\2k25\\amd64" in serveur
+    assert all("\\w11\\" in c for c in poste)
+    cles = [p.get("{http://schemas.microsoft.com/WMIConfig/2002/State}keyValue")
+            for p in ET.fromstring(pw.fichier_reponses(SERVEUR, "x").encode()).iterfind(".//u:PathAndCredentials", NS)]
+    assert len(set(cles)) == len(cles)  # chaque chemin a sa propre clé
+
+
+def test_reponses_vmware_inchangees_sans_pilotes():
+    gabarit = (DOSSIER_GABARITS / "windows" / "autounattend.pkrtpl").read_text(encoding="utf-8")
+    xml = rendre(gabarit, {"build_password": "x", "image_index": "2", "admin_user": "Administrateur",
+                           "poste_client": False, "connexion_auto": True, "pilotes_virtio": ""})
+    assert _chemins_pilotes(xml) == [] and "PnpCustomizationsWinPE" not in xml
+
+
+def test_scripts_powershell_en_utf8_avec_bom():
+    # PowerShell 5.1 lit un script sans BOM comme de l'ANSI : les accents seraient altérés.
+    for nom in ("vforge-agent.ps1", "vforge-ssh.ps1", "preparation.ps1"):
+        assert (pw.SCRIPTS / nom).read_bytes().startswith(b"\xef\xbb\xbf"), nom
+
+
+def test_agent_verifie_la_signature_avant_installation():
+    texte = (pw.SCRIPTS / "vforge-agent.ps1").read_text(encoding="utf-8-sig")
+    assert texte.index("Get-AuthenticodeSignature") < texte.index("Start-Process $installeur")
+    assert '"Valid"' in texte and "Red Hat" in texte
+
+
+def test_premier_demarrage_proxmox_par_fichier_efface():
+    texte = (pw.SCRIPTS / "preparation.ps1").read_text(encoding="utf-8-sig")
+    assert "$configuration = \"C:\\VForge\\config.json\"" in texte
+    assert "PSObject.Properties.Remove($nom)" in texte           # chaque valeur effacée après lecture
+    assert "Remove-Item $configuration" in texte                  # et le fichier à la fin
+    assert "Set-Content -Path C:\\VForge\\scellement.etat" in texte
+    assert "icacls C:\\VForge /inheritance:r" in texte            # dossier réservé à SYSTEM et aux administrateurs
+
+
+class FauxProxmox(pxm.Proxmox):
+    def __init__(self, reponses):
+        super().__init__("10.0.0.1", "t", "ab" * 32)
+        self.reponses, self.appels = reponses, []
+
+    def requete(self, methode, chemin, donnees=None):
+        self.appels.append((methode, chemin, donnees))
+        candidats = [(d, r) for (m, d), r in self.reponses.items() if m == methode and chemin.startswith(d)]
+        if not candidats:
+            return None
+        _, reponse = max(candidats, key=lambda c: len(c[0]))
+        return reponse(donnees) if callable(reponse) else reponse
+
+
+class Hote:
+    def __init__(self):
+        self.isos = []
+
+    def deposer_iso(self, local, nom, sha256="", afficher=print):
+        self.isos.append((nom, sha256))
+
+
+def test_iso_windows_fait_de_la_place_sans_toucher_aux_autres(tmp_path):
+    iso = tmp_path / "26100.1742.240906-0331.ge_release_svc_refresh_SERVER_EVAL_x64FRE_fr-fr.iso"
+    iso.write_bytes(b"0" * 1000)
+    supprimes = []
+    contenu = [{"volid": "local:iso/OPNsense-26.7-dvd-amd64.iso", "size": 5 * 1024**3},
+               {"volid": "local:iso/22631.2428_CLIENTENTERPRISEEVAL_fr-fr.iso", "size": 6 * 1024**3}]
+    px = FauxProxmox({
+        ("GET", "/nodes/pve/storage/local/content"): contenu,
+        ("GET", "/nodes/pve/storage/local/status"): {"avail": 512 * 1024**2},
+        ("DELETE", "/nodes/pve/storage/local/content/"): lambda d: supprimes.append(px.appels[-1][1]),
+    })
+    hote = Hote()
+    volume = pw.assurer_iso_windows(px, "pve", hote, iso, "c" * 64, afficher=lambda _: None)
+    assert volume == f"local:iso/{iso.name}"
+    assert supprimes == ["/nodes/pve/storage/local/content/local:iso/22631.2428_CLIENTENTERPRISEEVAL_fr-fr.iso"]
+    assert hote.isos == [(iso.name, "c" * 64)]
+
+
+def test_iso_windows_deja_present_non_recopie(tmp_path):
+    iso = tmp_path / "win.iso"
+    iso.write_bytes(b"0" * 10)
+    px = FauxProxmox({("GET", "/nodes/pve/storage/local/content"): [{"volid": "local:iso/win.iso", "size": 10}]})
+    hote = Hote()
+    pw.assurer_iso_windows(px, "pve", hote, iso, "", afficher=lambda _: None)
+    assert hote.isos == []
+
+
+def test_iso_windows_place_insuffisante(tmp_path):
+    iso = tmp_path / "win.iso"
+    iso.write_bytes(b"0" * 10)
+    px = FauxProxmox({("GET", "/nodes/pve/storage/local/content"): [],
+                      ("GET", "/nodes/pve/storage/local/status"): {"avail": 100}})
+    with pytest.raises(pxm.ErreurProxmox, match="trop petit"):
+        pw.assurer_iso_windows(px, "pve", Hote(), iso, "", afficher=lambda _: None)
+
+
+def test_adresse_lue_par_l_agent_hors_boucle_locale(monkeypatch):
+    monkeypatch.setattr(pw.time, "sleep", lambda _: None)
+    px = FauxProxmox({("GET", "/nodes/pve/qemu/9020/agent/network-get-interfaces"): {"result": [
+        {"name": "Loopback", "ip-addresses": [{"ip-address-type": "ipv4", "ip-address": "127.0.0.1"}]},
+        {"name": "Ethernet", "ip-addresses": [{"ip-address-type": "ipv6", "ip-address": "fe80::1"},
+                                              {"ip-address-type": "ipv4", "ip-address": "169.254.3.4"},
+                                              {"ip-address-type": "ipv4", "ip-address": "192.168.12.150"}]}]}})
+    assert pw.adresse_ipv4(px, "pve", 9020) == "192.168.12.150"
+
+
+def test_essai_du_clone_configuration_lue_puis_effacee(monkeypatch):
+    monkeypatch.setattr(pw.time, "sleep", lambda _: None)
+    monkeypatch.setattr(pxm.time, "sleep", lambda _: None)
+    fichiers = {}
+
+    def ecrire(donnees):
+        fichiers[donnees["file"]] = base64.b64decode(donnees["content"]).decode()
+        # ce que fait le premier démarrage : lit la configuration, renomme, l'efface et signale « pret »
+        fichiers["nom"] = json.loads(fichiers.pop(r"C:\VForge\config.json"))["nom"]
+        fichiers[r"C:\VForge\etat"] = "\ufeffpret\r\n"
+
+    def lire(donnees):
+        if donnees["file"] not in fichiers:
+            raise pxm.ErreurProxmox("500 Failed to open file")
+        return {"content": fichiers[donnees["file"]]}
+
+    supprimes = []
+    px = FauxProxmox({
+        ("GET", "/nodes"): [{"node": "pve"}],
+        ("GET", "/nodes/pve/qemu"): [{"vmid": 9021, "template": 1}],
+        ("POST", "/nodes/pve/qemu/9021/clone"): "UPID:clone",
+        ("GET", "/nodes/pve/tasks/"): {"status": "stopped", "exitstatus": "OK"},
+        ("POST", "/nodes/pve/qemu/9121/status/start"): "UPID:start",
+        ("POST", "/nodes/pve/qemu/9121/agent/file-write"): ecrire,
+        ("GET", "/nodes/pve/qemu/9121/agent/file-read"): lire,
+        ("POST", "/nodes/pve/qemu/9121/agent/exec"): {"pid": 4},
+        ("GET", "/nodes/pve/qemu/9121/agent/exec-status"): lambda d: {"exited": 1, "exitcode": 0,
+                                                                      "out-data": fichiers["nom"] + "\r\n"},
+        ("GET", "/nodes/pve/qemu/9121/status/current"): {"status": "running"},
+        ("POST", "/nodes/pve/qemu/9121/status/stop"): "UPID:stop",
+        ("DELETE", "/nodes/pve/qemu/9121"): lambda d: supprimes.append(9121) or "UPID:del",
+    })
+    resultat = pw.essayer(px, "winserver2025-gui", afficher=lambda _: None)
+    assert "ESSAI-9121" in resultat and "effacée" in resultat
+    assert supprimes == [9121]  # le clone d'essai ne reste pas
+
+
+def test_modele_inconnu():
+    with pytest.raises(pxm.ErreurProxmox, match="inconnu"):
+        pw.id_modele("win10")
