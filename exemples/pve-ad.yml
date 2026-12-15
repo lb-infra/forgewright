@@ -1,0 +1,26 @@
+# Lab Active Directory dans Proxmox VE (chantier Proxmox, tâche J) : contrôleur de domaine Windows Server 2025
+# Core (forêt, DNS, DHCP pour la zone clients par le relais du pare-feu) et un serveur Debian joint au domaine.
+# Tient dans l'hôte Proxmox imbriqué du lab essai-proxmox (environ 4 Go) :
+#   vforge proxmox deployer essai-proxmox exemples/pve-ad.yml
+lab: pve-ad
+profil: 16go
+mode: examen
+site:
+  id: 11                     # plan 10.11.x.x ; VM 11101, 11102... dans Proxmox
+  domaine: pve-ad.internal
+  netbios: PVEAD
+zones:
+  serveurs: { vlan: 10 }
+  clients:  { vlan: 20, dhcp: { plage: [100, 200], serveur: SRV-DC01 } }
+  admin:    { vlan: 99 }
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1
+    roles: [ad-foret, dns, dhcp]
+  - nom: SRV-LIN
+    modele: debian13
+    zone: serveurs
+    ip: 20
+    domaine: true
