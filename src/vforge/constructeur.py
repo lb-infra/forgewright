@@ -459,7 +459,7 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
         "build_password": mot_de_passe, "image_index": variables["image_index"],
         "admin_user": admin, "poste_client": client_poste,
         # Serveurs : session automatique puis FirstLogonCommands ; poste client : aucune session (voir le gabarit).
-        "connexion_auto": not client_poste})
+        "connexion_auto": not client_poste, "pilotes_virtio": ""})
     sortie.mkdir(parents=True)
     config = creer_iso(sortie / "config.iso", {
         "autounattend.xml": reponses.encode("utf-8"),
@@ -492,14 +492,28 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     afficher("==> Redémarrage")
     client = attendre_redemarrage(client, ip_vm, admin, cle_privee)
 
+    preparer_windows(client, admin, cle_publique, client_poste, "vmware", afficher)
+    lancer_scellement(client, afficher)
+    _finir(vmware, vmx, afficher)
+    return vmx
+
+
+def preparer_windows(client: paramiko.SSHClient, admin: str, cle_publique: str, client_poste: bool,
+                     hyperviseur: str, afficher=print) -> None:
+    """Script de préparation commun aux hyperviseurs (SSH, premier démarrage des clones, scellement)."""
     afficher("==> Préparation")
-    envoyer_windows(client, (gabarits / "scripts" / "preparation.ps1").read_bytes(), r"C:\Windows\Temp\preparation.ps1")
+    envoyer_windows(client, (DOSSIER_GABARITS / "windows" / "scripts" / "preparation.ps1").read_bytes(),
+                    r"C:\Windows\Temp\preparation.ps1")
     environnement = (f"$env:VFORGE_ADMIN = '{admin}'; $env:VFORGE_CLE_SSH = '{cle_publique}'; "
-                     f"$env:VFORGE_CLIENT = '{'true' if client_poste else 'false'}'; ")
+                     f"$env:VFORGE_CLIENT = '{'true' if client_poste else 'false'}'; "
+                     f"$env:VFORGE_HYPERVISEUR = '{hyperviseur}'; ")
     if executer(client, environnement + r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\preparation.ps1",
                 3600, afficher) != 0:
         raise ErreurConstruction("Échec du script de préparation")
 
+
+def lancer_scellement(client: paramiko.SSHClient, afficher=print) -> None:
+    """Sysprep par une tâche planifiée en SYSTEM (il éteint la VM) ; la connexion SSH est fermée."""
     afficher("==> Scellement (sysprep)")
     try:
         client.exec_command(
@@ -510,8 +524,6 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
         time.sleep(10)
     finally:
         client.close()
-    _finir(vmware, vmx, afficher)
-    return vmx
 
 
 # --- OPNsense -----------------------------------------------------------------

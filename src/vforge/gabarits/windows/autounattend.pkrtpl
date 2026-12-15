@@ -9,7 +9,7 @@
       <UILanguage>fr-FR</UILanguage>
       <UserLocale>fr-FR</UserLocale>
     </component>
-    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+${pilotes_virtio}    <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
 %{ if poste_client ~}
       <!-- Lab uniquement : Windows 11 sans TPM ni Secure Boot (méthode documentée par Broadcom pour les VM). -->
       <RunSynchronous>

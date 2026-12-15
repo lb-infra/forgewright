@@ -20,7 +20,7 @@ def test_gabarits_reels_sans_variable_restante():
     for client in (True, False):
         rendu = gabarits.rendre(windows, {"build_password": "Mdp1!", "image_index": "1",
                                           "admin_user": "Administrateur", "poste_client": client,
-                                          "connexion_auto": not client})
+                                          "connexion_auto": not client, "pilotes_virtio": ""})
         assert "${" not in rendu and "%{" not in rendu and "vforge-ssh.ps1" in rendu
         assert ("LabConfig" in rendu) is client
         assert ("<AutoLogon>" in rendu) is not client  # aucune session interactive sur le poste client

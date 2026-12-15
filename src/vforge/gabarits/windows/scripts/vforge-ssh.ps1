@@ -7,6 +7,12 @@ $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
 New-Item -ItemType Directory -Force C:\VForge | Out-Null
 Start-Transcript -Path C:\VForge\vforge-ssh.log -Append | Out-Null
 
+# Proxmox : outils invités virtio (agent invité QEMU) d'abord, dans un processus à part pour qu'un
+# échec n'empêche pas la suite. Absent du CD de configuration VMware.
+if (Test-Path "$ici\vforge-agent.ps1") {
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$ici\vforge-agent.ps1"
+}
+
 # Peut échouer pendant l'installation (réseau pas encore identifié) : sans gravité,
 # la règle de pare-feu SSH vaut pour tous les profils.
 Get-NetConnectionProfile -ErrorAction SilentlyContinue | Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
