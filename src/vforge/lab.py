@@ -111,6 +111,16 @@ def guestinfo_vm(vm: VMPlanifiee, mot_de_passe: str, lab: str = "", domaine: str
     return valeurs
 
 
+def parametres_roles(params: Parametres, maitre: str, plan: Plan, etat: dict, afficher=print) -> dict:
+    """Ce que les rôles demandent au lab, quel que soit l'hyperviseur : secrets du coffre, archives vérifiées
+    du dépôt, autorité de certification du lab, enregistrement de l'état."""
+    return {"afficher": afficher, "enregistrer": lambda: ecrire_etat(params, etat),
+            "secret": lambda nom: secret_lab(params, maitre, plan.lab, nom),
+            "paquet": lambda nom: _paquet(params, nom, afficher),
+            "ac": lambda: autorite(params, maitre, plan.lab, plan.domaine),
+            "garder_secret": lambda nom, valeur: Coffre(params.coffre).definir(maitre, f"labs/{plan.lab}/{nom}", valeur)}
+
+
 def secret_lab(params: Parametres, maitre: str, lab: str, nom: str) -> str:
     """Mot de passe d'un compte technique du lab (compte de service...), créé au besoin."""
     coffre = Coffre(params.coffre)
@@ -239,12 +249,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         afficher("Rôles et services :")
         try:
             roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, vmware=vmware,
-                            afficher=afficher, enregistrer=lambda: ecrire_etat(params, etat),
-                            secret=lambda nom: secret_lab(params, maitre, plan.lab, nom),
-                            paquet=lambda nom: _paquet(params, nom, afficher),
-                            ac=lambda: autorite(params, maitre, plan.lab, plan.domaine),
-                            garder_secret=lambda nom, valeur: Coffre(params.coffre).definir(
-                                maitre, f"labs/{plan.lab}/{nom}", valeur))
+                            **parametres_roles(params, maitre, plan, etat, afficher))
         except roles.ErreurRole as exc:
             raise ErreurLab(f"{exc} Relancer « vforge lab deployer » reprend là où ça s'est arrêté.") from None
     # Plan déployé, pour comparer avec une version modifiée du fichier (vforge lab plan-modif).

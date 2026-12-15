@@ -20,6 +20,81 @@ from vforge.lab import adresse_mac, guestinfo_vm
 from vforge.plan import Plan, VMPlanifiee
 
 MODELES = {"opnsense": po.ID_MODELE_OPNSENSE, "debian13": pxm.ID_MODELE_DEBIAN}
+TAILLE_PAR_AGENT = 40 * 1024  # au-delà, la VM télécharge le fichier depuis le PC (empreinte vérifiée)
+
+
+class ExecutantProxmox:
+    """Mêmes méthodes que roles.Executant (VMware Tools), par l'agent invité QEMU. Les commandes tournent en
+    root dans la VM : le « sudo » des scripts de rôle est sans effet."""
+
+    linux = True
+
+    def __init__(self, px: pxm.Proxmox, noeud: str, vmid: int, nom: str, journaux, ip_pc: str, afficher=print):
+        self.px, self.noeud, self.vmid, self.nom = px, noeud, vmid, nom
+        self.journaux, self.ip_pc, self.afficher = journaux, ip_pc, afficher
+
+    def deposer(self, source, cible: str) -> None:
+        import hashlib
+
+        from vforge import constructeur
+        from vforge.roles import ErreurRole
+
+        donnees = source.read_bytes()
+        if len(donnees) <= TAILLE_PAR_AGENT:
+            pxm.ecrire_fichier(self.px, self.noeud, self.vmid, cible, donnees)
+            return
+        # Gros fichier (archive GLPI, Nextcloud) : servi par le PC le temps du transfert, vérifié à l'arrivée.
+        serveur = constructeur.demarrer_serveur(self.ip_pc, {"/fichier": donnees})
+        try:
+            url = f"http://{self.ip_pc}:{serveur.server_port}/fichier"
+            code, _, erreurs = pxm.executer(self.px, self.noeud, self.vmid, ["sh", "-c",
+                                            f"curl -fsS -o '{cible}' '{url}' || wget -q -O '{cible}' '{url}'"],
+                                            delai=1800)
+        finally:
+            serveur.shutdown()
+        if code != 0:
+            raise ErreurRole(f"Copie de {source.name} dans {self.nom} impossible ({erreurs.strip()[-200:]})")
+        _, sortie, _ = pxm.executer(self.px, self.noeud, self.vmid, ["sha256sum", cible])
+        if sortie.split()[:1] != [hashlib.sha256(donnees).hexdigest()]:
+            raise ErreurRole(f"Copie de {source.name} dans {self.nom} : empreinte différente à l'arrivée.")
+
+    def commande(self, programme: str, *arguments: str, delai: int = 120) -> bool:
+        try:
+            code, _, _ = pxm.executer(self.px, self.noeud, self.vmid, [programme, *arguments], delai=delai)
+        except pxm.ErreurProxmox:
+            return False
+        return code == 0
+
+    def script_linux(self, nom: str, delai: int = 3600) -> None:
+        from vforge.roles import DOSSIER_ROLES, ErreurRole
+
+        cible = f"/tmp/role-{nom}.sh"
+        self.deposer(DOSSIER_ROLES / f"{nom}.sh", cible)
+        reussi = self.commande("/bin/sh", "-c", f"sh {cible} > /tmp/role-{nom}.log 2>&1", delai=delai)
+        journal = self.journaux / f"role-{nom}.log"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            texte = pxm.lire_fichier(self.px, self.noeud, self.vmid, f"/tmp/role-{nom}.log")
+        except pxm.ErreurProxmox:
+            texte = ""
+        journal.write_text(texte, encoding="utf-8")
+        for ligne in texte.splitlines():
+            if ligne.startswith(("==>", "Déjà")):
+                self.afficher(f"      {ligne}")
+        if not reussi:
+            fin = texte.strip().splitlines()[-1:]
+            raise ErreurRole(f"Rôle {nom} en échec : {fin[0] if fin else 'voir le journal'} ({journal})")
+
+    def script(self, nom: str, *arguments: str, **_options) -> None:
+        from vforge.roles import ErreurRole
+        raise ErreurRole(f"{self.nom} : les rôles Windows dans Proxmox arrivent à la tâche J ({nom}).")
+
+    def attendre(self, controle: tuple[str, ...] = (), delai: int = 1200) -> None:
+        time.sleep(30)
+        pxm.attendre_agent(self.px, self.noeud, self.vmid, delai=delai)
+        if controle and not self.commande(*controle, delai=60):
+            from vforge.roles import ErreurRole
+            raise ErreurRole(f"{self.nom} : contrôle en échec après le redémarrage.")
 
 
 def identifiants(plan: Plan, site: int) -> dict[str, int]:
@@ -113,6 +188,28 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
     return ids
 
 
+CONTROLES_SERVICES = {
+    "glpi": ("GLPI répond (HTTP)", "curl -fsS -o /dev/null http://localhost/"),
+    "nextcloud": ("Nextcloud répond (status.php)", "curl -fsS http://localhost/status.php | grep -q installed..true"),
+    "mariadb": ("MariaDB répond", "mariadb-admin ping >/dev/null"),
+    "reverse-proxy": ("reverse proxy HTTPS", "curl -sk -o /dev/null https://localhost/"),
+}
+
+
+def verifier_services(px: pxm.Proxmox, plan: Plan, ids: dict[str, int], afficher=print) -> list[dict]:
+    noeud = px.noeud()
+    resultats = []
+    for vm in plan.vms:
+        for service in vm.services:
+            if service not in CONTROLES_SERVICES:
+                continue
+            libelle, commande = CONTROLES_SERVICES[service]
+            code, _, _ = pxm.executer(px, noeud, ids[vm.nom], ["bash", "-c", commande], delai=60)
+            resultats.append({"source": vm.nom, "test": libelle, "attendu": True, "obtenu": code == 0})
+            afficher(f"  [{'ok' if code == 0 else 'ÉCART':^5}] {vm.nom:<12} {libelle:<34} {'oui' if code == 0 else 'non'}")
+    return resultats
+
+
 def verifier(px: pxm.Proxmox, plan: Plan, ids: dict[str, int], afficher=print) -> list[dict]:
     """Depuis chaque machine Debian : passerelle, Internet (à travers le pare-feu), et les autres zones,
     qui doivent être bloquées sauf flux de service ouverts par le plan."""
@@ -142,3 +239,16 @@ def verifier(px: pxm.Proxmox, plan: Plan, ids: dict[str, int], afficher=print) -
             tester(vm, f"{autre.nom} ({autre.cartes[0].zone}, {adresse})", adresse,
                    (vm.nom, autre.nom) in autorises)
     return resultats
+
+
+def detruire(px: pxm.Proxmox, plan: Plan, site: int, afficher=print) -> int:
+    """Arrête et supprime les VM du lab dans Proxmox (jamais les modèles : numéros hors 9000-9999)."""
+    noeud = px.noeud()
+    presentes = px.machines(noeud)
+    supprimees = 0
+    for nom, vmid in identifiants(plan, site).items():
+        if vmid in presentes:
+            afficher(f"  - {nom} ({vmid}) : arrêtée et supprimée")
+            pxm._supprimer(px, noeud, vmid)
+            supprimees += 1
+    return supprimees

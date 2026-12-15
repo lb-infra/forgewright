@@ -969,6 +969,7 @@ def _proxmox(lab: str):
                                utilisateur="vforge")
 
     px.hote_ssh = pxm.HoteSSH(connecter_ssh)  # seulement pour les snippets cloud-init (absents de l'API)
+    px.maitre = maitre  # en mémoire, le temps de la commande (secrets des rôles)
     return px, mot_de_passe, journal
 
 
@@ -1052,6 +1053,7 @@ def proxmox_deployer(
     from vforge import plan as plans
     from vforge import proxmox as pxm
     from vforge import proxmox_lab
+    from vforge.roles import ErreurRole
 
     topo, erreurs = charger(fichier)
     if erreurs:
@@ -1062,9 +1064,28 @@ def proxmox_deployer(
     typer.secho(f"Déploiement du lab {plan.lab} dans Proxmox", bold=True)
     try:
         ids = proxmox_lab.deployer(px, plan, vlans, topo.site.id, mot_de_passe, afficher=typer.echo)
+        if any(vm.services for vm in plan.vms):
+            from vforge import constructeur
+            from vforge import lab as labs
+            from vforge import roles
+
+            params, _ = _contexte()
+            etat = labs.lire_etat(params, plan.lab)
+            etat.update({"hyperviseur": "proxmox", "hote": lab, "fichier": str(fichier.resolve())})
+            for vm in plan.vms:
+                etat["machines"].setdefault(vm.nom, {"modele": vm.modele, "roles": []})["vmid"] = ids[vm.nom]
+            labs.ecrire_etat(params, etat)
+            dossier = labs.dossier_lab(params, plan.lab)
+            ip_pc, noeud = constructeur.ip_hote_nat(), px.noeud()
+            typer.echo("Rôles et services (par l'agent invité) :")
+            roles.appliquer(plan, etat, mot_de_passe, dossier, journal,
+                            fabrique=lambda vm, _utilisateur: proxmox_lab.ExecutantProxmox(
+                                px, noeud, ids[vm.nom], vm.nom, dossier / vm.nom, ip_pc, afficher=typer.echo),
+                            **labs.parametres_roles(params, px.maitre, plan, etat, typer.echo))
         typer.echo("Vérification :")
         resultats = proxmox_lab.verifier(px, plan, ids, afficher=typer.echo)
-    except pxm.ErreurProxmox as exc:
+        resultats += proxmox_lab.verifier_services(px, plan, ids, afficher=typer.echo)
+    except (pxm.ErreurProxmox, ErreurRole) as exc:
         journal.error("Lab %s dans Proxmox : %s", plan.lab, exc)
         _erreur(exc)
     ecarts = [r for r in resultats if r["attendu"] != r["obtenu"]]
@@ -1072,6 +1093,37 @@ def proxmox_deployer(
     if ecarts:
         _erreur(f"{len(ecarts)} test(s) en écart.")
     typer.secho(f"Lab {plan.lab} déployé et vérifié dans Proxmox ({len(resultats)} tests).", fg=typer.colors.GREEN)
+
+
+@proxmox_app.command("detruire")
+def proxmox_detruire(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    fichier: Path = typer.Argument(..., help="Topologie du lab à supprimer de Proxmox"),
+    oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+) -> None:
+    """Arrête et supprime de Proxmox toutes les VM d'un lab (les modèles ne sont jamais touchés)."""
+    from vforge import lab as labs
+    from vforge import plan as plans
+    from vforge import proxmox as pxm
+    from vforge import proxmox_lab
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    plan = plans.planifier(topo, set(proxmox_lab.MODELES))
+    if not oui and not typer.confirm(f"Supprimer de Proxmox les {len(plan.vms)} VM du lab {plan.lab} ?"):
+        raise typer.Exit()
+    px, _, journal = _proxmox(lab)
+    try:
+        nombre = proxmox_lab.detruire(px, plan, topo.site.id, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    params, _ = _contexte()
+    etat = labs.dossier_lab(params, plan.lab) / "etat.json"
+    if etat.exists():
+        etat.unlink()
+    journal.info("Lab %s supprimé de Proxmox (%d VM)", plan.lab, nombre)
+    typer.secho(f"Lab {plan.lab} supprimé de Proxmox ({nombre} VM).", fg=typer.colors.GREEN)
 
 
 @proxmox_app.command("essai")
