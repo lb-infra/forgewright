@@ -22,8 +22,9 @@ def _chemins_pilotes(xml: str) -> list[str]:
 def test_reponses_proxmox_avec_pilotes_virtio_du_bon_systeme():
     serveur = _chemins_pilotes(pw.fichier_reponses(SERVEUR, "Construction1!"))
     poste = _chemins_pilotes(pw.fichier_reponses(POSTE, "Construction1!"))
-    assert len(serveur) == len(pw.LECTEURS) * 2
+    assert len(serveur) == len(pw.LECTEURS) * 3
     assert "E:\\vioscsi\\2k25\\amd64" in serveur and "E:\\NetKVM\\2k25\\amd64" in serveur
+    assert "E:\\vioserial\\2k25\\amd64" in serveur   # canal de l'agent invité
     assert all("\\w11\\" in c for c in poste)
     cles = [p.get("{http://schemas.microsoft.com/WMIConfig/2002/State}keyValue")
             for p in ET.fromstring(pw.fichier_reponses(SERVEUR, "x").encode()).iterfind(".//u:PathAndCredentials", NS)]
@@ -43,9 +44,16 @@ def test_scripts_powershell_en_utf8_avec_bom():
         assert (pw.SCRIPTS / nom).read_bytes().startswith(b"\xef\xbb\xbf"), nom
 
 
-def test_agent_installe_sans_redemarrage():
+def test_agent_seul_installe_sans_redemarrage():
+    # l'installateur complet échoue en phase specialize (Windows 11, code 1603) : paquet MSI de l'agent seul
+    # et Windows Installer refuse aussi le paquet de l'agent en specialize : installé par une tâche planifiée
+    # une fois Windows installé (IMAGE_STATE_COMPLETE), tâche effacée ensuite (validé le 15/12 sur Windows 11)
     texte = (pw.SCRIPTS / "vforge-agent.ps1").read_text(encoding="utf-8-sig")
-    assert '"/install", "/quiet", "/norestart"' in texte
+    assert "qemu-ga-x86_64.msi" in texte and '"/qn", "/norestart"' in texte
+    assert "virtio-win-guest-tools.exe" not in texte
+    assert texte.index("IMAGE_STATE_COMPLETE") < texte.index("Start-Process msiexec.exe")
+    assert "Register-ScheduledTask -TaskName VForgeAgent" in texte
+    assert "Unregister-ScheduledTask -TaskName VForgeAgent" in texte
 
 
 def test_sysprep_attendu_jusqu_a_la_fin():

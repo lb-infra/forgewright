@@ -29,7 +29,9 @@ ISO_VIRTIO = f"virtio-win-{VERSION_VIRTIO}.iso"
 URL_VIRTIO = ("https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/"
               f"virtio-win-{VERSION_VIRTIO}-1/{ISO_VIRTIO}")
 EMPREINTE_VIRTIO = "303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d"
-LECTEURS = "CDEFGHIJ"  # lettre des CD dans l'environnement d'installation : inconnue d'avance
+LECTEURS = "CDEFGHIJ"
+PILOTES_VIRTIO = ("vioscsi", "NetKVM", "vioserial")  # lettre des CD dans l'environnement d'installation : inconnue d'avance
+TOUCHES_DEMARRAGE = 10  # une par seconde
 MEMOIRE_VM = 4096  # Mo, pendant la construction
 MARGE_MEMOIRE = 256  # Mo pour QEMU lui-même (4,4 Go libres suffisent : construction réussie à 14h38)
 MARGE_STOCKAGE = 1024**3  # 1 Go laissé libre sur le stockage « local » après l'envoi de l'ISO
@@ -48,10 +50,11 @@ def id_modele(nom: str) -> int:
 
 
 def pilotes_virtio(poste_client: bool) -> str:
-    """Composant PnpCustomizationsWinPE : pilotes disque (vioscsi) et réseau (NetKVM) de virtio-win.
+    """Composant PnpCustomizationsWinPE : pilotes disque (vioscsi), réseau (NetKVM) et port série virtio
+    (vioserial, canal de l'agent invité) de virtio-win, intégrés à Windows dès l'installation.
     Un chemin absent est ignoré par l'installation : on liste toutes les lettres possibles."""
     dossier = "w11" if poste_client else "2k25"
-    chemins = [f"{lettre}:\\{pilote}\\{dossier}\\amd64" for lettre in LECTEURS for pilote in ("vioscsi", "NetKVM")]
+    chemins = [f"{lettre}:\\{pilote}\\{dossier}\\amd64" for lettre in LECTEURS for pilote in PILOTES_VIRTIO]
     lignes = "".join(
         f'        <PathAndCredentials wcm:action="add" wcm:keyValue="{n}"><Path>{c}</Path></PathAndCredentials>\n'
         for n, c in enumerate(chemins, 1))
@@ -217,8 +220,10 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
             "net0": "virtio,bridge=vmbr0", "agent": "enabled=1",
             "description": f"VForge : {nom}, agent invite QEMU, SSH par cle, sysprep"}))
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
-        # « Appuyez sur une touche pour démarrer à partir du CD » : quelques secondes seulement
-        for _ in range(25):
+        # « Appuyez sur une touche pour démarrer à partir du CD » : affiché quelques secondes après le démarrage.
+        # Fenêtre courte : des touches envoyées trop longtemps arrivent dans l'assistant d'installation déjà
+        # affiché (l'ISO est alors en cache) et y ouvrent le lien « Support », ce qui bloque tout (constaté).
+        for _ in range(TOUCHES_DEMARRAGE):
             appuyer(px, noeud, vmid, "spc")
             time.sleep(1)
         _capturer(hote, vmid, captures, "01-demarrage")
