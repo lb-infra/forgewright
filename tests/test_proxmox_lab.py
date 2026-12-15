@@ -175,3 +175,26 @@ def test_lanceur_de_roles_sans_mot_de_passe_en_clair_qui_reste():
     assert pl.LANCEUR_ROLES.read_bytes().startswith(b"\xef\xbb\xbf")
     assert 'Properties.Remove("mdp_compte")' in texte and "Unregister-ScheduledTask" in texte
     assert texte.count("Remove-Item $fichier") >= 2   # paramètres effacés après lecture, et en cas d'échec
+
+
+def test_controles_des_roles_windows_et_de_la_jonction(monkeypatch):
+    # accolades de PowerShell conservées (str.format les prenait pour des champs : KeyError constatée)
+    from vforge import proxmox as pxm
+
+    _, plan = _plan_ad()
+    ids = {vm.nom: 11100 + i for i, vm in enumerate(plan.vms, start=1)}
+    lances = []
+    monkeypatch.setattr(pxm, "executer", lambda px, n, v, commande, delai=600: lances.append((v, commande)) or (0, "", ""))
+
+    class Px:
+        def noeud(self):
+            return "n"
+
+    resultats = pl.verifier_services(Px(), plan, ids, afficher=lambda _: None)
+    tests = {(r["source"], r["test"]) for r in resultats}
+    assert ("SRV-DC01", "domaine AD pve-ad.internal répond") in tests
+    assert ("SRV-DC01", "DHCP : étendue(s) active(s)") in tests
+    assert ("SRV-LIN", "membre du domaine pve-ad.internal") in tests
+    dhcp = next(c for v, c in lances if "Get-DhcpServerv4Scope" in c[-1])
+    assert dhcp[0].endswith("powershell.exe") and "{ exit 1 }" in dhcp[-1]
+    assert any(c[0] == "bash" and "realm list" in c[-1] and "pve-ad.internal" in c[-1] for _, c in lances)
