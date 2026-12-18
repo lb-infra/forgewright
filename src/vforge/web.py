@@ -93,7 +93,7 @@ class Interface:
         topo, erreurs = charger(fichier)
         if erreurs:
             raise ValueError("; ".join(erreurs))
-        construits = {m.nom for m in modeles.CATALOGUE.values() if modeles.versions(self.params, m)}
+        construits = {m.nom for m in modeles.CATALOGUE.values() if modeles.disponible(self.params, m)}
         return topo, plans.planifier(topo, construits), fichier
 
     def journaux(self, nom: str) -> list[Path]:

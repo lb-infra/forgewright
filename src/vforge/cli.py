@@ -350,11 +350,13 @@ def modele_liste() -> None:
         typer.secho(f"{modele.nom} - {modele.description}", bold=True)
         for reglage in modele.reglages:
             typer.echo(f"  réglage : {reglage}")
-        construites = modeles.versions(params, modele)
-        for dossier in construites:
-            typer.echo(f"  version {dossier.name}")
-        if not construites:
-            typer.echo("  aucune version construite")
+        from vforge import paquets
+        etat = paquets.etat(params, modele)
+        typer.echo(f"  état : {etat['etat']}")
+        for dossier in etat["pretes"]:
+            typer.echo(f"  version {dossier.name} prête ({paquets.taille(dossier) / 1024**3:.1f} Go)")
+        for dossier in etat["paquets"]:
+            typer.echo(f"  version {dossier.name} compressée ({paquets.taille(dossier) / 1024**3:.1f} Go)")
 
 
 @modele_app.command("construire")
@@ -403,6 +405,99 @@ def modele_nettoyer(
     else:
         typer.echo(f"Total récupérable : {total / 1024**3:.1f} Go. "
                    "Aperçu seulement : relancer avec --appliquer pour supprimer.")
+
+
+@modele_app.command("empaqueter")
+def modele_empaqueter(
+    nom: str = typer.Argument(None, help="Nom du modèle (tous les modèles prêts si rien n'est indiqué)"),
+) -> None:
+    """Crée le paquet compressé (VMDK streamOptimized et fiche) de la dernière version prête d'un modèle."""
+    from vforge import paquets
+
+    params, journal = _contexte()
+    try:
+        choisis = [modeles.obtenir(nom)] if nom else [m for m in modeles.CATALOGUE.values()
+                                                     if modeles.versions(params, m)]
+        for modele in choisis:
+            paquets.empaqueter(params, journal, modele, afficher=typer.echo)
+            paquets.nettoyer_anciens(params, journal, modele, afficher=typer.echo)
+    except (modeles.ErreurModele, paquets.ErreurPaquet) as exc:
+        _erreur(exc)
+    typer.secho("Paquets à jour.", fg=typer.colors.GREEN)
+
+
+@modele_app.command("fiche")
+def modele_fiche(nom: str = typer.Argument(..., help="Nom du modèle, par exemple win11")) -> None:
+    """Fiche du modèle compressé : système, construction, réglages imposés, logiciels, disque, licence."""
+    from vforge import paquets
+
+    params, _ = _contexte()
+    try:
+        modele = modeles.obtenir(nom)
+    except modeles.ErreurModele as exc:
+        _erreur(exc)
+    disponibles = paquets.paquets(params, modele)
+    if not disponibles:
+        _erreur(f"Pas de paquet pour {nom} : vforge modele empaqueter {nom}")
+    f = paquets.lire_fiche(disponibles[-1])
+    disque = f["disque"]
+    typer.secho(f"{f['modele']} - {f['description']}", bold=True)
+    lignes = [
+        ("Version", f"{f['version']} (construite le {f['construit_le'].replace('T', ' à ')}, "
+                    f"en {f['duree_construction_minutes']} min)"),
+        ("ISO d'origine", f"{f['iso']}"),
+        ("Compte", f["compte"]),
+        ("Matériel", f"{f['materiel']['memoire_mo']} Mo, {f['materiel']['processeurs']} vCPU, "
+                     f"micrologiciel {f['materiel']['micrologiciel']}"),
+        ("Disque", f"{disque['taille_paquet'] / 1024**3:.1f} Go compressé, {disque['taille_decompresse'] / 1024**3:.1f} "
+                   f"Go décompressé ({1 - disque['taille_paquet'] / max(1, disque['taille_decompresse']):.0%} en moins)"),
+        ("Empreinte SHA-256", disque["sha256"]),
+        ("Licence", f["licence"]),
+        ("Compressé le", f["empaquete_le"].replace("T", " à ")),
+    ]
+    for libelle, valeur in lignes:
+        typer.echo(f"  {libelle:<18}: {valeur}")
+    typer.echo("  Réglages imposés :")
+    for reglage in f["reglages_imposes"]:
+        typer.echo(f"    - {reglage}")
+    typer.echo("  Logiciels inclus :")
+    for logiciel in f["logiciels_inclus"]:
+        typer.echo(f"    - {logiciel}")
+
+
+@modele_app.command("compresser")
+def modele_compresser(
+    jours: int = typer.Option(0, "--jours", help="Seulement les modèles inutilisés depuis ce nombre de jours"),
+    appliquer: bool = typer.Option(False, "--appliquer", help="Supprimer vraiment la forme prête (sinon aperçu)"),
+) -> None:
+    """Repasse à l'état compressé les modèles qui ont leur paquet et qu'aucun lab n'utilise (place libérée)."""
+    from vforge import paquets
+
+    params, journal = _contexte()
+    total = paquets.compresser(params, journal, jours=jours, appliquer=appliquer, afficher=typer.echo)
+    if not total:
+        typer.secho("Rien à compresser (modèles utilisés par des labs, ou sans paquet : vforge modele empaqueter).",
+                    fg=typer.colors.GREEN)
+    elif appliquer:
+        typer.secho(f"{total / 1024**3:.1f} Go libérés. Les modèles seront décompressés au prochain déploiement.",
+                    fg=typer.colors.GREEN)
+    else:
+        typer.echo(f"Total récupérable : {total / 1024**3:.1f} Go. Aperçu seulement : relancer avec --appliquer.")
+
+
+@modele_app.command("decompresser")
+def modele_decompresser(nom: str = typer.Argument(..., help="Nom du modèle, par exemple win11")) -> None:
+    """Remet un modèle compressé à l'état prêt (fait automatiquement au déploiement d'un lab)."""
+    from vforge import paquets
+
+    params, journal = _contexte()
+    try:
+        version = paquets.version_prete(params, journal, modeles.obtenir(nom), afficher=typer.echo)
+    except (modeles.ErreurModele, paquets.ErreurPaquet) as exc:
+        _erreur(exc)
+    if version is None:
+        _erreur(f"Ni version prête ni paquet pour {nom} : vforge modele preparer {nom}")
+    typer.secho(f"Modèle {nom} prêt : {version}", fg=typer.colors.GREEN)
 
 
 @modele_app.command("tester")
@@ -585,7 +680,7 @@ def _plan_valide(fichier: Path, params):
         for erreur in erreurs:
             typer.echo(f"  - {erreur}")
         raise typer.Exit(code=1)
-    construits = {m.nom for m in modeles.CATALOGUE.values() if modeles.versions(params, m)}
+    construits = {m.nom for m in modeles.CATALOGUE.values() if modeles.disponible(params, m)}
     return topo, plans.planifier(topo, construits)
 
 

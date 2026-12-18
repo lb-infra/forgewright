@@ -486,7 +486,7 @@ def a_nettoyer(params: Parametres, windows: bool = False) -> list[dict]:
       les ISO Windows ne sont proposés qu'avec windows=True, car il faudrait les refournir pour reconstruire ;
     - anciennes versions d'un même ISO et archives déjà décompressées (.bz2).
     """
-    from vforge.modeles import CATALOGUE, _cle_version, versions
+    from vforge.modeles import CATALOGUE, _cle_version, disponible
 
     elements = []
     for nom in RESTES_PACKER:
@@ -503,7 +503,7 @@ def a_nettoyer(params: Parametres, windows: bool = False) -> list[dict]:
     for iso, modeles in sorted(usages.items()):
         noms = ", ".join(m.nom for m, _ in modeles)
         actuels = [m for m, recent in modeles if recent]
-        non_construits = [m.nom for m in actuels if not versions(params, m)]
+        non_construits = [m.nom for m in actuels if not disponible(params, m)]
         if not actuels:
             raison, supprimable = f"ancienne version de l'ISO ({noms})", True
         elif non_construits:
