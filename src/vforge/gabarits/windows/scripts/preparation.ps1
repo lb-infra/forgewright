@@ -305,9 +305,14 @@ Signaler "echec: sysprep a refuse de sceller ($premiere) - dernier refus : $glob
 $specialize = '<settings pass="specialize">' + $deploiementClient +
     '<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>*</ComputerName></component></settings>'
 Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value $scellement.Replace("__OOBE_CLIENT__", $oobeClient).Replace("__SPECIALIZE_CLIENT__", $specialize).Replace("__CLIENT__", "$env:VFORGE_CLIENT")
-if ($hyperviseur -eq "proxmox") {
-    # Disque fin (LVM-thin) : rendre au stockage les blocs libérés pendant la construction.
-    Write-Output "==> Libération des blocs inutilisés du disque (TRIM)"
-    Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
-}
+Write-Output "==> Allègement du système (modèle plus petit, clones plus légers)"
+# Nettoyage du magasin de composants : à faire sur le système en marche avant sysprep (DISM ne réduit pas une
+# image déjà généralisée). /ResetBase rend définitives les mises à jour installées : sans objet pour un modèle.
+Dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet
+Write-Output "    magasin de composants nettoyé (code $LASTEXITCODE)"
+# Compact OS : fichiers système compressés (procédé Microsoft pour les appareils à petit stockage).
+compact.exe /CompactOS:always | Select-Object -Last 2 | ForEach-Object { Write-Output "    $_" }
+# Disque fin (VMDK extensible, LVM-thin de Proxmox) : rendre les blocs libérés, que le compactage récupère ensuite.
+Write-Output "==> Libération des blocs inutilisés du disque (TRIM)"
+Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
 Write-Output "==> Préparation terminée"

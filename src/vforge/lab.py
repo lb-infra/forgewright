@@ -28,6 +28,13 @@ from vforge.plan import Plan, VMPlanifiee, flux_autorise
 from vforge.vmware import ErreurVMware, VMware
 
 DELAI_PRET = 1800  # secondes accordées à chaque machine pour son premier démarrage
+# Sobriété : pas de fichier .vmem de la taille de la RAM à côté de chaque VM allumée (sous Windows, VMware
+# s'appuie alors sur le fichier d'échange du système, qui ne grossit pas avec le nombre de VM).
+REGLAGES_SOBRIETE = {"mainMem.useNamedFile": "FALSE"}
+# Place à garder libre pour déployer : croissance d'un clone lié pendant ses premiers démarrages et ses rôles
+# (Windows : mises à jour du magasin de composants, journaux), plus une marge pour le système.
+PLACE_PAR_VM = 3 * 1024**3
+MARGE_DISQUE = 5 * 1024**3
 
 
 class ErreurLab(Exception):
@@ -91,7 +98,8 @@ def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") ->
     La première carte garde le modèle de carte du clone (e1000e pour Windows) ; les
     suivantes, ajoutées pour le pare-feu, sont en vmxnet3.
     """
-    reglages = {"displayName": vm.nom, "memsize": str(vm.memoire), "numvcpus": str(vm.processeurs)}
+    reglages = {"displayName": vm.nom, "memsize": str(vm.memoire), "numvcpus": str(vm.processeurs),
+                **REGLAGES_SOBRIETE}
     if "proxmox" in vm.services:
         # Virtualisation imbriquée : VT-x/EPT exposés à la VM (impossible si Hyper-V tourne sur l'hôte).
         reglages["vhv.enable"] = "TRUE"
@@ -225,6 +233,9 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         en_marche = {str(v).lower() for v in vmware.en_marche()}
     except ErreurVMware:
         en_marche = set()
+    a_creer = [vm for vm in plan.vms if vm.modele in CATALOGUE and not (
+        etat["machines"].get(vm.nom) and Path(etat["machines"][vm.nom]["vmx"]).exists())]
+    verifier_place(params, len(a_creer))
     for vm in plan.vms:
         if vm.modele not in CATALOGUE:
             afficher(f"  - {vm.nom} : modèle {vm.modele} pas encore disponible, machine ignorée")
@@ -357,6 +368,123 @@ def diagnostic(params: Parametres, lab: str, nom: str, maitre: str, vmware: VMwa
             fichiers.append(dossier / cible)
             afficher(f"  {dossier / cible}")
     return fichiers
+
+
+# --- Sobriété : place disque, arrêt et démarrage des labs ---------------------------------------------
+
+def verifier_place(params: Parametres, nouvelles: int) -> None:
+    """Refuse de cloner si le disque risque de se remplir pendant le déploiement (VM bloquées, disque saturé)."""
+    if not nouvelles:
+        return
+    params.labs.mkdir(parents=True, exist_ok=True)
+    libre = shutil.disk_usage(params.labs).free
+    besoin = nouvelles * PLACE_PAR_VM + MARGE_DISQUE
+    if libre < besoin:
+        raise ErreurLab(f"Espace disque insuffisant pour {nouvelles} nouvelle(s) machine(s) : {besoin / 1024**3:.0f} Go "
+                        f"conseillés, {libre / 1024**3:.1f} Go libres. Voir ce qui occupe la place et en libérer : "
+                        "vforge espace")
+
+
+def suspendue(vmx: Path) -> bool:
+    """VM suspendue : sa mémoire est sur le disque (.vmss, souvent un .vmem de la taille de sa RAM)."""
+    return any(vmx.parent.glob("*.vmss"))
+
+
+def _famille(machine: dict) -> int:
+    """Ordre d'arrêt : postes, puis serveurs, puis annuaire, puis pare-feu (l'inverse pour le démarrage)."""
+    modele = CATALOGUE.get(machine.get("modele", ""))
+    if modele and modele.systeme == "opnsense":
+        return 3
+    if any(r.startswith("ad-") or r == "samba-ad" for r in machine.get("roles", [])):
+        return 2
+    if machine.get("modele") == "win11":
+        return 0
+    return 1
+
+
+def groupes_arret(etat: dict) -> list[list[str]]:
+    groupes: dict[int, list[str]] = {}
+    for nom, machine in etat["machines"].items():
+        groupes.setdefault(_famille(machine), []).append(nom)
+    return [sorted(groupes[f]) for f in sorted(groupes)]
+
+
+def _arreter_vm(vmware: VMware, vmx: Path) -> str:
+    """Arrêt propre (le système s'éteint lui-même) ; arrêt forcé si les outils de la VM ne répondent pas."""
+    try:
+        vmware.arreter(vmx)
+        return "arrêtée"
+    except ErreurVMware:
+        if vmx not in set(vmware.en_marche()):
+            return "arrêtée"
+        vmware.arreter(vmx, force=True)
+        return "arrêt forcé (pas de réponse à l'arrêt propre)"
+
+
+def arreter(params: Parametres, lab: str, vmware: VMware | None = None, afficher=print) -> int:
+    """Éteint proprement les machines d'un lab, sans suspension : plus rien ne tourne ni n'occupe la mémoire
+    du PC, et aucun fichier de mémoire ne reste sur le disque. Renvoie le nombre de machines arrêtées."""
+    vmware = vmware or VMware()
+    etat = lire_etat(params, lab)
+    if etat.get("hyperviseur") == "proxmox":
+        raise ErreurLab(f"Le lab {lab} tourne dans Proxmox : vforge proxmox arreter {etat.get('hote', '<lab hôte>')} "
+                        f"{etat.get('fichier', '<topologie>')}")
+    if not etat["machines"]:
+        raise ErreurLab(f"Le lab {lab} n'est pas déployé.")
+    from concurrent.futures import ThreadPoolExecutor
+
+    nombre = 0
+    for groupe in groupes_arret(etat):
+        allumees = {str(v).lower() for v in vmware.en_marche()}
+        a_arreter = []
+        for nom in groupe:
+            vmx = Path(etat["machines"][nom]["vmx"])
+            if not vmx.exists():
+                continue
+            if str(vmx).lower() in allumees:
+                a_arreter.append((nom, vmx))
+            elif suspendue(vmx):
+                # Reprise puis arrêt propre : jeter la suspension reviendrait à débrancher la machine.
+                afficher(f"  {nom} : suspendue, reprise pour l'éteindre proprement")
+                vmware.demarrer(vmx)
+                a_arreter.append((nom, vmx))
+        if not a_arreter:
+            continue
+        with ThreadPoolExecutor(max_workers=len(a_arreter)) as groupe_taches:
+            for (nom, _), resultat in zip(a_arreter, groupe_taches.map(lambda e: _arreter_vm(vmware, e[1]), a_arreter)):
+                afficher(f"  {nom} : {resultat}")
+                nombre += 1
+    for machine in etat["machines"].values():  # machines d'avant ce réglage : appliqué maintenant qu'elles sont éteintes
+        vmx = Path(machine["vmx"])
+        if vmx.exists() and _valeur_vmx(vmx, "mainMem.useNamedFile").upper() != "FALSE":
+            regler_vmx(vmx, REGLAGES_SOBRIETE)
+    return nombre
+
+
+def demarrer(params: Parametres, lab: str, vmware: VMware | None = None, afficher=print) -> int:
+    """Rallume les machines d'un lab déployé : pare-feu d'abord, puis annuaire, serveurs et postes."""
+    vmware = vmware or VMware()
+    etat = lire_etat(params, lab)
+    if etat.get("hyperviseur") == "proxmox":
+        raise ErreurLab(f"Le lab {lab} tourne dans Proxmox : vforge proxmox demarrer {etat.get('hote', '<lab hôte>')} "
+                        f"{etat.get('fichier', '<topologie>')}")
+    if not etat["machines"]:
+        raise ErreurLab(f"Le lab {lab} n'est pas déployé.")
+    allumees = {str(v).lower() for v in vmware.en_marche()}
+    nombre = 0
+    for groupe in reversed(groupes_arret(etat)):
+        for nom in groupe:
+            vmx = Path(etat["machines"][nom]["vmx"])
+            if not vmx.exists() or str(vmx).lower() in allumees:
+                continue
+            vmware.demarrer(vmx)
+            afficher(f"  {nom} : démarrée")
+            nombre += 1
+    return nombre
+
+
+def labs_deployes(params: Parametres) -> list[str]:
+    return sorted(p.parent.name for p in params.labs.glob("*/etat.json")) if params.labs.exists() else []
 
 
 # --- Instantanés du lab -----------------------------------------------------------------------------

@@ -291,6 +291,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     (sortie / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
     journal.info("Modèle %s : version %s construite en %.0f min dans %s", modele.nom, version,
                  duree.total_seconds() / 60, sortie)
+    # Sobriété : les versions précédentes qu'aucun clone n'utilise partent tout de suite (7 à 20 Go chacune).
+    afficher("Nettoyage des anciennes versions du modèle :")
+    nettoyer(params, journal, modele, appliquer=True, afficher=afficher)
     return sortie
 
 

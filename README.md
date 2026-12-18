@@ -44,6 +44,7 @@ python -m vforge lab plan exemples/tp-ad-glpi.yml   # montre ce qu'un lab va cr�
 python -m vforge lab deployer exemples/essai-reseau.yml  # crée les machines manquantes, attend qu'elles soient prêtes
 python -m vforge lab etat essai-reseau              # machines, adresses prévues et vues, état
 python -m vforge lab verifier exemples/essai-pare-feu.yml  # pings depuis chaque machine, comparés à la politique de filtrage
+python -m vforge lab acces exemples/essai-web.yml   # ouvrir depuis le PC les services publiés en HTTPS
 python -m vforge lab detruire essai-reseau          # supprime les machines du lab (après confirmation)
 python -m vforge modele nettoyer debian13            # aperçu des anciennes versions inutilisées (--appliquer)
 python -m vforge essais nettoyer                     # éteint et supprime les clones d'essai restants

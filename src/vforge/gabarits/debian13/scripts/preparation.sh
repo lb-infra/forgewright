@@ -137,6 +137,8 @@ rm -rf /var/log/installer /tmp/* /var/tmp/*
 find /var/log -type f -exec truncate -s 0 {} +
 rm -f /root/.bash_history /home/vforge/.bash_history
 rm -f "$0"
+# Blocs libérés rendus au disque virtuel extensible : le compactage du disque les récupère ensuite.
+fstrim -av || true
 sync
 shutdown -P now
 EOF

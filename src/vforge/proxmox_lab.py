@@ -214,7 +214,9 @@ def _cloner(px, noeud, modele: int, vmid: int, nom: str, vm: VMPlanifiee, reglag
     px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{modele}/clone",
                                         {"newid": vmid, "name": nom, "full": 0}))
     px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/config",
-               {"memory": vm.memoire, "cores": vm.processeurs, "onboot": 1, **reglages})
+               # onboot 0 (sobriété) : les VM d'un lab ne se rallument pas seules au démarrage de l'hôte ;
+               # on les lance quand le TP commence (vforge proxmox demarrer).
+               {"memory": vm.memoire, "cores": vm.processeurs, "onboot": 0, **reglages})
 
 
 def _demarrer(px, noeud, vmid: int, memoire: int = 0) -> None:
@@ -406,6 +408,50 @@ def verifier(px: pxm.Proxmox, plan: Plan, ids: dict[str, int], afficher=print) -
             tester(vm, f"{autre.nom} ({autre.cartes[0].zone}, {adresse})", adresse,
                    (vm.nom, autre.nom) in autorises)
     return resultats
+
+
+def _ordre(plan: Plan) -> list[VMPlanifiee]:
+    """Ordre de démarrage : pare-feu, annuaire, serveurs, postes (l'inverse pour l'arrêt)."""
+    def rang(vm: VMPlanifiee) -> int:
+        if vm.modele == "opnsense":
+            return 0
+        if "ad-foret" in vm.roles:
+            return 1
+        return 3 if vm.modele == "win11" else 2
+    return sorted(plan.vms, key=rang)
+
+
+def arreter(px: pxm.Proxmox, plan: Plan, site: int, afficher=print, delai: int = 180) -> int:
+    """Arrêt propre des VM du lab (signal ACPI ou agent invité), forcé après le délai. Renvoie le nombre arrêté."""
+    noeud = px.noeud()
+    ids = identifiants(plan, site)
+    presentes = px.machines(noeud)
+    nombre = 0
+    for vm in reversed(_ordre(plan)):
+        vmid = ids[vm.nom]
+        if presentes.get(vmid, {}).get("status") != "running":
+            continue
+        px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/shutdown",
+                                            {"timeout": delai, "forceStop": 1}), delai=delai + 60)
+        afficher(f"  {vm.nom} ({vmid}) : arrêtée")
+        nombre += 1
+    return nombre
+
+
+def demarrer(px: pxm.Proxmox, plan: Plan, site: int, afficher=print) -> int:
+    """Rallume les VM du lab dans l'ordre, après vérification de la mémoire libre de l'hôte pour chacune."""
+    noeud = px.noeud()
+    ids = identifiants(plan, site)
+    presentes = px.machines(noeud)
+    nombre = 0
+    for vm in _ordre(plan):
+        vmid = ids[vm.nom]
+        if vmid not in presentes or presentes[vmid].get("status") == "running":
+            continue
+        _demarrer(px, noeud, vmid, vm.memoire)
+        afficher(f"  {vm.nom} ({vmid}) : démarrée")
+        nombre += 1
+    return nombre
 
 
 def detruire(px: pxm.Proxmox, plan: Plan, site: int, afficher=print) -> int:
