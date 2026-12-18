@@ -555,7 +555,7 @@ def _suivi(params, nom: str):
     return afficher
 
 
-def _ranger_bibliotheque(params) -> None:
+def _ranger_bibliotheque(params) -> dict | None:
     """Range les VM des labs dans la bibliothèque de Workstation (dossier VForge, un sous-dossier par lab).
     Ne fait jamais échouer la commande : c'est un confort d'affichage."""
     from vforge import bibliotheque
@@ -564,15 +564,16 @@ def _ranger_bibliotheque(params) -> None:
         bilan = bibliotheque.synchroniser(bibliotheque.labs_existants(params), params.labs)
     except OSError as exc:
         typer.secho(f"Bibliothèque de Workstation non mise à jour : {exc}", fg=typer.colors.YELLOW)
-        return
+        return None
     if bilan["reporte"]:
         typer.echo("Bibliothèque de Workstation : à mettre à jour Workstation fermé "
                    "(fermer Workstation puis : vforge lab bibliotheque).")
-        return
+        return bilan
     changements = [f"+ {n}" for n in bilan["ajoutees"]] + [f"> {n}" for n in bilan["deplacees"]] \
         + [f"- {n}" for n in bilan["retirees"]]
     if changements:
         typer.echo("Bibliothèque de Workstation (dossier VForge) : " + ", ".join(changements))
+    return bilan
 
 
 def _plan_valide(fichier: Path, params):
@@ -1004,8 +1005,15 @@ def lab_demarrer(lab: str = typer.Argument(..., help="Nom du lab, par exemple tp
 def lab_bibliotheque() -> None:
     """Range les VM des labs dans la bibliothèque de VMware Workstation (à lancer Workstation fermé)."""
     params, _ = _contexte()
-    _ranger_bibliotheque(params)
-    typer.echo("Bibliothèque à jour : dossier VForge, un sous-dossier par lab, au prochain lancement de Workstation.")
+    bilan = _ranger_bibliotheque(params)
+    if bilan is None:
+        raise typer.Exit(code=1)
+    if bilan["reporte"]:
+        _erreur("VMware Workstation est encore ouvert (processus vmware.exe) : le fermer, vérifier dans le "
+                "Gestionnaire des tâches qu'il n'y reste plus, puis relancer. Les VM allumées peuvent continuer "
+                "à tourner en arrière-plan.")
+    typer.secho("Bibliothèque à jour : dossier VForge, un sous-dossier par lab, visible au prochain lancement de "
+                "Workstation.", fg=typer.colors.GREEN)
 
 
 @lab_app.command("detruire")

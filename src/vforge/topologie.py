@@ -16,6 +16,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 NOM_MACHINE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+# Nom de lab : sert de nom de dossier (Windows et Linux) et de préfixe des VM Proxmox, qui exige des minuscules.
+NOM_LAB = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
 NOM_DOMAINE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 PASSERELLE = 254
 
@@ -101,6 +103,11 @@ def valider(topo: Topologie) -> list[str]:
     """Applique les règles métier et renvoie la liste des erreurs (vide si tout va bien)."""
     erreurs: list[str] = []
     machines = {m.nom.upper(): m for m in topo.machines}
+
+    # Règle 0 : nom de lab portable
+    if not NOM_LAB.match(topo.lab):
+        erreurs.append(f"lab « {topo.lab} » : nom invalide (40 caractères maximum, minuscules, chiffres et tirets, "
+                       "sans tiret au début ni à la fin), car il sert de nom de dossier sous Windows comme sous Linux.")
 
     # Règle 1 : noms de machine valides et uniques
     vus: set[str] = set()
