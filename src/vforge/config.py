@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-SOUS_DOSSIERS = ("depot/iso", "depot/paquets", "modeles", "labs", "coffre", "journaux")
+SOUS_DOSSIERS = ("depot/iso", "depot/paquets", "modeles", "paquets", "labs", "coffre", "journaux")
 
 
 def racine_par_defaut() -> Path:
@@ -39,6 +39,11 @@ class Parametres:
     @property
     def modeles(self) -> Path:
         return self.racine / "modeles"
+
+    @property
+    def modeles_compresses(self) -> Path:
+        """Modèles compressés (VMDK streamOptimized et fiche), décompressés à la demande."""
+        return self.racine / "paquets"
 
     @property
     def labs(self) -> Path:

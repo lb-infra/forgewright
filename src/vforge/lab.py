@@ -23,7 +23,7 @@ from pathlib import Path
 
 from vforge.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
 from vforge.config import Parametres
-from vforge.modeles import CATALOGUE, versions
+from vforge.modeles import CATALOGUE
 from vforge.plan import Plan, VMPlanifiee, flux_autorise
 from vforge.vmware import ErreurVMware, VMware
 
@@ -252,9 +252,15 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
                 vmware.demarrer(Path(deja["vmx"]))
                 afficher(f"  = {vm.nom} : déjà déployée, rallumée")
             continue
-        construites = versions(params, CATALOGUE[vm.modele])
-        if not construites:
+        from vforge import paquets
+        try:
+            version = paquets.version_prete(params, journal, CATALOGUE[vm.modele], afficher=afficher)
+        except paquets.ErreurPaquet as exc:
+            raise ErreurLab(str(exc)) from None
+        if version is None:
             raise ErreurLab(f"Modèle {vm.modele} pas encore construit : vforge modele preparer {vm.modele}")
+        paquets.noter_utilisation(version)
+        construites = [version]
         modele_vmx = construites[-1] / f"{vm.modele}.vmx"
         clone_vmx = dossier_lab(params, plan.lab) / vm.nom / f"{vm.nom}.vmx"
         if clone_vmx.parent.exists():  # reste d'un déploiement interrompu

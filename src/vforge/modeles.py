@@ -209,6 +209,12 @@ def versions(params: Parametres, modele: Modele) -> list[Path]:
     return sorted(p for p in dossier.iterdir() if (p / "modele.json").exists())
 
 
+def disponible(params: Parametres, modele: Modele) -> bool:
+    """Modèle utilisable pour un lab : version prête, ou paquet compressé décompressé au déploiement."""
+    from vforge import paquets
+    return bool(versions(params, modele) or paquets.paquets(params, modele))
+
+
 def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
                afficher=print) -> Path:
     """Construit une nouvelle version du modèle avec le constructeur VForge et renvoie son dossier."""
@@ -294,6 +300,15 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     # Sobriété : les versions précédentes qu'aucun clone n'utilise partent tout de suite (7 à 20 Go chacune).
     afficher("Nettoyage des anciennes versions du modèle :")
     nettoyer(params, journal, modele, appliquer=True, afficher=afficher)
+    # Paquet compressé de la nouvelle version : la forme prête pourra être supprimée quand elle ne servira plus,
+    # et recréée en quelques minutes au lieu d'une reconstruction. Un échec ici n'annule pas la construction.
+    from vforge import paquets
+    afficher("Paquet compressé du modèle :")
+    try:
+        paquets.empaqueter(params, journal, modele, sortie, afficher=afficher)
+        paquets.nettoyer_anciens(params, journal, modele, afficher=afficher)
+    except (paquets.ErreurPaquet, OSError) as exc:
+        afficher(f"  paquet non créé ({exc}) : à refaire plus tard avec « vforge modele empaqueter {modele.nom} »")
     return sortie
 
 
