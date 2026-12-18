@@ -10,6 +10,7 @@ from vforge.modeles import CATALOGUE
 from vforge.topologie import charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
+VERIFIER_PLACE = lab.verifier_place  # gardée avant que la fixture place_suffisante ne la remplace
 
 
 class FausseVMware:
@@ -49,6 +50,12 @@ class FausseVMware:
 
     def copier_depuis_invite(self, *a):
         return False
+
+
+@pytest.fixture(autouse=True)
+def place_suffisante(monkeypatch):
+    """Les tests ne dépendent pas de la place libre du PC qui les lance (voir test_place_verifiee_avant_clonage)."""
+    monkeypatch.setattr(lab, "verifier_place", lambda params, nouvelles: None)
 
 
 @pytest.fixture(autouse=True)
@@ -355,3 +362,79 @@ def test_verification_des_flux_de_service(params, tmp_path):
     assert all(r["attendu"] == r["obtenu"] for r in flux)
     assert "3306" in essais and "636" in essais and "49152-65535" not in essais
     assert essais.count("9389") == 1 and essais.count("22") == 1  # un témoin par couple : DC (ADWS), base (SSH)
+
+
+class VMwareArret(FausseVMware):
+    """Ajoute l'arrêt : l'ordre des arrêts est noté, une machine peut ignorer l'arrêt propre."""
+    def __init__(self, sourde=()):
+        super().__init__()
+        self.arrets, self.sourdes = [], set(sourde)
+
+    def arreter(self, vmx, force=False):
+        from vforge.vmware import ErreurVMware
+        if vmx.parent.name in self.sourdes and not force:
+            raise ErreurVMware("vmrun stop : délai dépassé")
+        self.arrets.append((vmx.parent.name, force))
+        self.demarrees.remove(vmx)
+
+
+def _lab_deploye(params, monkeypatch, vmware):
+    monkeypatch.setattr(lab.time, "sleep", lambda _: None)
+    topo, _ = charger(EXEMPLE)
+    p = plan.planifier(topo)
+    monkeypatch.setattr("vforge.roles.appliquer", lambda *a, **k: None)
+    etat = lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=True,
+                        vmware=vmware, afficher=lambda _: None)
+    etat["machines"]["SRV-DC01"]["roles"] = ["ad-foret", "dns", "dhcp"]
+    lab.ecrire_etat(params, etat)
+    return etat
+
+
+def test_clones_sans_fichier_memoire(params, monkeypatch):
+    etat = _lab_deploye(params, monkeypatch, FausseVMware())
+    for machine in etat["machines"].values():
+        assert 'mainMem.useNamedFile = "FALSE"' in Path(machine["vmx"]).read_text(encoding="utf-8")
+
+
+def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch):
+    vmware = VMwareArret(sourde={"SRV-GLPI"})
+    etat = _lab_deploye(params, monkeypatch, vmware)
+    # Une machine d'avant le réglage (sans mainMem.useNamedFile) et une machine suspendue (.vmss).
+    ancienne = Path(etat["machines"]["SRV-RP"]["vmx"])
+    ancienne.write_text(ancienne.read_text(encoding="utf-8").replace('mainMem.useNamedFile = "FALSE"\n', ""),
+                        encoding="utf-8")
+    vmware.demarrees.remove(ancienne)
+    (ancienne.parent / "SRV-RP.vmss").write_bytes(b"suspension")
+    sortie = []
+    assert lab.arreter(params, "tp-ad-glpi", vmware=vmware, afficher=sortie.append) == 5
+    ordre = [nom for nom, _ in vmware.arrets]
+    assert ordre[0] == "CLI-W11-01" and ordre[-2:] == ["SRV-DC01", "FW-01"]
+    assert ("SRV-GLPI", True) in vmware.arrets and any("arrêt forcé" in l for l in sortie)
+    assert any("SRV-RP : suspendue" in l for l in sortie)
+    assert 'mainMem.useNamedFile = "FALSE"' in ancienne.read_text(encoding="utf-8")
+    assert not vmware.demarrees
+
+    vmware.demarrees.clear()
+    (ancienne.parent / "SRV-RP.vmss").unlink()
+    assert lab.demarrer(params, "tp-ad-glpi", vmware=vmware, afficher=lambda _: None) == 5
+    noms = [v.parent.name for v in vmware.demarrees]
+    assert noms[0] == "FW-01" and noms[1] == "SRV-DC01" and noms[-1] == "CLI-W11-01"
+    assert lab.demarrer(params, "tp-ad-glpi", vmware=vmware, afficher=lambda _: None) == 0
+
+
+def test_arret_d_un_lab_proxmox_renvoie_vers_la_bonne_commande(params):
+    lab.ecrire_etat(params, {"lab": "pve-x", "machines": {"A": {"vmid": 1}}, "hyperviseur": "proxmox",
+                             "hote": "essai-proxmox", "fichier": "pve-x.yml"})
+    with pytest.raises(lab.ErreurLab, match="vforge proxmox arreter essai-proxmox pve-x.yml"):
+        lab.arreter(params, "pve-x", vmware=FausseVMware())
+
+
+def test_place_verifiee_avant_clonage(params, monkeypatch):
+    from collections import namedtuple
+
+    Usage = namedtuple("Usage", "total used free")
+    monkeypatch.setattr(lab.shutil, "disk_usage", lambda _: Usage(100 * 1024**3, 90 * 1024**3, 10 * 1024**3))
+    VERIFIER_PLACE(params, 0)
+    VERIFIER_PLACE(params, 1)  # 3 + 5 Go conseillés, 10 libres
+    with pytest.raises(lab.ErreurLab, match="vforge espace"):
+        VERIFIER_PLACE(params, 2)  # 6 + 5 Go conseillés

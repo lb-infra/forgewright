@@ -236,3 +236,40 @@ def test_materiel_ajuste_sur_une_machine_deja_deployee(tmp_path):
     assert 'memsize = "12288"' in vmx.read_text(encoding="utf-8")
     actions.clear()
     assert not lab.ajuster_materiel(FauxVMware(), vmx, vm, True, afficher=lambda _: None) and not actions
+
+
+class PxCycle:
+    """Simule l'API : liste des VM avec leur statut, arrêts et démarrages notés dans l'ordre."""
+    def __init__(self, statuts):
+        self.statuts, self.ordre = dict(statuts), []
+
+    def noeud(self):
+        return "pve"
+
+    def machines(self, noeud):
+        return {vmid: {"vmid": vmid, "status": s} for vmid, s in self.statuts.items()}
+
+    def requete(self, methode, chemin, donnees=None):
+        vmid = int(chemin.split("/qemu/")[1].split("/")[0])
+        if chemin.endswith("status/current"):
+            return {"status": self.statuts[vmid]}
+        action = chemin.rsplit("/", 1)[1]
+        self.ordre.append((action, vmid, donnees))
+        self.statuts[vmid] = "stopped" if action == "shutdown" else "running"
+        return "UPID"
+
+    def attendre_tache(self, noeud, upid, delai=1800, afficher=None):
+        pass
+
+
+def test_arret_puis_demarrage_dans_proxmox(monkeypatch):
+    topo, plan = _plan()
+    monkeypatch.setattr(pl.pw, "verifier_memoire", lambda px, noeud, memoire: None)
+    px = PxCycle({10801: "running", 10802: "running", 10803: "stopped", 9001: "stopped"})
+    assert pl.arreter(px, plan, topo.site.id, afficher=lambda _: None) == 2
+    assert [vmid for _, vmid, _ in px.ordre] == [10802, 10801]  # pare-feu en dernier
+    assert px.ordre[0][2] == {"timeout": 180, "forceStop": 1}
+    px.ordre.clear()
+    assert pl.demarrer(px, plan, topo.site.id, afficher=lambda _: None) == 3
+    assert [vmid for _, vmid, _ in px.ordre][0] == 10801  # pare-feu en premier
+    assert 9001 not in [vmid for _, vmid, _ in px.ordre]  # jamais les modèles

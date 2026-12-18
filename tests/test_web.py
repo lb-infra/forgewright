@@ -13,9 +13,11 @@ def interface(tmp_path, monkeypatch):
     monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
     params = Parametres.charger()
     params.initialiser()
-    lab.ecrire_etat(params, {"lab": "essai<web>", "profil": "16go", "fichier": str(tmp_path / "absent.yml"),
+    # Nom piégé mais permis par Windows (« < » et « > » sont interdits dans un nom de dossier) : « & » et « ' »
+    # doivent être échappés dans la page, comme tout texte venant des fichiers.
+    lab.ecrire_etat(params, {"lab": "essai&web'", "profil": "16go", "fichier": str(tmp_path / "absent.yml"),
                              "machines": {}})
-    (params.journaux / "verification-essai<web>-20261214-2000.log").write_text("<b>ok</b>", encoding="utf-8")
+    (params.journaux / "verification-essai&web'-20261214-2000.log").write_text("<b>ok</b>", encoding="utf-8")
     app = Interface(params)
     fil = threading.Thread(target=app.serveur.serve_forever, daemon=True)
     fil.start()
@@ -46,7 +48,7 @@ def test_jeton_puis_cookie(interface):
     statut, entetes, _ = requete(interface, f"/?jeton={interface.jeton}")
     assert statut == 303 and "HttpOnly" in entetes["Set-Cookie"] and "SameSite=Strict" in entetes["Set-Cookie"]
     statut, entetes, page = requete(interface, "/", cookie=interface.session)
-    assert statut == 200 and "essai&lt;web&gt;" in page and "<web>" not in page
+    assert statut == 200 and "essai&amp;web&#x27;" in page and "essai&web'" not in page
     assert "default-src 'none'" in entetes["Content-Security-Policy"]
 
 
@@ -56,9 +58,9 @@ def test_hote_etranger_refuse(interface):
 
 
 def test_page_du_lab_et_journal_echappes(interface):
-    statut, _, page = requete(interface, "/lab/essai%3Cweb%3E", cookie=interface.session)
+    statut, _, page = requete(interface, "/lab/essai%26web%27", cookie=interface.session)
     assert statut == 200 and "Indisponible" in page and "Mot de passe maître" in page
-    statut, _, page = requete(interface, "/journal/verification-essai%3Cweb%3E-20261214-2000.log",
+    statut, _, page = requete(interface, "/journal/verification-essai%26web%27-20261214-2000.log",
                               cookie=interface.session)
     assert statut == 200 and "&lt;b&gt;ok&lt;/b&gt;" in page
     assert requete(interface, "/journal/..%2F..%2Fcoffre.log", cookie=interface.session)[0] == 400
@@ -67,14 +69,14 @@ def test_page_du_lab_et_journal_echappes(interface):
 def test_envoi_de_formulaire_controle(interface):
     origine = f"http://127.0.0.1:{interface.port}"
     # Sans origine (formulaire d'un autre site) : refusé.
-    assert requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session, corps="maitre=x")[0] == 403
+    assert requete(interface, "/lab/essai%26web%27/verifier", "POST", interface.session, corps="maitre=x")[0] == 403
     # Mot de passe maître faux (coffre absent) : refusé avant toute tâche.
-    statut, _, page = requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session,
+    statut, _, page = requete(interface, "/lab/essai%26web%27/verifier", "POST", interface.session,
                               corps="maitre=faux", origine=origine)
     assert statut == 400 and "Action impossible" in page and not interface.taches
     # Edge : « Origin: null » mais Sec-Fetch-Site same-origin -> accepté (refusé ensuite pour le mot de passe).
-    assert requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session, corps="maitre=faux",
+    assert requete(interface, "/lab/essai%26web%27/verifier", "POST", interface.session, corps="maitre=faux",
                    origine="null", site="same-origin")[0] == 400
     # Autre site : refusé.
-    assert requete(interface, "/lab/essai%3Cweb%3E/verifier", "POST", interface.session, corps="maitre=faux",
+    assert requete(interface, "/lab/essai%26web%27/verifier", "POST", interface.session, corps="maitre=faux",
                    origine="null", site="cross-site")[0] == 403

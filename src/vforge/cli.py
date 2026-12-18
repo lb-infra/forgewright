@@ -271,6 +271,52 @@ def essais_nettoyer() -> None:
                 fg=typer.colors.GREEN)
 
 
+@app.command("espace")
+def espace_commande(
+    liberer: bool = typer.Option(False, "--liberer", help="Faire le ménage sûr (sinon simple bilan)"),
+    oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+) -> None:
+    """Montre ce qui occupe le disque (modèles, labs, dépôt, journaux) et libère ce qui ne sert plus."""
+    from vforge import espace
+    from vforge.vmware import ErreurVMware, VMware
+
+    params, journal = _contexte()
+    try:
+        en_marche = {str(v).lower() for v in VMware().en_marche()}
+    except ErreurVMware:
+        en_marche = set()
+    resultat = espace.bilan(params, en_marche)
+    go = lambda octets: f"{octets / 1024**3:6.1f} Go"
+    categorie = ""
+    for l in resultat["lignes"]:
+        if l["categorie"] != categorie:
+            categorie = l["categorie"]
+            typer.secho(categorie, bold=True)
+        recup = f"  dont {l['recuperable'] / 1024**3:.1f} Go récupérables" if l["recuperable"] else ""
+        typer.echo(f"  {l['nom']:<24}{go(l['taille'])}  {l['detail']}{recup}")
+        if l["action"]:
+            typer.echo(f"  {'':<24}          -> {l['action']}")
+    typer.secho(f"Total VForge : {go(resultat['total']).strip()}, dont {go(resultat['recuperable']).strip()} "
+                f"récupérables sans rien casser. Disque : {go(resultat['disque_libre']).strip()} libres sur "
+                f"{go(resultat['disque_total']).strip()}.", bold=True)
+    detruisables = [l for l in resultat["lignes"] if l.get("detruire")]
+    if detruisables:
+        typer.echo("Un lab terminé peut être supprimé entièrement (les modèles restent) : "
+                   + ", ".join(l["detruire"] for l in detruisables[:3]) + (" ..." if len(detruisables) > 3 else ""))
+    if not liberer:
+        if resultat["recuperable"]:
+            typer.echo("Pour récupérer cette place : vforge espace --liberer")
+        return
+    if not oui:
+        typer.confirm("Supprimer les anciennes versions de modèles, les ISO retéléchargeables, les vieux journaux, "
+                      "et éteindre proprement les labs suspendus ?", abort=True)
+    try:
+        libere = espace.liberer(params, journal, afficher=typer.echo)
+    except ErreurVMware as exc:
+        _erreur(exc)
+    typer.secho(f"Ménage terminé : {libere / 1024**3:.1f} Go libérés.", fg=typer.colors.GREEN)
+
+
 @app.command("ssh")
 def ssh_executer(
     ip: str = typer.Argument(..., help="Adresse IP de la VM"),
@@ -509,6 +555,26 @@ def _suivi(params, nom: str):
     return afficher
 
 
+def _ranger_bibliotheque(params) -> None:
+    """Range les VM des labs dans la bibliothèque de Workstation (dossier VForge, un sous-dossier par lab).
+    Ne fait jamais échouer la commande : c'est un confort d'affichage."""
+    from vforge import bibliotheque
+
+    try:
+        bilan = bibliotheque.synchroniser(bibliotheque.labs_existants(params), params.labs)
+    except OSError as exc:
+        typer.secho(f"Bibliothèque de Workstation non mise à jour : {exc}", fg=typer.colors.YELLOW)
+        return
+    if bilan["reporte"]:
+        typer.echo("Bibliothèque de Workstation : à mettre à jour Workstation fermé "
+                   "(fermer Workstation puis : vforge lab bibliotheque).")
+        return
+    changements = [f"+ {n}" for n in bilan["ajoutees"]] + [f"> {n}" for n in bilan["deplacees"]] \
+        + [f"- {n}" for n in bilan["retirees"]]
+    if changements:
+        typer.echo("Bibliothèque de Workstation (dossier VForge) : " + ", ".join(changements))
+
+
 def _plan_valide(fichier: Path, params):
     from vforge import plan as plans
 
@@ -541,6 +607,7 @@ def lab_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True,
         suivre(f"ÉCHEC : {exc}")
         _erreur(exc)
     suivre(f"Lab {plan.lab} prêt en {(time.monotonic() - debut) / 60:.0f} min.")
+    _ranger_bibliotheque(params)
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
     else:
@@ -884,6 +951,63 @@ def lab_supprimer_instantane(
     typer.secho(f"Instantané « {nom} » supprimé.", fg=typer.colors.GREEN)
 
 
+@lab_app.command("arreter")
+def lab_arreter(
+    lab: str = typer.Argument(None, help="Nom du lab (rien avec --tous)"),
+    tous: bool = typer.Option(False, "--tous", help="Arrêter tous les labs déployés dans VMware"),
+) -> None:
+    """Éteint proprement les machines d'un lab (fin de TP) : plus rien ne tourne, aucune mémoire sur le disque."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    if not lab and not tous:
+        _erreur("Indiquer le lab à arrêter, ou --tous.")
+    choisis = [lab] if lab else [l for l in labs.labs_deployes(params)
+                                 if labs.lire_etat(params, l).get("hyperviseur") != "proxmox"]
+    total = 0
+    for nom in choisis:
+        typer.secho(f"Arrêt du lab {nom}", bold=True)
+        try:
+            nombre = labs.arreter(params, nom, afficher=typer.echo)
+        except (labs.ErreurLab, ErreurVMware) as exc:
+            if tous:
+                typer.secho(f"  {exc}", fg=typer.colors.YELLOW)
+                continue
+            _erreur(exc)
+        journal.info("Lab %s arrêté (%d machine(s))", nom, nombre)
+        if not nombre:
+            typer.echo("  déjà éteint")
+        total += nombre
+    typer.secho(f"{total} machine(s) arrêtée(s). Rallumer : vforge lab demarrer <lab>", fg=typer.colors.GREEN)
+
+
+@lab_app.command("demarrer")
+def lab_demarrer(lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-glpi")) -> None:
+    """Rallume les machines d'un lab déjà déployé (pare-feu d'abord, postes en dernier)."""
+    from vforge import lab as labs
+    from vforge.vmware import ErreurVMware
+
+    params, journal = _contexte()
+    typer.secho(f"Démarrage du lab {lab}", bold=True)
+    try:
+        nombre = labs.demarrer(params, lab, afficher=typer.echo)
+    except (labs.ErreurLab, ErreurVMware) as exc:
+        _erreur(exc)
+    journal.info("Lab %s démarré (%d machine(s))", lab, nombre)
+    typer.secho(f"{nombre} machine(s) démarrée(s)." if nombre else "Toutes les machines étaient déjà allumées.",
+                fg=typer.colors.GREEN)
+    typer.echo(f"Penser à l'éteindre en fin de TP : vforge lab arreter {lab}")
+
+
+@lab_app.command("bibliotheque")
+def lab_bibliotheque() -> None:
+    """Range les VM des labs dans la bibliothèque de VMware Workstation (à lancer Workstation fermé)."""
+    params, _ = _contexte()
+    _ranger_bibliotheque(params)
+    typer.echo("Bibliothèque à jour : dossier VForge, un sous-dossier par lab, au prochain lancement de Workstation.")
+
+
 @lab_app.command("detruire")
 def lab_detruire(
     lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-glpi"),
@@ -905,6 +1029,7 @@ def lab_detruire(
         nombre = labs.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
     except (ErreurVMware, ErreurCoffre) as exc:
         _erreur(exc)
+    _ranger_bibliotheque(params)
     typer.secho(f"Lab {lab} détruit ({nombre} machine(s)).", fg=typer.colors.GREEN)
 
 
@@ -1171,6 +1296,57 @@ def proxmox_executer(
     if erreurs_vm.strip():
         typer.secho(erreurs_vm.rstrip(), fg=typer.colors.RED)
     typer.echo(f"(code de sortie {code}, {vm.nom}, VM {vmid})")
+
+
+@proxmox_app.command("arreter")
+def proxmox_arreter(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+) -> None:
+    """Éteint proprement les VM d'un lab dans Proxmox (fin de TP) : elles ne consomment plus rien."""
+    from vforge import plan as plans
+    from vforge import proxmox as pxm
+    from vforge import proxmox_lab
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    plan = plans.planifier(topo, set(proxmox_lab.MODELES))
+    px, _, journal = _proxmox(lab)
+    typer.secho(f"Arrêt du lab {plan.lab} dans Proxmox", bold=True)
+    try:
+        nombre = proxmox_lab.arreter(px, plan, topo.site.id, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    journal.info("Lab %s arrêté dans Proxmox (%d VM)", plan.lab, nombre)
+    typer.secho(f"{nombre} VM arrêtée(s)." if nombre else "Toutes les VM étaient déjà arrêtées.",
+                fg=typer.colors.GREEN)
+
+
+@proxmox_app.command("demarrer")
+def proxmox_demarrer(
+    lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
+    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+) -> None:
+    """Rallume les VM d'un lab déployé dans Proxmox (pare-feu d'abord, postes en dernier)."""
+    from vforge import plan as plans
+    from vforge import proxmox as pxm
+    from vforge import proxmox_lab
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    plan = plans.planifier(topo, set(proxmox_lab.MODELES))
+    px, _, journal = _proxmox(lab)
+    typer.secho(f"Démarrage du lab {plan.lab} dans Proxmox", bold=True)
+    try:
+        nombre = proxmox_lab.demarrer(px, plan, topo.site.id, afficher=typer.echo)
+    except pxm.ErreurProxmox as exc:
+        _erreur(exc)
+    journal.info("Lab %s démarré dans Proxmox (%d VM)", plan.lab, nombre)
+    typer.secho(f"{nombre} VM démarrée(s)." if nombre else "Toutes les VM étaient déjà allumées.",
+                fg=typer.colors.GREEN)
+    typer.echo(f"Penser à les éteindre en fin de TP : vforge proxmox arreter {lab} {fichier}")
 
 
 @proxmox_app.command("detruire")
