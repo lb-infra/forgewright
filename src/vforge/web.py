@@ -294,6 +294,16 @@ class _Gestionnaire(BaseHTTPRequestHandler):
 
     # POST ----------------------------------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
+        # Le formulaire est lu avant toute décision : sous Windows, fermer la connexion avec des données reçues
+        # mais non lues la coupe brutalement (réinitialisation TCP), et le navigateur perd la réponse « refusé ».
+        # Taille plafonnée : au-delà, la connexion n'est pas réutilisée.
+        try:
+            annoncee = max(0, int(self.headers.get("Content-Length", "0") or 0))
+        except ValueError:  # longueur illisible : rien n'est lu, la connexion ne sera pas réutilisée
+            annoncee = 4097
+        corps = self.rfile.read(min(annoncee, 4096)) if annoncee <= 4096 else b""
+        if annoncee > 4096:
+            self.close_connection = True
         if not self._hote_valide() or not self._session_valide():
             return self._refuser()
         # Formulaire de cette page uniquement : Origin du site, ou à défaut Sec-Fetch-Site posé par le navigateur
@@ -306,8 +316,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         morceaux = [urllib.parse.unquote(m) for m in urllib.parse.urlsplit(self.path).path.strip("/").split("/")]
         if len(morceaux) != 3 or morceaux[0] != "lab" or morceaux[2] not in ("verifier", "deployer"):
             return self._envoyer(404, self._page("Page introuvable", ""))
-        longueur = min(int(self.headers.get("Content-Length", "0") or 0), 4096)
-        champs = urllib.parse.parse_qs(self.rfile.read(longueur).decode("utf-8", errors="replace"))
+        champs = urllib.parse.parse_qs(corps.decode("utf-8", errors="replace"))
         maitre = champs.get("maitre", [""])[0]
         try:
             if morceaux[1] not in {l["nom"] for l in self.app.labs()}:
