@@ -59,19 +59,27 @@ def test_paquet_puis_compression_puis_decompression(params):
     assert paquets.empaqueter(params, JOURNAL, modele, convertir=lambda *a: pytest.fail("reconverti"),
                               afficher=lambda _: None) == paquet
 
-    # Utilisée récemment : gardée prête ; inutilisée depuis 31 jours : repasse à l'état compressé.
+    # Utilisée récemment : gardée prête, et son paquet en double supprimé (un seul exemplaire).
     paquets.noter_utilisation(version)
-    assert paquets.compresser(params, JOURNAL, jours=30, appliquer=True, afficher=lambda _: None) == 0
+    attendu = paquets.taille(paquet)
+    assert paquets.compresser(params, JOURNAL, jours=30, appliquer=True, afficher=lambda _: None) == attendu
+    assert version.exists() and not paquet.exists()
+
+    # Inutilisée depuis 31 jours : aperçu (paquet estimé), puis compression (paquet recréé, forme prête supprimée).
     ancien = time.time() - 31 * 86400
     os.utime(version / paquets.MARQUE_UTILISATION, (ancien, ancien))
-    assert paquets.compresser(params, JOURNAL, jours=30, appliquer=True, afficher=lambda _: None) > 0
+    apercu = []
+    assert paquets.compresser(params, JOURNAL, jours=30, afficher=apercu.append) > 0
+    assert any("paquet estimé" in l for l in apercu) and version.exists()
+    assert paquets.compresser(params, JOURNAL, jours=30, appliquer=True, convertir=convertir_simule,
+                              afficher=lambda _: None) > 0
     assert not version.exists() and paquets.etat(params, modele)["etat"].startswith("compressé")
 
-    # Déploiement suivant : décompression automatique, empreinte vérifiée.
+    # Déploiement suivant : décompression automatique, empreinte vérifiée, paquet supprimé.
     prete = paquets.version_prete(params, JOURNAL, modele, convertir=convertir_simule, afficher=lambda _: None)
     assert prete == version and (prete / "disk.vmdk").stat().st_size == 8000
     assert (prete / "win11.vmx").exists() and (prete / "modele.json").exists() and not (prete / "fiche.json").exists()
-    assert paquets.etat(params, modele)["etat"].startswith("prêt (paquet")
+    assert not paquets.paquets(params, modele) and paquets.etat(params, modele)["etat"] == "prêt (pas encore de paquet)"
 
 
 def test_paquet_abime_refuse(params):
@@ -90,8 +98,10 @@ def test_clone_empeche_la_compression(params, monkeypatch):
     version = _version(params)
     paquets.empaqueter(params, JOURNAL, CATALOGUE["win11"], convertir=convertir_simule, afficher=lambda _: None)
     monkeypatch.setattr(paquets, "clones_dependants", lambda params, v: [v / "clone.vmdk"])
-    assert paquets.compresser(params, JOURNAL, jours=0, appliquer=True, afficher=lambda _: None) == 0
-    assert version.exists()
+    sortie = []
+    paquets.compresser(params, JOURNAL, jours=0, appliquer=True, afficher=sortie.append)
+    assert version.exists() and any("utilisée par des clones" in l and "en double supprimé" in l for l in sortie)
+    assert not paquets.paquets(params, CATALOGUE["win11"])
 
 
 def test_seul_le_paquet_le_plus_recent_est_garde(params):
