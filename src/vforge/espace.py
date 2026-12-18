@@ -3,7 +3,7 @@
 « vforge espace » montre poste par poste ce qui occupe la place (modèles, labs, dépôt d'ISO, journaux) et ce qui
 peut partir sans rien casser. « vforge espace --liberer » fait le ménage sûr en une fois :
 - anciennes versions de modèles qu'aucun clone n'utilise, et paquets compressés de ces anciennes versions ;
-- modèles prêts inutilisés depuis 30 jours qui ont leur paquet : ils repassent à l'état compressé ;
+- un seul exemplaire par modèle : modèle inutilisé depuis 30 jours compressé, paquet en double supprimé ;
 - ISO retéléchargeables dont le modèle est construit (jamais les ISO Windows, à refournir à la main) ;
 - journaux et captures d'écran de plus de JOURS_JOURNAUX jours (le journal général du mois est gardé) ;
 - mémoire des labs suspendus (.vmem, .vmss) : les machines sont reprises puis éteintes proprement.
@@ -62,24 +62,34 @@ def bilan(params: Parametres, en_marche: set[str] | None = None) -> dict:
     lignes = []
     from vforge import paquets
 
-    # Modèles : version actuelle gardée, anciennes versions inutilisées récupérables ; version prête qui a son
-    # paquet et ne sert plus depuis JOURS_AVANT_COMPRESSION jours : peut repasser à l'état compressé.
-    compressibles = {(c["modele"], c["version"].name): c for c in paquets.compressibles(params) if c["supprimable"]}
+    # Modèles : version actuelle gardée, anciennes versions inutilisées récupérables ; un seul exemplaire par
+    # version : forme prête inutilisée depuis JOURS_AVANT_COMPRESSION jours compressée, paquet en double supprimé.
+    plan = {(c["modele"], c["version"].name): c for c in paquets.compressibles(params)}
     for modele in modeles.CATALOGUE.values():
         construites = modeles.versions(params, modele)
         if not construites:
             continue
         anciennes = [v for v in construites[:-1] if not modeles.clones_dependants(params, v)]
-        a_compresser = [v for v in construites if (modele.nom, v.name) in compressibles and v not in anciennes]
-        actions = (["vforge modele nettoyer --appliquer"] if anciennes else []) + \
-            ([f"vforge modele compresser --jours {paquets.JOURS_AVANT_COMPRESSION} --appliquer"] if a_compresser else [])
+        recup, details, actions = sum(taille(v) for v in anciennes), [], []
+        if anciennes:
+            details.append(f"{len(anciennes)} ancienne(s) inutilisée(s)")
+            actions.append("vforge modele nettoyer --appliquer")
+        for v in construites:
+            c = plan.get((modele.nom, v.name))
+            if not c or v in anciennes or c["action"] == "garder":
+                continue
+            if c["action"] == "doublon":
+                recup += c["taille_paquet"]
+                details.append("paquet en double")
+            else:
+                estime = c["taille_paquet"] or int(c["taille"] * (0.75 if modele.systeme == "windows" else 0.5))
+                recup += c["taille"] - (0 if c["taille_paquet"] else estime)
+                details.append(f"inutilisée depuis {paquets.JOURS_AVANT_COMPRESSION} jours, compressible")
+            actions.append(f"vforge modele compresser {modele.nom} --jours {paquets.JOURS_AVANT_COMPRESSION} --appliquer")
         lignes.append({"categorie": "Modèles", "nom": modele.nom, "taille": sum(taille(v) for v in construites),
-                       "recuperable": sum(taille(v) for v in anciennes + a_compresser),
-                       "detail": f"version {construites[-1].name} prête"
-                                 + (f", {len(anciennes)} ancienne(s) inutilisée(s)" if anciennes else "")
-                                 + (f", inutilisée depuis {paquets.JOURS_AVANT_COMPRESSION} jours (paquet présent)"
-                                    if a_compresser else ""),
-                       "action": " ; ".join(actions)})
+                       "recuperable": recup,
+                       "detail": f"version {construites[-1].name} prête" + "".join(f", {d}" for d in details),
+                       "action": " ; ".join(dict.fromkeys(actions))})
     for modele in modeles.CATALOGUE.values():
         compresses = paquets.paquets(params, modele)
         if compresses:
@@ -135,7 +145,7 @@ def bilan(params: Parametres, en_marche: set[str] | None = None) -> dict:
             "disque_total": disque.total, "disque_libre": disque.free}
 
 
-def liberer(params: Parametres, journal: Logger, vmware=None, afficher=print) -> int:
+def liberer(params: Parametres, journal: Logger, vmware=None, afficher=print, convertir=None) -> int:
     """Ménage sûr (voir l'en-tête du module). Renvoie la place réellement libérée en octets."""
     from vforge import lab as labs
     from vforge import paquets
@@ -144,11 +154,11 @@ def liberer(params: Parametres, journal: Logger, vmware=None, afficher=print) ->
     afficher("Anciennes versions des modèles :")
     for modele in modeles.CATALOGUE.values():
         modeles.nettoyer(params, journal, modele, appliquer=True, afficher=lambda l: afficher(f"  {modele.nom} {l.strip()}"))
-    afficher(f"Modèles inutilisés depuis {paquets.JOURS_AVANT_COMPRESSION} jours (repassés à l'état compressé) :")
+    afficher(f"Un seul exemplaire par modèle (compression des modèles inutilisés depuis "
+             f"{paquets.JOURS_AVANT_COMPRESSION} jours, paquets en double) :")
     for modele in modeles.CATALOGUE.values():
         paquets.nettoyer_anciens(params, journal, modele, afficher=afficher)
-    if not paquets.compresser(params, journal, appliquer=True, afficher=afficher):
-        afficher("  aucun")
+    paquets.compresser(params, journal, appliquer=True, afficher=afficher, **({"convertir": convertir} if convertir else {}))
     afficher("Dépôt :")
     elements = [e for e in depot.a_nettoyer(params) if e["supprimable"]]
     for e in elements:

@@ -300,15 +300,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     # Sobriété : les versions précédentes qu'aucun clone n'utilise partent tout de suite (7 à 20 Go chacune).
     afficher("Nettoyage des anciennes versions du modèle :")
     nettoyer(params, journal, modele, appliquer=True, afficher=afficher)
-    # Paquet compressé de la nouvelle version : la forme prête pourra être supprimée quand elle ne servira plus,
-    # et recréée en quelques minutes au lieu d'une reconstruction. Un échec ici n'annule pas la construction.
+    # Un paquet d'une version précédente n'a plus lieu d'être : la nouvelle version la remplace.
     from vforge import paquets
-    afficher("Paquet compressé du modèle :")
-    try:
-        paquets.empaqueter(params, journal, modele, sortie, afficher=afficher)
-        paquets.nettoyer_anciens(params, journal, modele, afficher=afficher)
-    except (paquets.ErreurPaquet, OSError) as exc:
-        afficher(f"  paquet non créé ({exc}) : à refaire plus tard avec « vforge modele empaqueter {modele.nom} »")
+    paquets.nettoyer_anciens(params, journal, modele, afficher=afficher)
     return sortie
 
 

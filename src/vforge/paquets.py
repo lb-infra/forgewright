@@ -5,9 +5,11 @@
   des fichiers OVA), accompagné de sa fiche (fiche.json). Un tel disque ne peut pas faire tourner une VM : il est
   décompressé à la demande, en quelques minutes, au lieu d'une reconstruction complète (30 à 40 min pour Windows).
 
-Cycle de vie : le paquet est créé après la construction du modèle (une seule fois) ; la forme « prête » peut
-ensuite être supprimée quand aucun clone n'en dépend et qu'elle n'a pas servi depuis un certain temps
-(vforge modele compresser, vforge espace --liberer) ; elle est recréée automatiquement au déploiement suivant.
+Règle de sobriété : un seul exemplaire de chaque version sur le disque. Un modèle qu'aucun clone n'utilise et
+qui n'a pas servi depuis JOURS_AVANT_COMPRESSION jours est compressé (paquet créé, forme prête supprimée :
+vforge modele compresser, vforge espace --liberer) ; au déploiement suivant il est décompressé et son paquet
+supprimé. Garder les deux formes doublerait presque la place prise (gain mesuré le 19/12/2026 : 23 à 26 % pour
+Windows, 47 % pour Debian, 68 % pour OPNsense).
 La conversion est faite par vmware-vdiskmanager, fourni avec VMware Workstation (type 5 : streamOptimized).
 
 Les paquets Debian et OPNsense pourraient être partagés (logiciels libres) ; ceux de Windows restent personnels :
@@ -185,7 +187,7 @@ def empaqueter(params: Parametres, journal: Logger, modele: Modele, version: Pat
 
 
 def decompresser(params: Parametres, journal: Logger, modele: Modele, paquet: Path,
-                 convertir: Convertir = convertir_vdiskmanager, afficher=print) -> Path:
+                 convertir: Convertir = convertir_vdiskmanager, afficher=print, garder_paquet: bool = False) -> Path:
     """Recrée la version prête depuis son paquet, après contrôle de l'empreinte du disque compressé."""
     cible = params.modeles / modele.nom / paquet.name
     if (cible / "modele.json").exists():
@@ -214,18 +216,21 @@ def decompresser(params: Parametres, journal: Logger, modele: Modele, paquet: Pa
     except BaseException:
         shutil.rmtree(temporaire, ignore_errors=True)
         raise
-    afficher(f"  {modele.nom} {paquet.name} : prêt ({(time.monotonic() - debut) / 60:.1f} min)")
+    if not garder_paquet:  # un seul exemplaire : il sera recréé à la prochaine compression
+        shutil.rmtree(paquet)
+    afficher(f"  {modele.nom} {paquet.name} : prêt ({(time.monotonic() - debut) / 60:.1f} min)"
+             + ("" if garder_paquet else ", paquet supprimé (un seul exemplaire)"))
     journal.info("Modèle %s %s décompressé depuis son paquet", modele.nom, paquet.name)
     return cible
 
 
 def version_prete(params: Parametres, journal: Logger, modele: Modele, convertir: Convertir = convertir_vdiskmanager,
-                  afficher=print) -> Path | None:
+                  afficher=print, garder_paquet: bool = False) -> Path | None:
     """Version la plus récente du modèle, décompressée si elle n'existe que sous forme de paquet."""
     pretes, compressees = versions(params, modele), paquets(params, modele)
     if compressees and (not pretes or compressees[-1].name > pretes[-1].name):
         afficher(f"Modèle {modele.nom} compressé : décompression avant le clonage")
-        return decompresser(params, journal, modele, compressees[-1], convertir, afficher)
+        return decompresser(params, journal, modele, compressees[-1], convertir, afficher, garder_paquet)
     return pretes[-1] if pretes else None
 
 
@@ -240,41 +245,61 @@ def derniere_utilisation(version: Path) -> float:
     return 0.0
 
 
-def compressibles(params: Parametres, jours: int = JOURS_AVANT_COMPRESSION) -> list[dict]:
-    """Versions prêtes qui peuvent repasser à l'état compressé : paquet présent, aucun clone, inutilisées depuis
-    « jours » jours. Chaque entrée : modele, version (dossier), taille, raison (si gardée), supprimable."""
+def compressibles(params: Parametres, jours: int = JOURS_AVANT_COMPRESSION, nom: str = "") -> list[dict]:
+    """Ce que la compression ferait, version prête par version prête. Chaque entrée : modele, version (dossier),
+    action (« compresser », « doublon » : paquet en trop à côté d'une forme prête gardée, « garder »), raison,
+    taille (forme prête), taille_paquet (paquet existant, 0 sinon)."""
     limite = time.time() - jours * 86400
     resultat = []
     for modele in CATALOGUE.values():
-        avec_paquet = {p.name for p in paquets(params, modele)}
+        if nom and modele.nom != nom:
+            continue
+        avec_paquet = {p.name: p for p in paquets(params, modele)}
         for version in versions(params, modele):
-            if version.name not in avec_paquet:
-                continue
             raison = ""
             if clones_dependants(params, version):
                 raison = "utilisée par des clones"
             elif derniere_utilisation(version) > limite:
                 raison = f"utilisée il y a moins de {jours} jours"
-            resultat.append({"modele": modele.nom, "version": version, "taille": taille(version),
-                             "raison": raison, "supprimable": not raison})
+            paquet = avec_paquet.get(version.name)
+            action = "compresser" if not raison else ("doublon" if paquet else "garder")
+            resultat.append({"modele": modele.nom, "version": version, "action": action, "raison": raison,
+                             "taille": taille(version), "taille_paquet": taille(paquet) if paquet else 0})
     return resultat
 
 
 def compresser(params: Parametres, journal: Logger, jours: int = JOURS_AVANT_COMPRESSION, appliquer: bool = False,
-               afficher=print) -> int:
-    """Supprime les versions prêtes qui ont leur paquet et ne servent pas. Renvoie la place (récupérable ou libérée)."""
+               nom: str = "", convertir: Convertir = convertir_vdiskmanager, afficher=print) -> int:
+    """Un seul exemplaire par version : compresse les modèles qui ne servent pas (paquet créé si besoin, forme
+    prête supprimée) et supprime le paquet en double des modèles gardés prêts. Renvoie la place libérée (ou
+    récupérable en aperçu, déduction faite des paquets à créer, estimés d'après le gain mesuré)."""
     total = 0
-    for element in compressibles(params, jours):
-        nom = f"{element['modele']} {element['version'].name}"
-        if not element["supprimable"]:
-            afficher(f"  {nom} : gardée prête ({element['raison']})")
+    for element in compressibles(params, jours, nom):
+        version, libelle = element["version"], f"{element['modele']} {element['version'].name}"
+        if element["action"] == "garder":
+            afficher(f"  {libelle} : gardée prête ({element['raison']})")
             continue
-        total += element["taille"]
-        afficher(f"  {nom} : {'repassée à l' if appliquer else 'peut repasser à l'}'état compressé "
-                 f"({element['taille'] / 1024**3:.1f} Go)")
-        if appliquer:
-            shutil.rmtree(element["version"])
-            journal.info("Modèle %s : forme prête supprimée, paquet gardé", nom)
+        if element["action"] == "doublon":
+            total += element["taille_paquet"]
+            afficher(f"  {libelle} : gardée prête ({element['raison']}), paquet en double "
+                     f"{'supprimé' if appliquer else 'à supprimer'} ({element['taille_paquet'] / 1024**3:.1f} Go)")
+            if appliquer:
+                shutil.rmtree(dossier(params, element["modele"]) / version.name)
+            continue
+        modele = CATALOGUE[element["modele"]]
+        if not appliquer:
+            paquet = element["taille_paquet"] or int(element["taille"] * (0.75 if modele.systeme == "windows" else 0.5))
+            total += element["taille"] - (0 if element["taille_paquet"] else paquet)
+            afficher(f"  {libelle} : à compresser (forme prête de {element['taille'] / 1024**3:.1f} Go supprimée, "
+                     f"paquet {'déjà créé' if element['taille_paquet'] else 'estimé à'} {paquet / 1024**3:.1f} Go)")
+            continue
+        avant = element["taille_paquet"]
+        empaqueter(params, journal, modele, version, convertir=convertir, afficher=afficher)
+        nouveau = taille(dossier(params, modele) / version.name)
+        shutil.rmtree(version)
+        total += element["taille"] - (nouveau if not avant else 0)
+        afficher(f"  {libelle} : compressée (forme prête supprimée, paquet de {nouveau / 1024**3:.1f} Go)")
+        journal.info("Modèle %s compressé : forme prête supprimée", libelle)
     return total
 
 

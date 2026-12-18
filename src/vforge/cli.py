@@ -411,7 +411,7 @@ def modele_nettoyer(
 def modele_empaqueter(
     nom: str = typer.Argument(None, help="Nom du modèle (tous les modèles prêts si rien n'est indiqué)"),
 ) -> None:
-    """Crée le paquet compressé (VMDK streamOptimized et fiche) de la dernière version prête d'un modèle."""
+    """Crée le paquet compressé d'un modèle en gardant sa forme prête (partage, essai ; sinon : compresser)."""
     from vforge import paquets
 
     params, journal = _contexte()
@@ -467,22 +467,31 @@ def modele_fiche(nom: str = typer.Argument(..., help="Nom du modèle, par exempl
 
 @modele_app.command("compresser")
 def modele_compresser(
+    nom: str = typer.Argument(None, help="Nom du modèle (tous les modèles si rien n'est indiqué)"),
     jours: int = typer.Option(0, "--jours", help="Seulement les modèles inutilisés depuis ce nombre de jours"),
-    appliquer: bool = typer.Option(False, "--appliquer", help="Supprimer vraiment la forme prête (sinon aperçu)"),
+    appliquer: bool = typer.Option(False, "--appliquer", help="Compresser vraiment (sinon simple aperçu)"),
 ) -> None:
-    """Repasse à l'état compressé les modèles qui ont leur paquet et qu'aucun lab n'utilise (place libérée)."""
+    """Un seul exemplaire par modèle : compresse ceux qu'aucun lab n'utilise, supprime les paquets en double."""
     from vforge import paquets
 
     params, journal = _contexte()
-    total = paquets.compresser(params, journal, jours=jours, appliquer=appliquer, afficher=typer.echo)
+    if nom:
+        try:
+            modeles.obtenir(nom)
+        except modeles.ErreurModele as exc:
+            _erreur(exc)
+    try:
+        total = paquets.compresser(params, journal, jours=jours, appliquer=appliquer, nom=nom or "",
+                                   afficher=typer.echo)
+    except paquets.ErreurPaquet as exc:
+        _erreur(exc)
     if not total:
-        typer.secho("Rien à compresser (modèles utilisés par des labs, ou sans paquet : vforge modele empaqueter).",
-                    fg=typer.colors.GREEN)
+        typer.secho("Rien à compresser (modèles utilisés par des labs).", fg=typer.colors.GREEN)
     elif appliquer:
-        typer.secho(f"{total / 1024**3:.1f} Go libérés. Les modèles seront décompressés au prochain déploiement.",
-                    fg=typer.colors.GREEN)
+        typer.secho(f"{total / 1024**3:.1f} Go libérés. Les modèles compressés seront décompressés au prochain "
+                    "déploiement.", fg=typer.colors.GREEN)
     else:
-        typer.echo(f"Total récupérable : {total / 1024**3:.1f} Go. Aperçu seulement : relancer avec --appliquer.")
+        typer.echo(f"Total récupérable : environ {total / 1024**3:.1f} Go. Aperçu seulement : relancer avec --appliquer.")
 
 
 @modele_app.command("decompresser")
