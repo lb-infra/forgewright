@@ -1,0 +1,46 @@
+# Tests de VForge sous Windows et sous Linux à chaque envoi sur GitHub : VForge doit fonctionner sur les deux
+# systèmes pour ceux qui le téléchargeront (exemple : un nom de dossier permis sous Linux mais interdit sous Windows
+# n'est découvert qu'en lançant les tests sous Windows).
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Moindre privilège : le jeton de la tâche ne peut que lire le dépôt.
+permissions:
+  contents: read
+
+# Un nouvel envoi annule la vérification en cours du précédent (minutes économisées).
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.os }} - Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.14"]
+        include:
+          - os: ubuntu-latest
+            python: "3.12"   # version minimale annoncée dans pyproject.toml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Installation
+        run: python -m pip install -e ".[dev]"
+      - name: Tests
+        run: python -m pytest -q

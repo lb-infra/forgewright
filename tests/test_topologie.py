@@ -97,3 +97,16 @@ def test_jonction_refusee_depuis_la_dmz():
     donnees["zones"]["dmz"] = {"vlan": 30}
     donnees["machines"].append({"nom": "SRV-RP", "modele": "debian13", "zone": "dmz", "ip": 10, "domaine": True})
     assert any("ne rejoint pas le domaine" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+@pytest.mark.parametrize("nom", ["essai<web>", "Essai", "tp ad", "-tp", "tp-", "tp/ad", "a" * 41])
+def test_nom_de_lab_non_portable_refuse(nom):
+    donnees = base()
+    donnees["lab"] = nom
+    assert any("nom invalide" in e and "lab" in e for e in valider(Topologie.model_validate(donnees)))
+
+
+def test_tous_les_exemples_ont_un_nom_de_lab_portable():
+    for fichier in sorted(EXEMPLE.parent.glob("*.yml")):
+        topo, erreurs = charger(fichier)
+        assert topo is not None and not [e for e in erreurs if e.startswith("lab ")], fichier.name
