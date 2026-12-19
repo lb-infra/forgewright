@@ -1189,10 +1189,20 @@ def _proxmox(lab: str):
         _erreur(f"Adresse de {hote} introuvable ({exc}) : la machine est-elle allumée ?")
     empreinte = etat.get("proxmox", {}).get("empreinte", "")
     px = pxm.Proxmox(adresse, jeton, empreinte)
-    try:
-        version = px.version()
-    except pxm.ErreurProxmox as exc:
-        _erreur(exc)
+    # Hôte tout juste rallumé (vforge lab demarrer) : l'API répond 1 à 3 minutes après le démarrage de la VM.
+    limite = time.monotonic() + 180
+    while True:
+        try:
+            version = px.version()
+            break
+        except pxm.ErreurProxmox as exc:
+            _erreur(exc)
+        except OSError as exc:  # connexion refusée ou sans réponse : Proxmox démarre encore
+            if time.monotonic() > limite:
+                _erreur(f"L'API de Proxmox ne répond pas sur {adresse}:8006 ({exc}). Vérifier que {hote} a fini de "
+                        f"démarrer (console de la VM dans Workstation), puis relancer.")
+            typer.echo(f"  Proxmox ne répond pas encore sur {adresse} (démarrage en cours ?), nouvel essai dans 15 s")
+            time.sleep(15)
     if not empreinte:
         etat["proxmox"] = {"hote": hote, "empreinte": px.empreinte}
         labs.ecrire_etat(params, etat)
