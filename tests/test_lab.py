@@ -393,7 +393,8 @@ def _lab_deploye(params, monkeypatch, vmware):
 def test_clones_sans_fichier_memoire(params, monkeypatch):
     etat = _lab_deploye(params, monkeypatch, FausseVMware())
     for machine in etat["machines"].values():
-        assert 'mainMem.useNamedFile = "FALSE"' in Path(machine["vmx"]).read_text(encoding="utf-8")
+        texte = Path(machine["vmx"]).read_text(encoding="utf-8")
+        assert 'mainMem.useNamedFile = "FALSE"' in texte and "guestinfo.vforge.mdp" in texte
 
 
 def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch):
@@ -413,6 +414,8 @@ def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch)
     assert any("SRV-RP : suspendue" in l for l in sortie)
     assert 'mainMem.useNamedFile = "FALSE"' in ancienne.read_text(encoding="utf-8")
     assert not vmware.demarrees
+    for machine in etat["machines"].values():  # mot de passe du premier démarrage retiré des .vmx
+        assert "guestinfo.vforge.mdp" not in Path(machine["vmx"]).read_text(encoding="utf-8")
 
     vmware.demarrees.clear()
     (ancienne.parent / "SRV-RP.vmss").unlink()

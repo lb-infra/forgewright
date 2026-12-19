@@ -460,10 +460,17 @@ def arreter(params: Parametres, lab: str, vmware: VMware | None = None, afficher
             for (nom, _), resultat in zip(a_arreter, groupe_taches.map(lambda e: _arreter_vm(vmware, e[1]), a_arreter)):
                 afficher(f"  {nom} : {resultat}")
                 nombre += 1
-    for machine in etat["machines"].values():  # machines d'avant ce réglage : appliqué maintenant qu'elles sont éteintes
+    allumees = {str(v).lower() for v in vmware.en_marche()}
+    for machine in etat["machines"].values():
         vmx = Path(machine["vmx"])
-        if vmx.exists() and _valeur_vmx(vmx, "mainMem.useNamedFile").upper() != "FALSE":
+        if not vmx.exists() or str(vmx).lower() in allumees:
+            continue
+        # Machines d'avant ce réglage : appliqué maintenant qu'elles sont éteintes.
+        if _valeur_vmx(vmx, "mainMem.useNamedFile").upper() != "FALSE":
             regler_vmx(vmx, REGLAGES_SOBRIETE)
+        # Mot de passe du premier démarrage : lu et effacé en mémoire par la machine, mais toujours écrit dans son
+        # .vmx sur le disque du PC. Il est dans le coffre : on le retire du fichier dès que la machine est éteinte.
+        VMware.retirer_guestinfo(vmx, ["vforge.mdp"])
     return nombre
 
 

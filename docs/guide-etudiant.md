@@ -1,0 +1,365 @@
+# Guide de l'étudiant
+
+Ce guide accompagne pas à pas l'installation et l'utilisation de VForge, de la première installation à
+l'entraînement à l'épreuve E6. Dans tout le guide, `vforge` désigne la commande complète
+`.\.venv\Scripts\python -m vforge`, lancée depuis le dossier de VForge (`C:\Dev\vforge`). Ajouter `--help` après
+n'importe quelle commande affiche ses options.
+
+## Sommaire
+
+1. [Prérequis](#1-prérequis)
+2. [Installation](#2-installation)
+3. [Comment fonctionne VForge](#3-comment-fonctionne-vforge)
+4. [Préparer les images et les modèles](#4-préparer-les-images-et-les-modèles)
+5. [Décrire un lab](#5-décrire-un-lab)
+6. [Déployer, vérifier, utiliser](#6-déployer-vérifier-utiliser)
+7. [Fin de TP et place disque](#7-fin-de-tp-et-place-disque)
+8. [Faire évoluer un lab](#8-faire-évoluer-un-lab)
+9. [S'entraîner à l'épreuve E6](#9-sentraîner-à-lépreuve-e6)
+10. [Proxmox VE](#10-proxmox-ve)
+11. [Dépannage](#11-dépannage)
+12. [Aide-mémoire](#12-aide-mémoire)
+
+## 1. Prérequis
+
+| Élément | Minimum | Conseillé | Pourquoi |
+|---|---|---|---|
+| Système | Windows 10 ou 11, 64 bits | Windows 11 | plateforme de référence de cette version |
+| Mémoire vive | 16 Go | 32 Go | un lab complet fait tourner 4 à 6 machines |
+| Disque libre | 150 Go | 250 Go | modèles (40 à 50 Go), labs, instantanés |
+| Processeur | virtualisation matérielle activée | 8 cœurs | sans VT-x ou AMD-V, aucune VM ne démarre |
+
+**Logiciels à installer avant VForge :**
+
+- **VMware Workstation Pro**, gratuit pour tout usage. Il se télécharge sur le site de Broadcom (création d'un compte
+  gratuit demandée).
+- **Python 3.12 ou plus récent**, depuis [python.org](https://www.python.org/downloads/). À l'installation, cocher
+  « Add python.exe to PATH ».
+- **Git**, depuis [git-scm.com](https://git-scm.com/downloads), pour récupérer VForge et ses mises à jour.
+
+**Virtualisation matérielle :** si `vforge diagnostic` la signale désactivée, il faut l'activer dans le BIOS ou
+l'UEFI du PC (option « Intel Virtualization Technology », « VT-x » ou « SVM Mode » selon les marques).
+
+Aucun droit administrateur n'est nécessaire pour utiliser VForge : tout se fait dans un PowerShell normal.
+
+## 2. Installation
+
+```powershell
+git clone https://github.com/lb-infra/vforge.git C:\Dev\vforge
+cd C:\Dev\vforge
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e .
+```
+
+Ces commandes récupèrent VForge, créent un environnement Python isolé (`.venv`) et y installent VForge avec ses
+dépendances. On n'active pas l'environnement avec `Activate.ps1` : Windows bloque souvent les scripts PowerShell, et
+la forme `.\.venv\Scripts\python -m vforge` fonctionne partout, y compris avec Smart App Control.
+
+**Premiers réglages :**
+
+```powershell
+.\.venv\Scripts\python -m vforge init
+.\.venv\Scripts\python -m vforge coffre creer
+.\.venv\Scripts\python -m vforge diagnostic --corriger
+```
+
+- `init` crée les dossiers de données dans `C:\VForge` : dépôt d'images, modèles, modèles compressés, labs, coffre,
+  journaux. La variable d'environnement `VFORGE_RACINE` permet d'en choisir un autre (un second disque par exemple).
+- `coffre creer` crée le coffre chiffré où VForge range les mots de passe, clés et jetons des labs. Il demande un
+  **mot de passe maître** de 12 caractères minimum. Il n'est enregistré nulle part : le perdre, c'est perdre l'accès
+  aux secrets des labs (les labs eux-mêmes peuvent être recréés).
+- `diagnostic --corriger` vérifie Python, les dossiers, le coffre, VMware, les images et le pare-feu de Windows, et
+  corrige ce qui peut l'être.
+
+**Mettre à jour VForge plus tard :**
+
+```powershell
+cd C:\Dev\vforge
+git pull
+.\.venv\Scripts\python -m pip install -e .
+```
+
+## 3. Comment fonctionne VForge
+
+1. **Un fichier décrit le lab.** Zones réseau, machines, rôles et services sont écrits dans un fichier YAML. C'est la
+   seule source de vérité : VForge calcule tout le reste (adresses, règles du pare-feu, ordre des étapes).
+2. **Des modèles servent de base.** Chaque système (Debian, Windows Server, Windows 11, OPNsense) est installé une
+   seule fois, automatiquement, puis « scellé » : pour Windows, sysprep lui donne une identité neuve à chaque copie.
+3. **Les machines sont des clones liés.** Un clone lié ne stocke que ses différences avec le modèle : il est créé en
+   une seconde et ne pèse que quelques Go. C'est pourquoi un modèle utilisé par un lab ne doit être ni modifié, ni
+   déplacé, ni supprimé.
+4. **Chaque clone se personnalise au premier démarrage :** nom, adresse, mot de passe et clés SSH qui lui sont
+   propres. Ces valeurs passent par des variables de VMware (ou un fichier déposé par l'agent invité sous Proxmox),
+   effacées aussitôt lues.
+5. **Les rôles sont appliqués dans l'ordre :** pare-feu, contrôleur de domaine, DNS, DHCP, bases de données,
+   applications, reverse proxy, jonctions au domaine.
+6. **Tout est vérifié.** Chaque déploiement se termine par des tests : flux qui doivent passer, flux qui doivent être
+   bloqués, services, publication HTTPS. Chaque ligne affiche `ok` ou `ÉCART`.
+
+Relancer une commande ne refait que ce qui manque : après une erreur, on corrige la cause et on relance la même
+commande, qui reprend où elle s'était arrêtée.
+
+## 4. Préparer les images et les modèles
+
+**Images officielles** (rangées dans `C:\VForge\depot\iso`) :
+
+- Debian et OPNsense : `vforge depot telecharger debian13` et `vforge depot telecharger opnsense`. VForge télécharge
+  la version la plus récente et vérifie son empreinte officielle ; un téléchargement coupé reprend où il s'était
+  arrêté.
+- Windows Server 2025 et Windows 11 : télécharger soi-même les ISO **d'évaluation** sur le site de Microsoft
+  (Evaluation Center), les copier dans `C:\VForge\depot\iso`, puis `vforge depot enregistrer <fichier>.iso`. VForge
+  vérifie la signature numérique de Microsoft. Les images Windows ne sont jamais redistribuées avec VForge.
+
+**Construire les modèles** (une seule fois) :
+
+```powershell
+.\.venv\Scripts\python -m vforge modele preparer
+```
+
+La commande construit puis teste chaque modèle d'affilée, garde le PC éveillé et écrit un bilan dans les journaux :
+on la lance, on peut partir. Un échec n'arrête pas les modèles suivants.
+
+| Modèle | Système | Durée mesurée |
+|---|---|---|
+| `debian13` | Debian 13 | 4 min |
+| `opnsense` | pare-feu OPNsense | 12 min |
+| `winserver2025-core` | Windows Server 2025 sans interface graphique | 7 à 10 min |
+| `winserver2025-gui` | Windows Server 2025 avec interface graphique | 12 à 18 min |
+| `win11` | Windows 11 Entreprise | 35 min |
+
+**Réglages imposés aux modèles**, visibles avec `vforge modele liste` : connexion SSH par clé uniquement (mots de
+passe refusés en SSH) et, pour Windows, mise en veille désactivée (une VM de labo qui s'endort est suspendue par
+l'hyperviseur). Le modèle Windows 11 contourne les contrôles TPM et Secure Boot : il est réservé aux labs.
+
+**Entretien :**
+
+- `vforge modele liste` : modèles, versions et état (prêt ou compressé).
+- `vforge modele tester <modèle>` : contrôles de sécurité sur un clone jetable (SID neuf, clés SSH propres, comptes).
+- Les anciennes versions sont supprimées automatiquement après chaque construction, dès qu'aucun lab ne les utilise.
+
+## 5. Décrire un lab
+
+Le dossier `exemples` contient des labs prêts à copier. Exemple complet (`exemples\tp-ad-glpi.yml`) :
+
+```yaml
+lab: tp-ad-glpi              # nom du lab : minuscules, chiffres et tirets
+profil: 16go                 # 16go ou 32go : mémoire donnée à chaque machine selon le PC
+mode: examen                 # examen : mots de passe simples affichés ; standard : mots de passe générés
+site:
+  id: 1                      # plan d'adressage 10.1.x.x
+  domaine: vertex.internal
+  netbios: VERTEX
+zones:                       # le VLAN donne le 3e octet, passerelle en .254
+  serveurs: { vlan: 10 }
+  clients:  { vlan: 20, dhcp: { plage: [100, 200], serveur: SRV-DC01 } }
+  dmz:      { vlan: 30 }
+  admin:    { vlan: 99 }
+pare-feu:
+  type: opnsense
+  regles: base
+machines:
+  - nom: SRV-DC01
+    modele: winserver2025-core
+    zone: serveurs
+    ip: 1                    # 10.1.10.1
+    roles: [ad-foret, dns, dhcp]
+  - nom: SRV-GLPI
+    modele: debian13
+    zone: serveurs
+    ip: 10
+    services:
+      - glpi: { ldap: SRV-DC01, publier: { via: reverse-proxy, https: true } }
+  - nom: SRV-RP
+    modele: debian13
+    zone: dmz
+    ip: 10
+    services: [reverse-proxy]
+  - nom: CLI-W11-01
+    modele: win11
+    zone: clients
+    ip: dhcp
+    domaine: true            # jointe au domaine vertex.internal
+```
+
+| Clé d'une machine | Valeurs possibles |
+|---|---|
+| `modele` | `debian13`, `winserver2025-core`, `winserver2025-gui`, `win11` (le pare-feu `opnsense` est ajouté par VForge) |
+| `roles` (Windows Server) | `ad-foret`, `dns`, `dhcp` |
+| `services` (Debian) | `glpi`, `mariadb`, `nextcloud`, `reverse-proxy`, `proxmox` |
+| `ip` | numéro de l'hôte dans la zone, ou `dhcp` |
+| `domaine` | `true` pour joindre la machine au domaine (Windows ou Debian) |
+| `zone` | une zone du fichier ; `nat` est réservée à un hôte Proxmox, joignable depuis le PC |
+
+**Bonnes pratiques reprises par VForge :** un domaine en `.internal` (réservé à cet usage) plutôt qu'en `.local`
+(réservé à mDNS) ; refus par défaut sur le pare-feu, seuls les flux nécessaires sont ouverts ; base de données jamais
+exposée en DMZ.
+
+**Avant de déployer :**
+
+- `vforge valider <fichier>` signale les erreurs (adresse en double, zone inconnue, base exposée en DMZ...) et
+  affiche le plan d'adressage.
+- `vforge lab plan <fichier>` montre les réseaux, les machines, leurs adresses et la mémoire nécessaire, sans rien
+  créer.
+
+## 6. Déployer, vérifier, utiliser
+
+| Commande | Effet |
+|---|---|
+| `vforge lab deployer <fichier>` | crée et configure le lab ; relancée, ne refait que ce qui manque |
+| `vforge lab verifier <fichier>` | teste flux, blocages, services et publication HTTPS |
+| `vforge lab fiche <fichier>` | rôle, zone, adresses, services, comptes et flux de chaque machine (mots de passe masqués ; `--secrets` pour les voir, `--sortie fiche.md` pour une version Markdown sans mot de passe) |
+| `vforge lab acces <fichier>` | comment ouvrir depuis le PC les services publiés en HTTPS (fichier hosts, autorité de certification du lab) ; rien n'est modifié sans l'utilisateur |
+| `vforge lab console <lab> <machine>` | ouvre la machine dans VMware Workstation et rappelle le compte à utiliser |
+| `vforge lab etat <lab>` | machines, adresses prévues et vues, état |
+| `vforge web` | interface web locale : labs, machines, fiche, journaux, vérifier ou déployer depuis le navigateur |
+
+Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, dans un dossier **VForge** avec un
+sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `vforge lab bibliotheque` plus
+tard), car Workstation la réécrit en quittant.
+
+**Interface web :** `vforge web` affiche une adresse `http://127.0.0.1:<port>/?jeton=...` et ouvre le navigateur.
+Elle n'est joignable que depuis le PC ; le jeton change à chaque lancement et ne doit pas être partagé. Laisser la
+fenêtre PowerShell ouverte, Ctrl+C arrête l'interface.
+
+## 7. Fin de TP et place disque
+
+**Aucune machine ne doit tourner sans utilisation.** En fin de TP :
+
+```powershell
+.\.venv\Scripts\python -m vforge lab arreter tp-ad-glpi
+```
+
+Les machines s'éteignent proprement, dans l'ordre inverse du démarrage : postes, serveurs, annuaire, puis pare-feu.
+Une machine suspendue est d'abord reprise puis éteinte. Les machines ne gardent aucun fichier de mémoire sur le
+disque. `vforge lab arreter --tous` éteint tous les labs, `vforge lab demarrer <lab>` les rallume (pare-feu d'abord).
+
+**Voir et libérer la place :**
+
+```powershell
+.\.venv\Scripts\python -m vforge espace
+.\.venv\Scripts\python -m vforge espace --liberer
+```
+
+`espace` montre ce qu'occupent les modèles, les labs, le dépôt et les journaux, et ce qui peut partir sans rien
+casser. `--liberer` fait ce ménage après confirmation : anciennes versions de modèles, images retéléchargeables,
+journaux de plus de 14 jours, mémoire des labs suspendus, modèles inutilisés depuis 30 jours. Un lab terminé se
+supprime avec `vforge lab detruire <lab>` (les modèles restent).
+
+**Modèles compressés :** un modèle qu'aucun lab n'utilise peut être compressé (`vforge modele compresser <modèle>
+--appliquer`) : il ne reste que son paquet, environ 25 % plus petit pour Windows, 50 à 70 % pour Debian et
+OPNsense. Au déploiement suivant, VForge le décompresse tout seul en quelques minutes, après avoir vérifié son
+empreinte, au lieu de le reconstruire. `vforge modele fiche <modèle>` décrit le paquet (système, matériel, réglages,
+logiciels inclus, empreinte, licence).
+
+Avant de créer des machines, VForge vérifie qu'il reste assez de place sur le disque et refuse de commencer sinon.
+
+## 8. Faire évoluer un lab
+
+Pour répondre à une demande du type « déplacer GLPI dans un nouveau VLAN » ou « passer GLPI en HTTPS » :
+
+1. Copier le fichier du lab et y faire le changement.
+2. `vforge lab plan-modif <fichier modifié>` liste chaque changement et les actions prévues ; un changement non pris en
+   charge est refusé avec la marche à suivre. Rien n'est touché.
+3. `vforge lab appliquer <fichier modifié>` prend un instantané de sécurité, applique, puis vérifie. Au moindre écart,
+   le lab revient tout seul à son état d'avant.
+
+Les exemples `essai-web-modif.yml`, `essai-https-modif.yml` et `essai-web-nextcloud.yml` montrent trois évolutions.
+
+**Instantanés manuels**, pour essayer librement et revenir en une minute : `vforge lab instantane <lab> <nom>`,
+`vforge lab restaurer <lab> <nom>`, `vforge lab instantanes <lab>`, `vforge lab supprimer-instantane <lab> <nom>`.
+
+## 9. S'entraîner à l'épreuve E6
+
+Le mode entraînement tire au sort un sujet adapté au lab, injecte une panne s'il s'agit d'un dépannage, minute les
+quatre phases de l'épreuve, puis vérifie le travail.
+
+| Commande | Effet |
+|---|---|
+| `vforge entrainement sujets <fichier>` | sujets possibles pour ce lab |
+| `vforge entrainement demarrer <fichier>` | instantané, tirage du sujet (`--sujet`, `--type evolution`, `modification` ou `depannage`), minutage ; `--examen` : conditions d'examen, ni procédure ni questions |
+| `vforge entrainement etat <lab>` | phase en cours, temps restant, questions probables pendant l'entretien |
+| `vforge entrainement procedure <lab>` | mode opératoire : notions, schéma, commandes expliquées, méthode graphique, pièges ; pour un dépannage, la méthode sans la panne |
+| `vforge entrainement recette <lab>` | tests du sujet, cause de la panne révélée, compte rendu Markdown |
+| `vforge entrainement terminer <lab>` | retour à l'état d'avant l'exercice (`--garder` conserve le travail) |
+
+| Phase | Minutes |
+|---|---|
+| Préparation : analyse de l'expression des besoins | 0 à 30 |
+| Entretien sur la démarche envisagée | 30 à 50 |
+| Réalisation seul (1 h, plus 10 min en cas d'aléa) | 50 à 120 |
+| Recette et explicitation | 120 à 140 |
+
+## 10. Proxmox VE
+
+VForge déploie les mêmes labs dans Proxmox VE 9, avec le même fichier : seul le numéro de site change. Les machines
+sont pilotées par l'API de Proxmox (jeton d'API rangé dans le coffre, certificat épinglé) et par l'agent invité QEMU.
+Chaque zone devient une étiquette VLAN sur le pont `vmbr1`.
+
+Dans cette version, l'hôte Proxmox est lui-même déployé par VForge comme une VM de VMware Workstation
+(`exemples\essai-proxmox.yml`, profil `32go`, 16 Go pour Proxmox). La connexion à un Proxmox existant (serveur de
+l'établissement, mini-PC) est prévue pour une prochaine version.
+
+| Étape | Commande |
+|---|---|
+| Déployer l'hôte | `vforge lab deployer exemples\essai-proxmox.yml` |
+| Vérifier l'API | `vforge proxmox verifier essai-proxmox` |
+| Créer le pont des zones | `vforge proxmox reseau essai-proxmox` |
+| Modèles | `vforge proxmox modele-debian essai-proxmox`, `modele-opnsense`, `modele-windows essai-proxmox <modèle>` |
+| Déployer un lab | `vforge proxmox deployer essai-proxmox exemples\pve-recette.yml` |
+| Arrêter, rallumer | `vforge proxmox arreter` et `vforge proxmox demarrer`, mêmes arguments |
+| Commande dans une machine | `vforge proxmox executer essai-proxmox <fichier> <machine> '<commande>'` |
+| Détruire | `vforge proxmox detruire essai-proxmox <fichier>` |
+
+Interface web de Proxmox : `https://<adresse de SRV-PVE>:8006`, compte `admin`, domaine « Proxmox VE authentication
+server ». Pour faire tourner Proxmox dans Workstation, Hyper-V et la sécurité basée sur la virtualisation doivent
+être désactivés sur le PC (`vforge diagnostic` le vérifie).
+
+## 11. Dépannage
+
+Tout ce que fait VForge est écrit dans `C:\VForge\journaux` : on commence toujours par là, puis on relance la même
+commande.
+
+| Fichier | Contenu |
+|---|---|
+| `vforge-<année>-<mois>.log` | journal général de toutes les commandes |
+| `deploiement-<lab>-<date>.log` | déroulé d'un déploiement |
+| `modification-<lab>-<date>.log` | déroulé d'une modification, retour arrière compris |
+| `verification-<lab>-<date>.log` | résultat de chaque test |
+| `construction-<modèle>-<date>.log`, `bilan-<date>.txt` | construction des modèles |
+| `C:\VForge\labs\<lab>\<machine>\role-<rôle>.log` | sortie détaillée d'un rôle dans la machine |
+
+**Outils :** `vforge diagnostic` (état du poste), `vforge lab diagnostic <lab> <machine>` (démarrage, réseau et
+filtrage d'une machine, même sans réseau), `vforge ecran` (capture de l'écran des machines en construction),
+`vforge lab console <lab> <machine>`.
+
+| Symptôme | Cause probable | Que faire |
+|---|---|---|
+| « Mot de passe maître incorrect » | erreur de saisie | le retaper ; il n'est récupérable nulle part |
+| Le lab ne tient pas en mémoire | un autre lab tourne | `vforge lab arreter <autre lab>` |
+| « Espace disque insuffisant » | disque presque plein | `vforge espace`, puis `vforge espace --liberer` |
+| `ÉCART` sur un flux après une modification | règle manquante ou service arrêté | lire le journal de modification ; le lab est déjà revenu à son instantané |
+| Une construction de modèle n'avance plus | écran bloqué dans la VM | `vforge ecran` pour voir l'écran, puis Ctrl+C : la construction inachevée est supprimée |
+| Les machines n'apparaissent pas dans Workstation | Workstation était ouvert | le fermer, puis `vforge lab bibliotheque` |
+| Proxmox refuse la connexion web | mauvais domaine | choisir « Proxmox VE authentication server » |
+| Le PC n'ouvre pas `https://glpi...` | fichier hosts ou autorité non importés | suivre `vforge lab acces` |
+
+## 12. Aide-mémoire
+
+| Commande | Rôle |
+|---|---|
+| `init`, `diagnostic --corriger`, `infos`, `version` | installer, vérifier et corriger le poste |
+| `coffre creer / liste / lire / ajouter / supprimer` | coffre chiffré des secrets |
+| `depot telecharger <modèle>`, `depot enregistrer <iso>`, `depot nettoyer` | images officielles |
+| `modele preparer / construire / tester / liste / nettoyer` | construire et entretenir les modèles |
+| `modele compresser / decompresser / fiche / empaqueter` | modèles compressés |
+| `valider <fichier>`, `lab plan <fichier>` | contrôler un fichier de lab, voir le plan |
+| `lab deployer / verifier / fiche / acces <fichier>` | créer, tester et utiliser un lab |
+| `lab arreter / demarrer / etat / console / detruire <lab>` | cycle de vie d'un lab |
+| `lab plan-modif / appliquer <fichier>` | faire évoluer un lab en service |
+| `lab instantane / restaurer / instantanes / supprimer-instantane` | instantanés |
+| `lab bibliotheque` | ranger les machines dans la bibliothèque de Workstation |
+| `espace`, `espace --liberer`, `essais nettoyer` | place disque |
+| `entrainement sujets / demarrer / etat / procedure / recette / terminer` | entraînement à l'E6 |
+| `proxmox verifier / reseau / modele-* / deployer / arreter / demarrer / executer / detruire` | Proxmox VE |
+| `lab diagnostic`, `ecran`, `ssh` | diagnostic |
+| `web` | interface web locale |
