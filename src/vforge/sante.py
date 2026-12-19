@@ -18,7 +18,7 @@ import paramiko
 
 from vforge.coffre import Coffre, generer_mot_de_passe
 from vforge.config import Parametres
-from vforge.modeles import SECRET_CLE_SSH, Modele, versions
+from vforge.modeles import SECRET_CLE_SSH, Modele
 from vforge.vmware import VMware
 
 UTILISATEUR = "vforge"
@@ -134,13 +134,16 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
     _, sortie = executer(client, "(Get-Service VMTools).Status")
     resultats.append(Resultat("Outils VMware actifs", sortie == "Running", sortie))
 
-    _, cree = executer(client, "(Get-Item C:\\ProgramData\\ssh\\ssh_host_ed25519_key).CreationTimeUtc.ToString('o')")
+    # Date d'écriture et non de création : NTFS redonne à un fichier recréé sous le même nom, dans les 15 s
+    # qui suivent la suppression de l'ancien, la date de création de celui-ci (« tunneling »). Le clone supprime
+    # puis régénère ses clés aussitôt : leur date de création reste celle du scellement du modèle.
+    _, cree = executer(client, "(Get-Item C:\\ProgramData\\ssh\\ssh_host_ed25519_key).LastWriteTimeUtc.ToString('o')")
     neuve = False
     try:
         neuve = datetime.fromisoformat(cree.replace("Z", "+00:00")) >= debut_utc
     except ValueError:
         pass
-    resultats.append(Resultat("Clés d'hôte SSH propres au clone", neuve, f"créées le {cree}"))
+    resultats.append(Resultat("Clés d'hôte SSH propres au clone", neuve, f"écrites le {cree}"))
 
     _, sortie = executer(client, "\"$env:COMPUTERNAME|$(Get-Content C:\\VForge\\nom-modele.txt -ErrorAction SilentlyContinue)\"")
     nom, _, nom_modele = sortie.partition("|")
@@ -185,10 +188,15 @@ def controles(client: paramiko.SSHClient, ip: str) -> list[Resultat]:
 
 def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: str,
                   garder: bool = False, afficher=print) -> list[Resultat]:
-    construits = versions(params, modele)
-    if not construits:
+    from vforge import paquets  # modèle compressé : décompressé d'abord, comme pour un déploiement
+
+    try:
+        version = paquets.version_prete(params, journal, modele, afficher=afficher)
+    except paquets.ErreurPaquet as exc:
+        raise RuntimeError(str(exc)) from None
+    if version is None:
         raise RuntimeError(f"Aucune version construite du modèle {modele.nom}.")
-    version = construits[-1]
+    paquets.noter_utilisation(version)
     modele_vmx = version / f"{modele.nom}.vmx"
     if modele.systeme == "opnsense":
         return tester_opnsense(params, journal, modele, modele_vmx, garder, afficher)
