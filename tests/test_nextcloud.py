@@ -5,17 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from vforge import depot, fiche, plan
-from vforge.config import Parametres
-from vforge.modifications import comparer, resume_plan
-from vforge.topologie import charger
+from forgewright import depot, fiche, plan
+from forgewright.config import Parametres
+from forgewright.modifications import comparer, resume_plan
+from forgewright.topologie import charger
 
 EXEMPLES = Path(__file__).parent.parent / "exemples"
 
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     p = Parametres.charger()
     p.initialiser()
     return p
@@ -65,7 +65,7 @@ def test_flux_publication_et_fiche_de_nextcloud():
     donnees = topo.model_dump(by_alias=True)
     donnees["zones"]["applis"] = {"vlan": 30}
     next(m for m in donnees["machines"] if m["nom"] == "SRV-NC")["zone"] = "applis"
-    from vforge.topologie import Topologie
+    from forgewright.topologie import Topologie
     libelles = [f[4] for f in plan.planifier(Topologie.model_validate(donnees)).flux]
     assert any(l.startswith("SRV-NC vers SRV-DC01") and "annuaire de Nextcloud" in l for l in libelles)
     assert any(l.startswith("SRV-NC vers SRV-BDD") and "base de Nextcloud" in l for l in libelles)

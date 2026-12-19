@@ -1,9 +1,9 @@
 # Démonstration « passer un service en HTTPS » (sujet type de l'E6), état de départ :
 # GLPI en HTTP, joignable seulement depuis la zone serveurs. La variante essai-https-modif.yml ajoute
 # une DMZ et un reverse proxy qui publie GLPI en HTTPS.
-#   vforge lab deployer exemples/essai-https.yml
-#   vforge lab plan-modif exemples/essai-https-modif.yml   (aperçu)
-#   vforge lab appliquer exemples/essai-https-modif.yml    (instantané, modification, tests, retour arrière si écart)
+#   forgewright lab deployer exemples/essai-https.yml
+#   forgewright lab plan-modif exemples/essai-https-modif.yml   (aperçu)
+#   forgewright lab appliquer exemples/essai-https-modif.yml    (instantané, modification, tests, retour arrière si écart)
 lab: essai-https
 profil: 16go
 mode: examen

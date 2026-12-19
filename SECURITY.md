@@ -3,10 +3,10 @@
 ## Signaler une faille
 
 Merci de **ne pas ouvrir de ticket public** pour une faille de sécurité. Utiliser le signalement privé de GitHub :
-onglet **Security** du dépôt, puis **Report a vulnerability**. Indiquer la version de VForge (`vforge version`), le
+onglet **Security** du dépôt, puis **Report a vulnerability**. Indiquer la version de ForgeWright (`forgewright version`), le
 système hôte, les étapes pour reproduire le problème et son effet.
 
-Chaque signalement reçoit une réponse sous 7 jours. VForge est un projet étudiant maintenu sur le temps libre : les
+Chaque signalement reçoit une réponse sous 7 jours. ForgeWright est un projet étudiant maintenu sur le temps libre : les
 corrections sont publiées dès que possible, et le signalement est mentionné dans la note de version, avec l'accord
 de son auteur.
 
@@ -16,14 +16,14 @@ Seule la dernière version publiée reçoit des corrections de sécurité.
 
 ## Périmètre
 
-VForge crée des **environnements de formation** : les labs ne doivent pas être exposés à Internet ni contenir de
+ForgeWright crée des **environnements de formation** : les labs ne doivent pas être exposés à Internet ni contenir de
 données réelles. Le mode `examen` utilise volontairement des mots de passe simples, affichés à l'écran : ce n'est
 pas une faille.
 
 Sont dans le périmètre, par exemple :
 
 - la fuite d'un secret du coffre (journaux, fichiers de lab, ligne de commande, interface web) ;
-- l'accès à l'interface web locale (`vforge web`) depuis une autre machine ou sans son jeton ;
+- l'accès à l'interface web locale (`forgewright web`) depuis une autre machine ou sans son jeton ;
 - l'acceptation d'une image ou d'un paquet dont l'empreinte ou la signature ne correspond pas ;
 - l'exécution de code non prévu à partir d'un fichier de lab.
 
@@ -33,7 +33,7 @@ Sont dans le périmètre, par exemple :
   part.
 - Secrets transmis aux machines par des variables effacées par la machine après lecture, jamais sur une ligne
   de commande ni dans les journaux. Limite connue : le mot de passe du premier démarrage reste écrit dans le
-  fichier `.vmx` de la machine (dossier du lab, sur le PC) jusqu'à son arrêt par `vforge lab arreter`, qui
+  fichier `.vmx` de la machine (dossier du lab, sur le PC) jusqu'à son arrêt par `forgewright lab arreter`, qui
   l'en retire ; il est aussi rangé dans le coffre.
 - Images vérifiées par leur empreinte officielle, ISO Windows par la signature de Microsoft, pilotes virtio-win par
   une empreinte SHA-256 fixée dans le code.

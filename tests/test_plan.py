@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from vforge import plan
-from vforge.topologie import charger
+from forgewright import plan
+from forgewright.topologie import charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
 
@@ -23,7 +23,7 @@ def test_plan_du_lab_de_reference():
     assert client.cartes[0].adresse == "dhcp" and client.domaine
     # Profil 16 Go : 8 Go de VM, sous le budget ; seul le pare-feu manque.
     assert p.memoire_totale == 8 * 1024
-    assert p.avertissements == ["Modèle opnsense pas encore construit : vforge modele preparer opnsense"]
+    assert p.avertissements == ["Modèle opnsense pas encore construit : forgewright modele preparer opnsense"]
 
 
 def test_plan_signale_la_memoire_excessive():
@@ -42,7 +42,7 @@ def test_description_lisible():
 
 def test_dmz_utilise_le_resolveur_du_pare_feu():
     from pathlib import Path
-    from vforge.topologie import charger
+    from forgewright.topologie import charger
     topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
     vms = {vm.nom: vm for vm in plan.planifier(topo).vms}
     assert vms["SRV-RP"].dns == "10.5.20.254"   # la DMZ ne joint pas le contrôleur de domaine

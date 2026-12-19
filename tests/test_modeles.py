@@ -2,9 +2,9 @@ import hashlib
 
 import pytest
 
-from vforge import modeles
-from vforge.coffre import Coffre
-from vforge.config import Parametres
+from forgewright import modeles
+from forgewright.coffre import Coffre
+from forgewright.config import Parametres
 
 MAITRE = "mot-de-passe-maitre-solide"
 DEBIAN = modeles.CATALOGUE["debian13"]
@@ -12,7 +12,7 @@ DEBIAN = modeles.CATALOGUE["debian13"]
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     p = Parametres.charger()
     p.initialiser()
     return p
@@ -102,9 +102,9 @@ def test_nettoyage_garde_les_versions_utilisees(params):
 
 
 def test_iso_libre_retelecharge_s_il_manque(tmp_path, monkeypatch):
-    from vforge import depot, modeles
-    from vforge.config import Parametres
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    from forgewright import depot, modeles
+    from forgewright.config import Parametres
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     params = Parametres.charger()
     params.initialiser()
     appels = []
@@ -120,3 +120,16 @@ def test_iso_libre_retelecharge_s_il_manque(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(modeles.ErreurModele, match="Microsoft Evaluation Center"):
         modeles.iso_ou_telechargement(params, modeles.CATALOGUE["win11"], afficher=lambda _: None)
+
+
+def test_clone_cree_sous_l_ancien_nom_garde_sa_version(params):
+    """Clone lié créé sous C:\\VForge (avant le changement de nom) : sa version de modèle n'est pas supprimée."""
+    _version(params, "20261205-2233")
+    utilisee = _version(params, "20261205-2317")
+    _version(params, "20261206-1000")
+    clone = params.labs / "lab1" / "srv"
+    clone.mkdir(parents=True)
+    ancien = f"C:\\VForge\\modeles\\{DEBIAN.nom}\\{utilisee.name}\\disk-000001.vmdk"
+    (clone / "srv-cl1.vmdk").write_text(f'# Disk DescriptorFile\nparentFileNameHint="{ancien}"\n')
+    assert modeles.clones_dependants(params, utilisee)
+    assert utilisee not in modeles.nettoyer(params, None, DEBIAN, appliquer=False, afficher=lambda _: None)

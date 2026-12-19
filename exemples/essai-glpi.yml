@@ -1,5 +1,5 @@
 # Essai de GLPI : contrôleur de domaine (forêt, DNS) et serveur GLPI relié à l'annuaire.
-# Vérification : vforge lab verifier exemples/essai-glpi.yml
+# Vérification : forgewright lab verifier exemples/essai-glpi.yml
 lab: essai-glpi
 profil: 16go
 mode: examen

@@ -3,8 +3,8 @@ import io
 
 import pytest
 
-from vforge import depot, diagnostic
-from vforge.config import Parametres
+from forgewright import depot, diagnostic
+from forgewright.config import Parametres
 
 CONTENU = b"contenu iso " * 50000
 NOM = "debian-13.8.0-amd64-netinst.iso"
@@ -40,7 +40,7 @@ def serveur(coupure_au_premier=False):
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     monkeypatch.setattr(depot.time, "sleep", lambda _: None)
     p = Parametres.charger()
     p.initialiser()
@@ -84,8 +84,8 @@ def test_diagnostic_signale_les_manques(params, monkeypatch):
     monkeypatch.setattr(diagnostic, "regle_pare_feu_presente", lambda: False)
     controles = {c.nom: c for c in diagnostic.controler(params)}
     assert controles["VMware Workstation"].etat == diagnostic.ERREUR
-    assert controles["ISO debian13"].solution == "vforge depot telecharger debian13"
-    assert controles["Coffre de secrets"].solution == "vforge coffre creer"
+    assert controles["ISO debian13"].solution == "forgewright depot telecharger debian13"
+    assert controles["Coffre de secrets"].solution == "forgewright coffre creer"
 
 
 SIGNE = "Valid|CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
@@ -113,7 +113,7 @@ def test_iso_windows_non_signe_refuse(params):
 
 
 def test_modele_windows_trouve_son_iso(params):
-    from vforge import modeles
+    from forgewright import modeles
     (params.iso / "winserver2025-eval-fr.iso").write_bytes(b"x")
     modele = modeles.obtenir("winserver2025-core")
     assert modeles.trouver_iso(params, modele).name == "winserver2025-eval-fr.iso"
@@ -148,7 +148,7 @@ def test_openssh_telecharge_et_verifie(params):
 
 def test_opnsense_telechargement_verifie(params, monkeypatch, tmp_path):
     import bz2, hashlib, io
-    from vforge import depot
+    from forgewright import depot
     contenu = b"ISO OPNSENSE " * 1000
     compresse = bz2.compress(contenu)
     empreinte = hashlib.sha256(compresse).hexdigest()
@@ -178,7 +178,7 @@ def test_opnsense_telechargement_verifie(params, monkeypatch, tmp_path):
 
 def test_glpi_derniere_corrective_verifiee(params):
     import hashlib, io, json
-    from vforge import depot
+    from forgewright import depot
     contenu = b"archive glpi"
     empreinte = hashlib.sha256(contenu).hexdigest()
     versions = [
@@ -206,7 +206,7 @@ def test_glpi_derniere_corrective_verifiee(params):
 
 
 def test_nettoyage_du_depot(params):
-    from vforge import depot as d
+    from forgewright import depot as d
     (params.racine / "depot" / "packer-cache").mkdir(parents=True)
     (params.racine / "depot" / "packer-cache" / "x.iso").write_bytes(b"0" * 10)
     params.iso.mkdir(parents=True, exist_ok=True)
@@ -230,8 +230,8 @@ def test_nettoyage_du_depot(params):
 
 
 def test_iso_partage_par_deux_modeles_compte_une_fois(params):
-    from vforge import depot as d
-    from vforge.modeles import CATALOGUE
+    from forgewright import depot as d
+    from forgewright.modeles import CATALOGUE
     params.iso.mkdir(parents=True, exist_ok=True)
     iso = params.iso / "winserver2025-eval-fr.iso"
     iso.write_bytes(b"0" * 100)

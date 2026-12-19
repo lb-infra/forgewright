@@ -2,7 +2,7 @@ import importlib.util
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-SCRIPT = Path(__file__).parent.parent / "src" / "vforge" / "gabarits" / "opnsense" / "scripts" / "vforge-premier-demarrage.py"
+SCRIPT = Path(__file__).parent.parent / "src" / "forgewright" / "gabarits" / "opnsense" / "scripts" / "vforge-premier-demarrage.py"
 USINE = """<?xml version="1.0"?>
 <opnsense><system><hostname>OPNsense</hostname><domain>localdomain</domain>
 <user><name>root</name><password>ancien</password></user></system>

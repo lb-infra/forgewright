@@ -4,14 +4,14 @@ import logging
 
 import pytest
 
-from vforge import enchainement
-from vforge.config import Parametres
-from vforge.modeles import CATALOGUE
+from forgewright import enchainement
+from forgewright.config import Parametres
+from forgewright.modeles import CATALOGUE
 
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     p = Parametres.charger()
     p.initialiser()
     return p

@@ -1,7 +1,7 @@
 # Lab Active Directory dans Proxmox VE (chantier Proxmox, tâche J) : contrôleur de domaine Windows Server 2025
 # Core (forêt, DNS, DHCP pour la zone clients par le relais du pare-feu) et un serveur Debian joint au domaine.
 # Tient dans l'hôte Proxmox imbriqué du lab essai-proxmox (environ 4 Go) :
-#   vforge proxmox deployer essai-proxmox exemples/pve-ad.yml
+#   forgewright proxmox deployer essai-proxmox exemples/pve-ad.yml
 lab: pve-ad
 profil: 16go
 mode: examen

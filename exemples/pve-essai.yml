@@ -1,6 +1,6 @@
 # Premier lab déployé dans Proxmox VE (chantier Proxmox, tâche G) : pare-feu OPNsense, deux zones en VLAN,
 # une Debian dans chacune. Se déploie dans l'hôte Proxmox du lab essai-proxmox :
-#   vforge proxmox deployer essai-proxmox exemples/pve-essai.yml
+#   forgewright proxmox deployer essai-proxmox exemples/pve-essai.yml
 lab: pve-essai
 profil: 16go
 mode: examen

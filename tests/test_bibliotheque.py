@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from vforge import bibliotheque as bib
+from forgewright import bibliotheque as bib
 
 EXISTANT = '''.encoding = "windows-1252"
 vmlist1.config = "folder1"
@@ -58,15 +58,15 @@ def test_vm_des_labs_rangees_par_lab_le_reste_intact(tmp_path):
     texte = fichier.read_bytes().decode("windows-1252")
     biblio = bib.Bibliotheque(texte)
     racine = biblio.dossiers(0)
-    assert set(racine) == {"VM Base", "VForge"}
-    vforge = racine["VForge"]
+    assert set(racine) == {"VM Base", "ForgeWright"}
+    vforge = racine["ForgeWright"]
     assert set(biblio.dossiers(vforge)) == {"essai-web", "pve"}
     assert biblio._champ(biblio.vm(glpi), "ParentID") == str(biblio.dossiers(vforge)["essai-web"])
     assert biblio._champ(biblio.vm(bdd), "UUID") == "56 4d 01 02 03 04 05 06-07 08 09 0a 0b 0c 0d 0e"
     # Entrées de l'utilisateur intactes, entrée de lab disparue retirée (et son index), sauvegarde faite.
     assert 'vmlist3.DisplayName = "BASE Debian 13"' in texte and 'vmlist4.config = ""' in texte
     assert "SRV-X" not in texte and 'index.count = "1"' in texte and "\r\n" in texte
-    assert (tmp_path / "inventory.vmls.vforge.bak").exists()
+    assert (tmp_path / "inventory.vmls.forgewright.bak").exists()
 
     # Deuxième passage : rien à changer, fichier non réécrit.
     avant = fichier.read_bytes()
@@ -75,12 +75,12 @@ def test_vm_des_labs_rangees_par_lab_le_reste_intact(tmp_path):
     assert not (bilan["ajoutees"] or bilan["deplacees"] or bilan["retirees"])
     assert fichier.read_bytes() == avant
 
-    # Lab détruit : ses entrées et son dossier disparaissent ; plus aucun lab : le dossier VForge aussi.
+    # Lab détruit : ses entrées et son dossier disparaissent ; plus aucun lab : le dossier ForgeWright aussi.
     for vmx in (glpi, bdd):
         vmx.unlink()
     bib.synchroniser({"pve": {"FW-01": fw}}, labs, fichier, ouvert=lambda: False)
     biblio = bib.Bibliotheque(fichier.read_bytes().decode("windows-1252"))
-    assert set(biblio.dossiers(biblio.dossiers(0)["VForge"])) == {"pve"}
+    assert set(biblio.dossiers(biblio.dossiers(0)["ForgeWright"])) == {"pve"}
     fw.unlink()
     bib.synchroniser({}, labs, fichier, ouvert=lambda: False)
     biblio = bib.Bibliotheque(fichier.read_bytes().decode("windows-1252"))
@@ -100,4 +100,21 @@ def test_bibliotheque_absente_creee(tmp_path):
     vmx = _vmx(tmp_path / "labs", "essai", "A")
     bib.synchroniser({"essai": {"A": vmx}}, tmp_path / "labs", fichier, ouvert=lambda: False)
     biblio = bib.Bibliotheque(fichier.read_text(encoding="windows-1252"))
-    assert biblio.vm(vmx) is not None and "VForge" in biblio.dossiers(0)
+    assert biblio.vm(vmx) is not None and "ForgeWright" in biblio.dossiers(0)
+
+
+def test_dossier_de_l_ancien_nom_renomme(tmp_path):
+    """Bibliothèque rangée par VForge 1.0.0 : le dossier « VForge » devient « ForgeWright », contenu gardé."""
+    fichier = tmp_path / "inventory.vmls"
+    vmx = _vmx(tmp_path / "labs", "essai", "A")
+    fichier.write_text('.encoding = "windows-1252"\n'
+                       'vmlist1.config = "folder1"\nvmlist1.Type = "2"\nvmlist1.DisplayName = "VForge"\n'
+                       'vmlist1.ParentID = "0"\nvmlist1.ItemID = "1"\nvmlist1.SeqID = "0"\n'
+                       'vmlist2.config = "folder2"\nvmlist2.Type = "2"\nvmlist2.DisplayName = "essai"\n'
+                       'vmlist2.ParentID = "1"\nvmlist2.ItemID = "2"\nvmlist2.SeqID = "0"\n'
+                       f'vmlist3.config = "{vmx}"\nvmlist3.DisplayName = "A"\nvmlist3.ParentID = "2"\n'
+                       'vmlist3.ItemID = "3"\nvmlist3.SeqID = "0"\n', encoding="windows-1252")
+    bilan = bib.synchroniser({"essai": {"A": vmx}}, tmp_path / "labs", fichier, ouvert=lambda: False)
+    biblio = bib.Bibliotheque(fichier.read_text(encoding="windows-1252"))
+    assert set(biblio.dossiers(0)) == {"ForgeWright"} and bilan["ajoutees"] == []
+    assert biblio._champ(biblio.vm(vmx), "ParentID") == str(biblio.dossiers(biblio.dossiers(0)["ForgeWright"])["essai"])

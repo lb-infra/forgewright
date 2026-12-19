@@ -1,6 +1,6 @@
 # Lab de services dans Proxmox VE (chantier Proxmox, tâche H) : GLPI, base sur un serveur MariaDB dédié,
 # publication HTTPS par un reverse proxy en DMZ. Rôles rejoués par l'agent invité QEMU :
-#   vforge proxmox deployer essai-proxmox exemples/pve-web.yml
+#   forgewright proxmox deployer essai-proxmox exemples/pve-web.yml
 lab: pve-web
 profil: 16go
 mode: examen

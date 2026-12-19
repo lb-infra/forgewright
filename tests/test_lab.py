@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from vforge import lab, plan
-from vforge.coffre import Coffre
-from vforge.config import Parametres
-from vforge.modeles import CATALOGUE
-from vforge.topologie import charger
+from forgewright import lab, plan
+from forgewright.coffre import Coffre
+from forgewright.config import Parametres
+from forgewright.modeles import CATALOGUE
+from forgewright.topologie import charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
 VERIFIER_PLACE = lab.verifier_place  # gardée avant que la fixture place_suffisante ne la remplace
@@ -27,7 +27,7 @@ class FausseVMware:
 
     @staticmethod
     def definir_guestinfo(vmx, valeurs):
-        from vforge.vmware import VMware
+        from forgewright.vmware import VMware
         VMware.definir_guestinfo(vmx, valeurs)
 
     def demarrer(self, vmx):
@@ -68,7 +68,7 @@ def archive_glpi(tmp_path, monkeypatch):
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     p = Parametres.charger()
     p.initialiser()
     Coffre(p.coffre).creer("maitre-de-test-1")
@@ -143,7 +143,7 @@ def test_modele_manquant_explique(params):
     for vm in p.vms:
         if vm.nom == "SRV-DC01":
             vm.modele = "winserver2025-gui"  # pas construit dans ce test
-    with pytest.raises(lab.ErreurLab, match="vforge modele preparer winserver2025-gui"):
+    with pytest.raises(lab.ErreurLab, match="forgewright modele preparer winserver2025-gui"):
         lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=False,
                      vmware=FausseVMware(), afficher=lambda _: None)
 
@@ -156,7 +156,7 @@ def test_politique_base():
 
 
 def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
-    from vforge import roles
+    from forgewright import roles
     monkeypatch.setattr(roles.time, "sleep", lambda _: None)
     appels, deposes = [], []
 
@@ -226,7 +226,7 @@ def test_acces_donne_adresse_wan_et_noms(params, tmp_path):
     infos = lab.acces(params, p, vmware=VM())
     assert infos["adresse"] == "192.168.80.130"
     assert infos["noms"] == ["glpi.vertex.internal"]
-    assert infos["sujet"] == "AC VForge tp-ad-glpi"
+    assert infos["sujet"] == "AC ForgeWright tp-ad-glpi"
 
 
 def test_attente_arretee_par_une_erreur_signalee(tmp_path):
@@ -242,7 +242,7 @@ def test_attente_arretee_par_une_erreur_signalee(tmp_path):
 
 
 def test_guestinfo_encode_le_caractere_d_echappement_vmware(tmp_path):
-    from vforge.vmware import VMware
+    from forgewright.vmware import VMware
     vmx = tmp_path / "FW-01.vmx"
     vmx.write_text('displayName = "FW-01"\n', encoding="utf-8")
     VMware.definir_guestinfo(vmx, {"vforge.publication": "10.5.20.10|10.5.10.10:80"})
@@ -252,7 +252,7 @@ def test_guestinfo_encode_le_caractere_d_echappement_vmware(tmp_path):
 
 def test_base_glpi_sur_serveur_dedie(params, archive_glpi):
     """essai-web : MariaDB avant GLPI, compte de base limité à l'adresse de GLPI, mot de passe hors de l'hôte."""
-    from vforge import pki, roles
+    from forgewright import pki, roles
     topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
     p = plan.planifier(topo)
     assert p.bdd == ("SRV-BDD", "10.5.10.11")
@@ -371,7 +371,7 @@ class VMwareArret(FausseVMware):
         self.arrets, self.sourdes = [], set(sourde)
 
     def arreter(self, vmx, force=False):
-        from vforge.vmware import ErreurVMware
+        from forgewright.vmware import ErreurVMware
         if vmx.parent.name in self.sourdes and not force:
             raise ErreurVMware("vmrun stop : délai dépassé")
         self.arrets.append((vmx.parent.name, force))
@@ -382,7 +382,7 @@ def _lab_deploye(params, monkeypatch, vmware):
     monkeypatch.setattr(lab.time, "sleep", lambda _: None)
     topo, _ = charger(EXEMPLE)
     p = plan.planifier(topo)
-    monkeypatch.setattr("vforge.roles.appliquer", lambda *a, **k: None)
+    monkeypatch.setattr("forgewright.roles.appliquer", lambda *a, **k: None)
     etat = lab.deployer(params, logging.getLogger("t"), p, EXEMPLE, "maitre-de-test-1", examen=True,
                         vmware=vmware, afficher=lambda _: None)
     etat["machines"]["SRV-DC01"]["roles"] = ["ad-foret", "dns", "dhcp"]
@@ -428,7 +428,7 @@ def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch)
 def test_arret_d_un_lab_proxmox_renvoie_vers_la_bonne_commande(params):
     lab.ecrire_etat(params, {"lab": "pve-x", "machines": {"A": {"vmid": 1}}, "hyperviseur": "proxmox",
                              "hote": "essai-proxmox", "fichier": "pve-x.yml"})
-    with pytest.raises(lab.ErreurLab, match="vforge proxmox arreter essai-proxmox pve-x.yml"):
+    with pytest.raises(lab.ErreurLab, match="forgewright proxmox arreter essai-proxmox pve-x.yml"):
         lab.arreter(params, "pve-x", vmware=FausseVMware())
 
 
@@ -439,5 +439,5 @@ def test_place_verifiee_avant_clonage(params, monkeypatch):
     monkeypatch.setattr(lab.shutil, "disk_usage", lambda _: Usage(100 * 1024**3, 90 * 1024**3, 10 * 1024**3))
     VERIFIER_PLACE(params, 0)
     VERIFIER_PLACE(params, 1)  # 3 + 5 Go conseillés, 10 libres
-    with pytest.raises(lab.ErreurLab, match="vforge espace"):
+    with pytest.raises(lab.ErreurLab, match="forgewright espace"):
         VERIFIER_PLACE(params, 2)  # 6 + 5 Go conseillés

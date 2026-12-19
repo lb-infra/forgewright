@@ -3,14 +3,14 @@ import threading
 
 import pytest
 
-from vforge import lab
-from vforge.config import Parametres
-from vforge.web import COOKIE, Interface
+from forgewright import lab
+from forgewright.config import Parametres
+from forgewright.web import COOKIE, Interface
 
 
 @pytest.fixture
 def interface(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     params = Parametres.charger()
     params.initialiser()
     # Nom piégé mais permis par Windows (« < » et « > » sont interdits dans un nom de dossier) : « & » et « ' »

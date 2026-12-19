@@ -1,8 +1,8 @@
-# Variante d'essai-web pour « vforge lab appliquer » : ajout de Nextcloud (SRV-NC), base sur SRV-BDD,
+# Variante d'essai-web pour « forgewright lab appliquer » : ajout de Nextcloud (SRV-NC), base sur SRV-BDD,
 # comptes de l'AD, publié en HTTPS par SRV-RP à côté de GLPI.
 # Essai de publication HTTPS : GLPI (zone serveurs, base sur SRV-BDD) publié par un reverse proxy nginx en DMZ.
 # Le pare-feu redirige 80/443 de son adresse WAN vers le reverse proxy, qui seul peut joindre GLPI.
-# Après déploiement : vforge lab verifier exemples/essai-web.yml, puis vforge lab acces exemples/essai-web.yml
+# Après déploiement : forgewright lab verifier exemples/essai-web.yml, puis forgewright lab acces exemples/essai-web.yml
 lab: essai-web
 profil: 16go
 mode: examen

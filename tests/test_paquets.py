@@ -5,9 +5,9 @@ import time
 
 import pytest
 
-from vforge import paquets
-from vforge.config import Parametres
-from vforge.modeles import CATALOGUE
+from forgewright import paquets
+from forgewright.config import Parametres
+from forgewright.modeles import CATALOGUE
 
 JOURNAL = logging.getLogger("t")
 
@@ -20,7 +20,7 @@ def convertir_simule(source, destination, type_disque):
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     p = Parametres.charger()
     p.initialiser()
     return p
