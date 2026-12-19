@@ -2,7 +2,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from vforge import pki
+from forgewright import pki
 
 
 def test_ac_et_certificat_de_serveur():
@@ -26,7 +26,7 @@ def test_requete_https_verifie_le_certificat_avec_l_ac_du_lab(tmp_path):
     import socket
     import ssl
     import threading
-    from vforge import lab
+    from forgewright import lab
     cle_ac, cert_ac = pki.creer_ac("essai", "essai.internal")
     cle, cert = pki.emettre(cle_ac, cert_ac, ["glpi.essai.internal"])
     (tmp_path / "ac.crt").write_text(cert_ac)

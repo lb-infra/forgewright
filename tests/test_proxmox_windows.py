@@ -4,10 +4,10 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from vforge import proxmox as pxm
-from vforge import proxmox_windows as pw
-from vforge.constructeur import DOSSIER_GABARITS
-from vforge.gabarits import rendre
+from forgewright import proxmox as pxm
+from forgewright import proxmox_windows as pw
+from forgewright.constructeur import DOSSIER_GABARITS
+from forgewright.gabarits import rendre
 
 NS = {"u": "urn:schemas-microsoft-com:unattend"}
 SERVEUR = {"image_index": "1", "poste_client": "false"}
@@ -248,7 +248,7 @@ class FauxSSH:
 
 
 def test_redemarrage_attend_un_vrai_nouveau_demarrage(monkeypatch):
-    from vforge import constructeur
+    from forgewright import constructeur
     monkeypatch.setattr(pw.time, "sleep", lambda _: None)
     monkeypatch.setattr(constructeur, "executer", lambda *a, **k: 0)
     # 1re reconnexion : Windows pas encore arrêté (même heure de démarrage) ; 2e : redémarré

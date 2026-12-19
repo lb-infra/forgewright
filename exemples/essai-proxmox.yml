@@ -1,7 +1,7 @@
-# Hôte Proxmox VE imbriqué dans VMware Workstation, pour développer et tester le fournisseur Proxmox de VForge
+# Hôte Proxmox VE imbriqué dans VMware Workstation, pour développer et tester le fournisseur Proxmox de ForgeWright
 # avant le matériel réel. SRV-PVE est sur le réseau NAT de VMware : son interface web (port 8006) est
 # joignable depuis le PC, comme un serveur physique. Il faut que Hyper-V soit désactivé sur l'hôte.
-# Après déploiement : vforge lab fiche exemples/essai-proxmox.yml --secrets
+# Après déploiement : forgewright lab fiche exemples/essai-proxmox.yml --secrets
 lab: essai-proxmox
 profil: 32go
 mode: examen

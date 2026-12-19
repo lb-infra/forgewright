@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from vforge import vmware
-from vforge.vmware import ErreurVMware, VMware
+from forgewright import vmware
+from forgewright.vmware import ErreurVMware, VMware
 
 
 class FauxVmrun:
@@ -29,8 +29,8 @@ def pilote(monkeypatch):
 
 
 def test_liste_des_vm_en_marche(pilote):
-    v, _ = pilote({"list": (0, "Total running VMs: 1\nC:\\VForge\\labs\\a\\a.vmx\n")})
-    assert v.en_marche() == [Path("C:\\VForge\\labs\\a\\a.vmx")]
+    v, _ = pilote({"list": (0, "Total running VMs: 1\nC:\\ForgeWright\\labs\\a\\a.vmx\n")})
+    assert v.en_marche() == [Path("C:\\ForgeWright\\labs\\a\\a.vmx")]
 
 
 def test_instantane_cree_seulement_s_il_manque(pilote):
@@ -119,10 +119,10 @@ def test_guestinfo_ajoute_au_vmx(tmp_path):
 
 
 def test_nettoyer_essais(pilote, tmp_path, monkeypatch):
-    from vforge import sante
-    from vforge.config import Parametres
+    from forgewright import sante
+    from forgewright.config import Parametres
 
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     params = Parametres.charger()
     for nom in ("essai-a", "essai-b"):
         dossier = params.labs / "_essais" / nom

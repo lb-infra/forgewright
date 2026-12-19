@@ -1,15 +1,15 @@
 # Guide de l'étudiant
 
-Ce guide accompagne pas à pas l'installation et l'utilisation de VForge, de la première installation à
-l'entraînement à l'épreuve E6. Dans tout le guide, `vforge` désigne la commande complète
-`.\.venv\Scripts\python -m vforge`, lancée depuis le dossier de VForge (`C:\Dev\vforge`). Ajouter `--help` après
+Ce guide accompagne pas à pas l'installation et l'utilisation de ForgeWright, de la première installation à
+l'entraînement à l'épreuve E6. Dans tout le guide, `forgewright` désigne la commande complète
+`.\.venv\Scripts\python -m forgewright`, lancée depuis le dossier de ForgeWright (`C:\Dev\forgewright`). Ajouter `--help` après
 n'importe quelle commande affiche ses options.
 
 ## Sommaire
 
 1. [Prérequis](#1-prérequis)
 2. [Installation](#2-installation)
-3. [Comment fonctionne VForge](#3-comment-fonctionne-vforge)
+3. [Comment fonctionne ForgeWright](#3-comment-fonctionne-forgewright)
 4. [Préparer les images et les modèles](#4-préparer-les-images-et-les-modèles)
 5. [Décrire un lab](#5-décrire-un-lab)
 6. [Déployer, vérifier, utiliser](#6-déployer-vérifier-utiliser)
@@ -29,60 +29,60 @@ n'importe quelle commande affiche ses options.
 | Disque libre | 150 Go | 250 Go | modèles (40 à 50 Go), labs, instantanés |
 | Processeur | virtualisation matérielle activée | 8 cœurs | sans VT-x ou AMD-V, aucune VM ne démarre |
 
-**Logiciels à installer avant VForge :**
+**Logiciels à installer avant ForgeWright :**
 
 - **VMware Workstation Pro**, gratuit pour tout usage. Il se télécharge sur le site de Broadcom (création d'un compte
   gratuit demandée).
 - **Python 3.12 ou plus récent**, depuis [python.org](https://www.python.org/downloads/). À l'installation, cocher
   « Add python.exe to PATH ».
-- **Git**, depuis [git-scm.com](https://git-scm.com/downloads), pour récupérer VForge et ses mises à jour.
+- **Git**, depuis [git-scm.com](https://git-scm.com/downloads), pour récupérer ForgeWright et ses mises à jour.
 
-**Virtualisation matérielle :** si `vforge diagnostic` la signale désactivée, il faut l'activer dans le BIOS ou
+**Virtualisation matérielle :** si `forgewright diagnostic` la signale désactivée, il faut l'activer dans le BIOS ou
 l'UEFI du PC (option « Intel Virtualization Technology », « VT-x » ou « SVM Mode » selon les marques).
 
-Aucun droit administrateur n'est nécessaire pour utiliser VForge : tout se fait dans un PowerShell normal.
+Aucun droit administrateur n'est nécessaire pour utiliser ForgeWright : tout se fait dans un PowerShell normal.
 
 ## 2. Installation
 
 ```powershell
-git clone https://github.com/lb-infra/vforge.git C:\Dev\vforge
-cd C:\Dev\vforge
+git clone https://github.com/lb-infra/forgewright.git C:\Dev\forgewright
+cd C:\Dev\forgewright
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
 ```
 
-Ces commandes récupèrent VForge, créent un environnement Python isolé (`.venv`) et y installent VForge avec ses
+Ces commandes récupèrent ForgeWright, créent un environnement Python isolé (`.venv`) et y installent ForgeWright avec ses
 dépendances. On n'active pas l'environnement avec `Activate.ps1` : Windows bloque souvent les scripts PowerShell, et
-la forme `.\.venv\Scripts\python -m vforge` fonctionne partout, y compris avec Smart App Control.
+la forme `.\.venv\Scripts\python -m forgewright` fonctionne partout, y compris avec Smart App Control.
 
 **Premiers réglages :**
 
 ```powershell
-.\.venv\Scripts\python -m vforge init
-.\.venv\Scripts\python -m vforge coffre creer
-.\.venv\Scripts\python -m vforge diagnostic --corriger
+.\.venv\Scripts\python -m forgewright init
+.\.venv\Scripts\python -m forgewright coffre creer
+.\.venv\Scripts\python -m forgewright diagnostic --corriger
 ```
 
-- `init` crée les dossiers de données dans `C:\VForge` : dépôt d'images, modèles, modèles compressés, labs, coffre,
-  journaux. La variable d'environnement `VFORGE_RACINE` permet d'en choisir un autre (un second disque par exemple).
-- `coffre creer` crée le coffre chiffré où VForge range les mots de passe, clés et jetons des labs. Il demande un
+- `init` crée les dossiers de données dans `C:\ForgeWright` : dépôt d'images, modèles, modèles compressés, labs, coffre,
+  journaux. La variable d'environnement `FORGEWRIGHT_RACINE` permet d'en choisir un autre (un second disque par exemple).
+- `coffre creer` crée le coffre chiffré où ForgeWright range les mots de passe, clés et jetons des labs. Il demande un
   **mot de passe maître** de 12 caractères minimum. Il n'est enregistré nulle part : le perdre, c'est perdre l'accès
   aux secrets des labs (les labs eux-mêmes peuvent être recréés).
 - `diagnostic --corriger` vérifie Python, les dossiers, le coffre, VMware, les images et le pare-feu de Windows, et
   corrige ce qui peut l'être.
 
-**Mettre à jour VForge plus tard :**
+**Mettre à jour ForgeWright plus tard :**
 
 ```powershell
-cd C:\Dev\vforge
+cd C:\Dev\forgewright
 git pull
 .\.venv\Scripts\python -m pip install -e .
 ```
 
-## 3. Comment fonctionne VForge
+## 3. Comment fonctionne ForgeWright
 
 1. **Un fichier décrit le lab.** Zones réseau, machines, rôles et services sont écrits dans un fichier YAML. C'est la
-   seule source de vérité : VForge calcule tout le reste (adresses, règles du pare-feu, ordre des étapes).
+   seule source de vérité : ForgeWright calcule tout le reste (adresses, règles du pare-feu, ordre des étapes).
 2. **Des modèles servent de base.** Chaque système (Debian, Windows Server, Windows 11, OPNsense) est installé une
    seule fois, automatiquement, puis « scellé » : pour Windows, sysprep lui donne une identité neuve à chaque copie.
 3. **Les machines sont des clones liés.** Un clone lié ne stocke que ses différences avec le modèle : il est créé en
@@ -101,19 +101,19 @@ commande, qui reprend où elle s'était arrêtée.
 
 ## 4. Préparer les images et les modèles
 
-**Images officielles** (rangées dans `C:\VForge\depot\iso`) :
+**Images officielles** (rangées dans `C:\ForgeWright\depot\iso`) :
 
-- Debian et OPNsense : `vforge depot telecharger debian13` et `vforge depot telecharger opnsense`. VForge télécharge
+- Debian et OPNsense : `forgewright depot telecharger debian13` et `forgewright depot telecharger opnsense`. ForgeWright télécharge
   la version la plus récente et vérifie son empreinte officielle ; un téléchargement coupé reprend où il s'était
   arrêté.
 - Windows Server 2025 et Windows 11 : télécharger soi-même les ISO **d'évaluation** sur le site de Microsoft
-  (Evaluation Center), les copier dans `C:\VForge\depot\iso`, puis `vforge depot enregistrer <fichier>.iso`. VForge
-  vérifie la signature numérique de Microsoft. Les images Windows ne sont jamais redistribuées avec VForge.
+  (Evaluation Center), les copier dans `C:\ForgeWright\depot\iso`, puis `forgewright depot enregistrer <fichier>.iso`. ForgeWright
+  vérifie la signature numérique de Microsoft. Les images Windows ne sont jamais redistribuées avec ForgeWright.
 
 **Construire les modèles** (une seule fois) :
 
 ```powershell
-.\.venv\Scripts\python -m vforge modele preparer
+.\.venv\Scripts\python -m forgewright modele preparer
 ```
 
 La commande construit puis teste chaque modèle d'affilée, garde le PC éveillé et écrit un bilan dans les journaux :
@@ -127,14 +127,14 @@ on la lance, on peut partir. Un échec n'arrête pas les modèles suivants.
 | `winserver2025-gui` | Windows Server 2025 avec interface graphique | 12 à 18 min |
 | `win11` | Windows 11 Entreprise | 35 min |
 
-**Réglages imposés aux modèles**, visibles avec `vforge modele liste` : connexion SSH par clé uniquement (mots de
+**Réglages imposés aux modèles**, visibles avec `forgewright modele liste` : connexion SSH par clé uniquement (mots de
 passe refusés en SSH) et, pour Windows, mise en veille désactivée (une VM de labo qui s'endort est suspendue par
 l'hyperviseur). Le modèle Windows 11 contourne les contrôles TPM et Secure Boot : il est réservé aux labs.
 
 **Entretien :**
 
-- `vforge modele liste` : modèles, versions et état (prêt ou compressé).
-- `vforge modele tester <modèle>` : contrôles de sécurité sur un clone jetable (SID neuf, clés SSH propres, comptes).
+- `forgewright modele liste` : modèles, versions et état (prêt ou compressé).
+- `forgewright modele tester <modèle>` : contrôles de sécurité sur un clone jetable (SID neuf, clés SSH propres, comptes).
 - Les anciennes versions sont supprimées automatiquement après chaque construction, dès qu'aucun lab ne les utilise.
 
 ## 5. Décrire un lab
@@ -183,41 +183,41 @@ machines:
 
 | Clé d'une machine | Valeurs possibles |
 |---|---|
-| `modele` | `debian13`, `winserver2025-core`, `winserver2025-gui`, `win11` (le pare-feu `opnsense` est ajouté par VForge) |
+| `modele` | `debian13`, `winserver2025-core`, `winserver2025-gui`, `win11` (le pare-feu `opnsense` est ajouté par ForgeWright) |
 | `roles` (Windows Server) | `ad-foret`, `dns`, `dhcp` |
 | `services` (Debian) | `glpi`, `mariadb`, `nextcloud`, `reverse-proxy`, `proxmox` |
 | `ip` | numéro de l'hôte dans la zone, ou `dhcp` |
 | `domaine` | `true` pour joindre la machine au domaine (Windows ou Debian) |
 | `zone` | une zone du fichier ; `nat` est réservée à un hôte Proxmox, joignable depuis le PC |
 
-**Bonnes pratiques reprises par VForge :** un domaine en `.internal` (réservé à cet usage) plutôt qu'en `.local`
+**Bonnes pratiques reprises par ForgeWright :** un domaine en `.internal` (réservé à cet usage) plutôt qu'en `.local`
 (réservé à mDNS) ; refus par défaut sur le pare-feu, seuls les flux nécessaires sont ouverts ; base de données jamais
 exposée en DMZ.
 
 **Avant de déployer :**
 
-- `vforge valider <fichier>` signale les erreurs (adresse en double, zone inconnue, base exposée en DMZ...) et
+- `forgewright valider <fichier>` signale les erreurs (adresse en double, zone inconnue, base exposée en DMZ...) et
   affiche le plan d'adressage.
-- `vforge lab plan <fichier>` montre les réseaux, les machines, leurs adresses et la mémoire nécessaire, sans rien
+- `forgewright lab plan <fichier>` montre les réseaux, les machines, leurs adresses et la mémoire nécessaire, sans rien
   créer.
 
 ## 6. Déployer, vérifier, utiliser
 
 | Commande | Effet |
 |---|---|
-| `vforge lab deployer <fichier>` | crée et configure le lab ; relancée, ne refait que ce qui manque |
-| `vforge lab verifier <fichier>` | teste flux, blocages, services et publication HTTPS |
-| `vforge lab fiche <fichier>` | rôle, zone, adresses, services, comptes et flux de chaque machine (mots de passe masqués ; `--secrets` pour les voir, `--sortie fiche.md` pour une version Markdown sans mot de passe) |
-| `vforge lab acces <fichier>` | comment ouvrir depuis le PC les services publiés en HTTPS (fichier hosts, autorité de certification du lab) ; rien n'est modifié sans l'utilisateur |
-| `vforge lab console <lab> <machine>` | ouvre la machine dans VMware Workstation et rappelle le compte à utiliser |
-| `vforge lab etat <lab>` | machines, adresses prévues et vues, état |
-| `vforge web` | interface web locale : labs, machines, fiche, journaux, vérifier ou déployer depuis le navigateur |
+| `forgewright lab deployer <fichier>` | crée et configure le lab ; relancée, ne refait que ce qui manque |
+| `forgewright lab verifier <fichier>` | teste flux, blocages, services et publication HTTPS |
+| `forgewright lab fiche <fichier>` | rôle, zone, adresses, services, comptes et flux de chaque machine (mots de passe masqués ; `--secrets` pour les voir, `--sortie fiche.md` pour une version Markdown sans mot de passe) |
+| `forgewright lab acces <fichier>` | comment ouvrir depuis le PC les services publiés en HTTPS (fichier hosts, autorité de certification du lab) ; rien n'est modifié sans l'utilisateur |
+| `forgewright lab console <lab> <machine>` | ouvre la machine dans VMware Workstation et rappelle le compte à utiliser |
+| `forgewright lab etat <lab>` | machines, adresses prévues et vues, état |
+| `forgewright web` | interface web locale : labs, machines, fiche, journaux, vérifier ou déployer depuis le navigateur |
 
-Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, dans un dossier **VForge** avec un
-sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `vforge lab bibliotheque` plus
+Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, dans un dossier **ForgeWright** avec un
+sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `forgewright lab bibliotheque` plus
 tard), car Workstation la réécrit en quittant.
 
-**Interface web :** `vforge web` affiche une adresse `http://127.0.0.1:<port>/?jeton=...` et ouvre le navigateur.
+**Interface web :** `forgewright web` affiche une adresse `http://127.0.0.1:<port>/?jeton=...` et ouvre le navigateur.
 Elle n'est joignable que depuis le PC ; le jeton change à chaque lancement et ne doit pas être partagé. Laisser la
 fenêtre PowerShell ouverte, Ctrl+C arrête l'interface.
 
@@ -226,47 +226,47 @@ fenêtre PowerShell ouverte, Ctrl+C arrête l'interface.
 **Aucune machine ne doit tourner sans utilisation.** En fin de TP :
 
 ```powershell
-.\.venv\Scripts\python -m vforge lab arreter tp-ad-glpi
+.\.venv\Scripts\python -m forgewright lab arreter tp-ad-glpi
 ```
 
 Les machines s'éteignent proprement, dans l'ordre inverse du démarrage : postes, serveurs, annuaire, puis pare-feu.
 Une machine suspendue est d'abord reprise puis éteinte. Les machines ne gardent aucun fichier de mémoire sur le
-disque. `vforge lab arreter --tous` éteint tous les labs, `vforge lab demarrer <lab>` les rallume (pare-feu d'abord).
+disque. `forgewright lab arreter --tous` éteint tous les labs, `forgewright lab demarrer <lab>` les rallume (pare-feu d'abord).
 
 **Voir et libérer la place :**
 
 ```powershell
-.\.venv\Scripts\python -m vforge espace
-.\.venv\Scripts\python -m vforge espace --liberer
+.\.venv\Scripts\python -m forgewright espace
+.\.venv\Scripts\python -m forgewright espace --liberer
 ```
 
 `espace` montre ce qu'occupent les modèles, les labs, le dépôt et les journaux, et ce qui peut partir sans rien
 casser. `--liberer` fait ce ménage après confirmation : anciennes versions de modèles, images retéléchargeables,
 journaux de plus de 14 jours, mémoire des labs suspendus, modèles inutilisés depuis 30 jours. Un lab terminé se
-supprime avec `vforge lab detruire <lab>` (les modèles restent).
+supprime avec `forgewright lab detruire <lab>` (les modèles restent).
 
-**Modèles compressés :** un modèle qu'aucun lab n'utilise peut être compressé (`vforge modele compresser <modèle>
+**Modèles compressés :** un modèle qu'aucun lab n'utilise peut être compressé (`forgewright modele compresser <modèle>
 --appliquer`) : il ne reste que son paquet, environ 25 % plus petit pour Windows, 50 à 70 % pour Debian et
-OPNsense. Au déploiement suivant, VForge le décompresse tout seul en quelques minutes, après avoir vérifié son
-empreinte, au lieu de le reconstruire. `vforge modele fiche <modèle>` décrit le paquet (système, matériel, réglages,
+OPNsense. Au déploiement suivant, ForgeWright le décompresse tout seul en quelques minutes, après avoir vérifié son
+empreinte, au lieu de le reconstruire. `forgewright modele fiche <modèle>` décrit le paquet (système, matériel, réglages,
 logiciels inclus, empreinte, licence).
 
-Avant de créer des machines, VForge vérifie qu'il reste assez de place sur le disque et refuse de commencer sinon.
+Avant de créer des machines, ForgeWright vérifie qu'il reste assez de place sur le disque et refuse de commencer sinon.
 
 ## 8. Faire évoluer un lab
 
 Pour répondre à une demande du type « déplacer GLPI dans un nouveau VLAN » ou « passer GLPI en HTTPS » :
 
 1. Copier le fichier du lab et y faire le changement.
-2. `vforge lab plan-modif <fichier modifié>` liste chaque changement et les actions prévues ; un changement non pris en
+2. `forgewright lab plan-modif <fichier modifié>` liste chaque changement et les actions prévues ; un changement non pris en
    charge est refusé avec la marche à suivre. Rien n'est touché.
-3. `vforge lab appliquer <fichier modifié>` prend un instantané de sécurité, applique, puis vérifie. Au moindre écart,
+3. `forgewright lab appliquer <fichier modifié>` prend un instantané de sécurité, applique, puis vérifie. Au moindre écart,
    le lab revient tout seul à son état d'avant.
 
 Les exemples `essai-web-modif.yml`, `essai-https-modif.yml` et `essai-web-nextcloud.yml` montrent trois évolutions.
 
-**Instantanés manuels**, pour essayer librement et revenir en une minute : `vforge lab instantane <lab> <nom>`,
-`vforge lab restaurer <lab> <nom>`, `vforge lab instantanes <lab>`, `vforge lab supprimer-instantane <lab> <nom>`.
+**Instantanés manuels**, pour essayer librement et revenir en une minute : `forgewright lab instantane <lab> <nom>`,
+`forgewright lab restaurer <lab> <nom>`, `forgewright lab instantanes <lab>`, `forgewright lab supprimer-instantane <lab> <nom>`.
 
 ## 9. S'entraîner à l'épreuve E6
 
@@ -275,12 +275,12 @@ quatre phases de l'épreuve, puis vérifie le travail.
 
 | Commande | Effet |
 |---|---|
-| `vforge entrainement sujets <fichier>` | sujets possibles pour ce lab |
-| `vforge entrainement demarrer <fichier>` | instantané, tirage du sujet (`--sujet`, `--type evolution`, `modification` ou `depannage`), minutage ; `--examen` : conditions d'examen, ni procédure ni questions |
-| `vforge entrainement etat <lab>` | phase en cours, temps restant, questions probables pendant l'entretien |
-| `vforge entrainement procedure <lab>` | mode opératoire : notions, schéma, commandes expliquées, méthode graphique, pièges ; pour un dépannage, la méthode sans la panne |
-| `vforge entrainement recette <lab>` | tests du sujet, cause de la panne révélée, compte rendu Markdown |
-| `vforge entrainement terminer <lab>` | retour à l'état d'avant l'exercice (`--garder` conserve le travail) |
+| `forgewright entrainement sujets <fichier>` | sujets possibles pour ce lab |
+| `forgewright entrainement demarrer <fichier>` | instantané, tirage du sujet (`--sujet`, `--type evolution`, `modification` ou `depannage`), minutage ; `--examen` : conditions d'examen, ni procédure ni questions |
+| `forgewright entrainement etat <lab>` | phase en cours, temps restant, questions probables pendant l'entretien |
+| `forgewright entrainement procedure <lab>` | mode opératoire : notions, schéma, commandes expliquées, méthode graphique, pièges ; pour un dépannage, la méthode sans la panne |
+| `forgewright entrainement recette <lab>` | tests du sujet, cause de la panne révélée, compte rendu Markdown |
+| `forgewright entrainement terminer <lab>` | retour à l'état d'avant l'exercice (`--garder` conserve le travail) |
 
 | Phase | Minutes |
 |---|---|
@@ -291,57 +291,57 @@ quatre phases de l'épreuve, puis vérifie le travail.
 
 ## 10. Proxmox VE
 
-VForge déploie les mêmes labs dans Proxmox VE 9, avec le même fichier : seul le numéro de site change. Les machines
+ForgeWright déploie les mêmes labs dans Proxmox VE 9, avec le même fichier : seul le numéro de site change. Les machines
 sont pilotées par l'API de Proxmox (jeton d'API rangé dans le coffre, certificat épinglé) et par l'agent invité QEMU.
 Chaque zone devient une étiquette VLAN sur le pont `vmbr1`.
 
-Dans cette version, l'hôte Proxmox est lui-même déployé par VForge comme une VM de VMware Workstation
+Dans cette version, l'hôte Proxmox est lui-même déployé par ForgeWright comme une VM de VMware Workstation
 (`exemples\essai-proxmox.yml`, profil `32go`, 16 Go pour Proxmox). La connexion à un Proxmox existant (serveur de
 l'établissement, mini-PC) est prévue pour une prochaine version.
 
 | Étape | Commande |
 |---|---|
-| Déployer l'hôte | `vforge lab deployer exemples\essai-proxmox.yml` |
-| Vérifier l'API | `vforge proxmox verifier essai-proxmox` |
-| Créer le pont des zones | `vforge proxmox reseau essai-proxmox` |
-| Modèles | `vforge proxmox modele-debian essai-proxmox`, `modele-opnsense`, `modele-windows essai-proxmox <modèle>` |
-| Déployer un lab | `vforge proxmox deployer essai-proxmox exemples\pve-recette.yml` |
-| Arrêter, rallumer | `vforge proxmox arreter` et `vforge proxmox demarrer`, mêmes arguments |
-| Commande dans une machine | `vforge proxmox executer essai-proxmox <fichier> <machine> '<commande>'` |
-| Détruire | `vforge proxmox detruire essai-proxmox <fichier>` |
+| Déployer l'hôte | `forgewright lab deployer exemples\essai-proxmox.yml` |
+| Vérifier l'API | `forgewright proxmox verifier essai-proxmox` |
+| Créer le pont des zones | `forgewright proxmox reseau essai-proxmox` |
+| Modèles | `forgewright proxmox modele-debian essai-proxmox`, `modele-opnsense`, `modele-windows essai-proxmox <modèle>` |
+| Déployer un lab | `forgewright proxmox deployer essai-proxmox exemples\pve-recette.yml` |
+| Arrêter, rallumer | `forgewright proxmox arreter` et `forgewright proxmox demarrer`, mêmes arguments |
+| Commande dans une machine | `forgewright proxmox executer essai-proxmox <fichier> <machine> '<commande>'` |
+| Détruire | `forgewright proxmox detruire essai-proxmox <fichier>` |
 
 Interface web de Proxmox : `https://<adresse de SRV-PVE>:8006`, compte `admin`, domaine « Proxmox VE authentication
 server ». Pour faire tourner Proxmox dans Workstation, Hyper-V et la sécurité basée sur la virtualisation doivent
-être désactivés sur le PC (`vforge diagnostic` le vérifie).
+être désactivés sur le PC (`forgewright diagnostic` le vérifie).
 
 ## 11. Dépannage
 
-Tout ce que fait VForge est écrit dans `C:\VForge\journaux` : on commence toujours par là, puis on relance la même
+Tout ce que fait ForgeWright est écrit dans `C:\ForgeWright\journaux` : on commence toujours par là, puis on relance la même
 commande.
 
 | Fichier | Contenu |
 |---|---|
-| `vforge-<année>-<mois>.log` | journal général de toutes les commandes |
+| `forgewright-<année>-<mois>.log` | journal général de toutes les commandes |
 | `deploiement-<lab>-<date>.log` | déroulé d'un déploiement |
 | `modification-<lab>-<date>.log` | déroulé d'une modification, retour arrière compris |
 | `verification-<lab>-<date>.log` | résultat de chaque test |
 | `construction-<modèle>-<date>.log`, `bilan-<date>.txt` | construction des modèles |
-| `C:\VForge\labs\<lab>\<machine>\role-<rôle>.log` | sortie détaillée d'un rôle dans la machine |
+| `C:\ForgeWright\labs\<lab>\<machine>\role-<rôle>.log` | sortie détaillée d'un rôle dans la machine |
 
-**Outils :** `vforge diagnostic` (état du poste), `vforge lab diagnostic <lab> <machine>` (démarrage, réseau et
-filtrage d'une machine, même sans réseau), `vforge ecran` (capture de l'écran des machines en construction),
-`vforge lab console <lab> <machine>`.
+**Outils :** `forgewright diagnostic` (état du poste), `forgewright lab diagnostic <lab> <machine>` (démarrage, réseau et
+filtrage d'une machine, même sans réseau), `forgewright ecran` (capture de l'écran des machines en construction),
+`forgewright lab console <lab> <machine>`.
 
 | Symptôme | Cause probable | Que faire |
 |---|---|---|
 | « Mot de passe maître incorrect » | erreur de saisie | le retaper ; il n'est récupérable nulle part |
-| Le lab ne tient pas en mémoire | un autre lab tourne | `vforge lab arreter <autre lab>` |
-| « Espace disque insuffisant » | disque presque plein | `vforge espace`, puis `vforge espace --liberer` |
+| Le lab ne tient pas en mémoire | un autre lab tourne | `forgewright lab arreter <autre lab>` |
+| « Espace disque insuffisant » | disque presque plein | `forgewright espace`, puis `forgewright espace --liberer` |
 | `ÉCART` sur un flux après une modification | règle manquante ou service arrêté | lire le journal de modification ; le lab est déjà revenu à son instantané |
-| Une construction de modèle n'avance plus | écran bloqué dans la VM | `vforge ecran` pour voir l'écran, puis Ctrl+C : la construction inachevée est supprimée |
-| Les machines n'apparaissent pas dans Workstation | Workstation était ouvert | le fermer, puis `vforge lab bibliotheque` |
+| Une construction de modèle n'avance plus | écran bloqué dans la VM | `forgewright ecran` pour voir l'écran, puis Ctrl+C : la construction inachevée est supprimée |
+| Les machines n'apparaissent pas dans Workstation | Workstation était ouvert | le fermer, puis `forgewright lab bibliotheque` |
 | Proxmox refuse la connexion web | mauvais domaine | choisir « Proxmox VE authentication server » |
-| Le PC n'ouvre pas `https://glpi...` | fichier hosts ou autorité non importés | suivre `vforge lab acces` |
+| Le PC n'ouvre pas `https://glpi...` | fichier hosts ou autorité non importés | suivre `forgewright lab acces` |
 
 ## 12. Aide-mémoire
 

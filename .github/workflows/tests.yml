@@ -1,4 +1,4 @@
-# Tests de VForge sous Windows et sous Linux à chaque envoi sur GitHub : VForge doit fonctionner sur les deux
+# Tests de ForgeWright sous Windows et sous Linux à chaque envoi sur GitHub : ForgeWright doit fonctionner sur les deux
 # systèmes pour ceux qui le téléchargeront (exemple : un nom de dossier permis sous Linux mais interdit sous Windows
 # n'est découvert qu'en lançant les tests sous Windows).
 name: Tests

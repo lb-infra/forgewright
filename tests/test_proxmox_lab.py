@@ -1,9 +1,9 @@
 from pathlib import Path
 
-from vforge import plan as plans
-from vforge import proxmox_lab as pl
-from vforge.lab import guestinfo_vm
-from vforge.topologie import charger
+from forgewright import plan as plans
+from forgewright import proxmox_lab as pl
+from forgewright.lab import guestinfo_vm
+from forgewright.topologie import charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "pve-essai.yml"
 
@@ -49,8 +49,8 @@ class FauxPx:
 def test_executant_proxmox_petit_fichier_par_agent_gros_par_le_pc(tmp_path, monkeypatch):
     import hashlib
 
-    from vforge import constructeur
-    from vforge import proxmox as pxm
+    from forgewright import constructeur
+    from forgewright import proxmox as pxm
 
     petit, gros = tmp_path / "petit.env", tmp_path / "glpi.tgz"
     petit.write_bytes(b"MDP=x\n")
@@ -111,7 +111,7 @@ def test_lab_ad_proxmox_modeles_windows_disponibles():
 def _executant_windows(tmp_path, monkeypatch, utilisateur, code=0):
     import json
 
-    from vforge import proxmox as pxm
+    from forgewright import proxmox as pxm
 
     ecrits, commandes = {}, []
     monkeypatch.setattr(pxm, "ecrire_fichier", lambda px, n, v, chemin, contenu: ecrits.__setitem__(chemin, contenu))
@@ -138,7 +138,7 @@ def test_role_windows_compte_du_domaine_par_le_lanceur(tmp_path, monkeypatch):
 def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
     import pytest
 
-    from vforge.roles import ErreurRole
+    from forgewright.roles import ErreurRole
     ex, ecrits, _, json = _executant_windows(tmp_path, monkeypatch, "Administrateur", code=1)
     with pytest.raises(ErreurRole, match="ERREUR : refus"):
         ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Essai-1234!")
@@ -149,7 +149,7 @@ def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
 def test_premier_demarrage_windows_configuration_puis_pret(monkeypatch):
     import json
 
-    from vforge import proxmox as pxm
+    from forgewright import proxmox as pxm
 
     _, plan = _plan_ad()
     dc = next(vm for vm in plan.vms if vm.nom == "SRV-DC01")
@@ -179,7 +179,7 @@ def test_lanceur_de_roles_sans_mot_de_passe_en_clair_qui_reste():
 
 def test_controles_des_roles_windows_et_de_la_jonction(monkeypatch):
     # accolades de PowerShell conservées (str.format les prenait pour des champs : KeyError constatée)
-    from vforge import proxmox as pxm
+    from forgewright import proxmox as pxm
 
     _, plan = _plan_ad()
     ids = {vm.nom: 11100 + i for i, vm in enumerate(plan.vms, start=1)}
@@ -201,7 +201,7 @@ def test_controles_des_roles_windows_et_de_la_jonction(monkeypatch):
 
 
 def test_recette_proxmox_tient_dans_l_hote_agrandi():
-    from vforge.plan import RESSOURCES_PROXMOX
+    from forgewright.plan import RESSOURCES_PROXMOX
     topo, erreurs = charger(Path(__file__).parent.parent / "exemples" / "pve-recette.yml")
     assert not erreurs
     plan = plans.planifier(topo, set(pl.MODELES))
@@ -215,8 +215,8 @@ def test_recette_proxmox_tient_dans_l_hote_agrandi():
 
 
 def test_materiel_ajuste_sur_une_machine_deja_deployee(tmp_path):
-    from vforge import lab
-    from vforge.plan import Carte, VMPlanifiee
+    from forgewright import lab
+    from forgewright.plan import Carte, VMPlanifiee
 
     vmx = tmp_path / "SRV-PVE.vmx"
     vmx.write_text('displayName = "SRV-PVE"\nmemsize = "6144"\nnumvcpus = "4"\n', encoding="utf-8")

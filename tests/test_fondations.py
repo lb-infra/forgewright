@@ -1,17 +1,17 @@
 import pytest
 from typer.testing import CliRunner
 
-from vforge.cli import app
-from vforge.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
-from vforge.config import SOUS_DOSSIERS, Parametres
-from vforge.journal import obtenir_journal
+from forgewright.cli import app
+from forgewright.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
+from forgewright.config import SOUS_DOSSIERS, Parametres
+from forgewright.journal import obtenir_journal
 
 MAITRE = "mot-de-passe-maitre-solide"
 
 
 @pytest.fixture
 def params(tmp_path, monkeypatch):
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     return Parametres.charger()
 
 
@@ -74,3 +74,23 @@ def test_cli_init_et_coffre(params):
     assert "lab1/admin" in resultat.output
     journal = next(params.journaux.glob("*.log")).read_text(encoding="utf-8")
     assert "lab1/admin" in journal and "Lab" not in journal.split("lab1/admin")[0][-5:]
+
+
+
+def test_ancien_dossier_de_donnees_repris(tmp_path, monkeypatch):
+    """Installation faite sous l'ancien nom : l'ancien dossier (ou VFORGE_RACINE) sert tant qu'il n'est pas migré."""
+    from forgewright import config
+    nouveau, ancien = tmp_path / "ForgeWright", tmp_path / "VForge"
+    monkeypatch.setattr(config, "RACINE", nouveau)
+    monkeypatch.setattr(config, "RACINE_HISTORIQUE", ancien)
+    monkeypatch.delenv("FORGEWRIGHT_RACINE", raising=False)
+    monkeypatch.delenv("VFORGE_RACINE", raising=False)
+    assert Parametres.charger().racine == nouveau          # installation neuve
+    ancien.mkdir()
+    assert Parametres.charger().racine == ancien           # données de VForge 1.0.0 pas encore déplacées
+    nouveau.mkdir()
+    assert Parametres.charger().racine == nouveau          # migration faite
+    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "disque"))
+    assert Parametres.charger().racine == tmp_path / "disque"
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "autre"))
+    assert Parametres.charger().racine == tmp_path / "autre"

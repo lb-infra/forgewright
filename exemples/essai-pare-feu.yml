@@ -1,5 +1,5 @@
 # Essai du pare-feu : trois zones cloisonnées par OPNsense, une machine témoin dans deux d'entre elles.
-# Vérification : vforge lab verifier exemples/essai-pare-feu.yml
+# Vérification : forgewright lab verifier exemples/essai-pare-feu.yml
 lab: essai-pare-feu
 profil: 16go
 mode: examen

@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from vforge import fiche, lab
-from vforge.plan import planifier
-from vforge.topologie import charger
+from forgewright import fiche, lab
+from forgewright.plan import planifier
+from forgewright.topologie import charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "essai-proxmox.yml"
 
@@ -41,7 +41,7 @@ def test_un_service_seul_declenche_les_roles():
 
 
 def test_disque_de_stockage_ajoute_une_seule_fois(tmp_path, monkeypatch):
-    from vforge import constructeur, roles
+    from forgewright import constructeur, roles
 
     vmx = tmp_path / "SRV-PVE.vmx"
     vmx.write_text('nvme0:0.present = "TRUE"\n', encoding="utf-8")

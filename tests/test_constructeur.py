@@ -5,8 +5,8 @@ import urllib.request
 
 import pycdlib
 
-from vforge import constructeur, gabarits, vnc
-from vforge.constructeur import Materiel
+from forgewright import constructeur, gabarits, vnc
+from forgewright.constructeur import Materiel
 
 
 def test_gabarit_bloc_conditionnel():
@@ -40,7 +40,7 @@ def test_vmx_puis_nettoyage(tmp_path):
 
 
 def test_iso_de_configuration(tmp_path):
-    from vforge.iso import creer_iso
+    from forgewright.iso import creer_iso
 
     iso = creer_iso(tmp_path / "config.iso", {"autounattend.xml": b"<unattend/>", "vforge.pub": b"ssh-ed25519 AAAA"})
     image = pycdlib.PyCdlib()
@@ -101,7 +101,7 @@ def test_client_vnc_tape_avec_majuscules():
 
 def test_png_valide():
     import zlib, struct
-    from vforge.vnc import png
+    from forgewright.vnc import png
     donnees = png(2, 1, bytes([255, 0, 0, 0, 255, 0]))
     assert donnees.startswith(b"\x89PNG")
     idat = donnees[donnees.index(b"IDAT") + 4:]
@@ -111,7 +111,7 @@ def test_png_valide():
 def test_connecter_vm_suit_le_changement_d_adresse(monkeypatch):
     from pathlib import Path
     from unittest import mock
-    from vforge import constructeur
+    from forgewright import constructeur
     vmware = mock.Mock()
     vmware.adresse_ip.side_effect = ["10.0.0.1", "10.0.0.1", "10.0.0.2"]
 
@@ -126,13 +126,13 @@ def test_connecter_vm_suit_le_changement_d_adresse(monkeypatch):
 
 
 def test_decoder_sortie_windows_et_linux():
-    from vforge.constructeur import decoder
+    from forgewright.constructeur import decoder
     assert decoder("installés".encode("utf-8")) == "installés"
     assert decoder("installés".encode("cp850")) == "installés"
 
 
 def test_vm_suspendue_detectee(tmp_path):
-    from vforge.constructeur import suspendue
+    from forgewright.constructeur import suspendue
     vmx = tmp_path / "a.vmx"
     vmx.write_text('cleanShutdown = "TRUE"\n', encoding="utf-8")
     assert not suspendue(vmx)
@@ -144,7 +144,7 @@ def test_vm_suspendue_detectee(tmp_path):
 
 def test_refus_de_cle_temporaire_tolere(monkeypatch):
     import paramiko
-    from vforge import constructeur
+    from forgewright import constructeur
     essais = []
 
     class FauxClient:
@@ -164,7 +164,7 @@ def test_refus_de_cle_temporaire_tolere(monkeypatch):
 def test_refus_de_cle_persistant_arrete(monkeypatch):
     import paramiko
     import pytest
-    from vforge import constructeur
+    from forgewright import constructeur
 
     class FauxClient:
         def set_missing_host_key_policy(self, _): pass
@@ -183,7 +183,7 @@ def test_refus_de_cle_persistant_arrete(monkeypatch):
 def test_echec_du_scellement_signale_par_la_vm(tmp_path, monkeypatch):
     from unittest import mock
     import pytest
-    from vforge import constructeur
+    from forgewright import constructeur
     vmx = tmp_path / "w.vmx"
     vmx.write_text("", encoding="utf-8")
     vmware = mock.Mock()
@@ -198,7 +198,7 @@ def test_attendre_windows_pret_survit_a_une_coupure(monkeypatch):
     from pathlib import Path
     from unittest import mock
     import paramiko
-    from vforge import constructeur
+    from forgewright import constructeur
     clients = [mock.Mock(), mock.Mock(), mock.Mock()]
     monkeypatch.setattr(constructeur, "connecter_vm",
                         mock.Mock(side_effect=[("10.0.0.5", c) for c in clients]))

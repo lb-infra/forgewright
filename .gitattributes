@@ -1,4 +1,4 @@
-# Fins de ligne LF dans le dépôt, pour que VForge tourne pareil sous Windows et Linux
+# Fins de ligne LF dans le dépôt, pour que ForgeWright tourne pareil sous Windows et Linux
 * text=auto eol=lf
 
 # Scripts Windows : fins de ligne CRLF

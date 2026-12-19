@@ -1,6 +1,6 @@
 import pytest
 
-from vforge import proxmox_opnsense as po
+from forgewright import proxmox_opnsense as po
 
 
 def test_touches_qemu_du_clavier_americain():
@@ -11,7 +11,7 @@ def test_touches_qemu_du_clavier_americain():
 
 
 def test_commande_de_preparation_tapable():
-    # Tout ce que VForge tape dans la console doit exister sur le clavier QEMU (pas d'accent, pas de caractère inconnu).
+    # Tout ce que ForgeWright tape dans la console doit exister sur le clavier QEMU (pas d'accent, pas de caractère inconnu).
     url = "http://192.168.12.1:51234"
     commande = (f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env VFORGE_URL={url} "
                 f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "

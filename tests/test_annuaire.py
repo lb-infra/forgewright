@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from vforge import annuaire, plan
-from vforge.topologie import charger
+from forgewright import annuaire, plan
+from forgewright.topologie import charger
 
 EXEMPLES = Path(__file__).parent.parent / "exemples"
 

@@ -2,7 +2,7 @@
 # déployé de bout en bout dans Proxmox VE. 4 zones en VLAN, contrôleur de domaine Windows (forêt, DNS, DHCP,
 # LDAPS, annuaire), GLPI relié à l'annuaire avec sa base sur un serveur MariaDB dédié, publié en HTTPS par un
 # reverse proxy en DMZ, poste Windows 11 en DHCP joint au domaine.
-#   vforge proxmox deployer essai-proxmox exemples/pve-recette.yml
+#   forgewright proxmox deployer essai-proxmox exemples/pve-recette.yml
 lab: pve-recette
 profil: 16go
 mode: examen

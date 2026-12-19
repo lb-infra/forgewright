@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from vforge import proxmox as pxm
+from forgewright import proxmox as pxm
 
 
 class Reponse:

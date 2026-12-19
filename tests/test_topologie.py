@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from vforge.topologie import Topologie, charger, valider
+from forgewright.topologie import Topologie, charger, valider
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
 

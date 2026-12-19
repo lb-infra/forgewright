@@ -1,9 +1,9 @@
 import copy
 from pathlib import Path
 
-from vforge import plan
-from vforge.modifications import comparer, resume_plan
-from vforge.topologie import Topologie, charger
+from forgewright import plan
+from forgewright.modifications import comparer, resume_plan
+from forgewright.topologie import Topologie, charger
 
 EXEMPLE = Path(__file__).parent.parent / "exemples" / "essai-web.yml"
 
@@ -80,10 +80,10 @@ def test_flux_de_service_du_deplacement():
 
 def preparer_lab(tmp_path, monkeypatch):
     """Lab essai-web « déployé » (état et plan mémorisé), avec des rôles déjà appliqués."""
-    from vforge import lab
-    from vforge.coffre import Coffre
-    from vforge.config import Parametres
-    monkeypatch.setenv("VFORGE_RACINE", str(tmp_path / "VForge"))
+    from forgewright import lab
+    from forgewright.coffre import Coffre
+    from forgewright.config import Parametres
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
     params = Parametres.charger()
     params.initialiser()
     Coffre(params.coffre).creer("maitre-de-test-1")
@@ -120,7 +120,7 @@ class VMwareEnregistreuse:
 
     @staticmethod
     def definir_guestinfo(vmx, valeurs):
-        from vforge.vmware import VMware
+        from forgewright.vmware import VMware
         VMware.definir_guestinfo(vmx, valeurs)
 
     def supprimer(self, vmx, racine_autorisee=None):
@@ -129,7 +129,7 @@ class VMwareEnregistreuse:
 
 def test_appliquer_deplacement_de_glpi(tmp_path, monkeypatch):
     import logging
-    from vforge import lab, modifications
+    from forgewright import lab, modifications
     params, deploye = preparer_lab(tmp_path, monkeypatch)
     vm = VMwareEnregistreuse()
     roles_au_deploiement = {}
@@ -170,7 +170,7 @@ def test_appliquer_deplacement_de_glpi(tmp_path, monkeypatch):
 def test_appliquer_annule_si_la_verification_echoue(tmp_path, monkeypatch):
     import logging
     import pytest
-    from vforge import lab, modifications
+    from forgewright import lab, modifications
     params, deploye = preparer_lab(tmp_path, monkeypatch)
     restaurations = []
     monkeypatch.setattr(lab, "instantane", lambda *a, **k: 1.0)

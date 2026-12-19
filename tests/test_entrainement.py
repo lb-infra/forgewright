@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from vforge import entrainement as ent
-from vforge.plan import planifier
-from vforge.topologie import charger
+from forgewright import entrainement as ent
+from forgewright.plan import planifier
+from forgewright.topologie import charger
 
 EXEMPLES = Path(__file__).parent.parent / "exemples"
 

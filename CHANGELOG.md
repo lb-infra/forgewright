@@ -3,9 +3,34 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## 2.0.0 - 19/12/2026
+
+Le projet change de nom : **VForge devient ForgeWright**. Le nom VForge était déjà pris (paquet Python `vforge`,
+autres projets du même nom). Version majeure, car la commande change de nom ; les fichiers de lab, eux, ne
+changent pas.
+
+### Changements
+
+- Commande `forgewright` (et son alias court `fw`), lancement par `python -m forgewright`, paquet Python
+  `forgewright`.
+- Données dans `C:\ForgeWright` (`/srv/forgewright` sous Linux), variable `FORGEWRIGHT_RACINE` ; journal général
+  `forgewright-<année>-<mois>.log` ; dossier « ForgeWright » dans la bibliothèque de VMware Workstation.
+- Dépôt GitHub `lb-infra/forgewright` (l'ancienne adresse redirige automatiquement).
+
+### Reprise d'une installation VForge 1.0.0
+
+- Tant que `C:\VForge` n'est pas déplacé, il est repris tel quel ; `VFORGE_RACINE` est encore lue.
+- Après le déplacement du dossier (avec une jonction `C:\VForge` vers `C:\ForgeWright`), les labs déjà déployés
+  continuent de fonctionner : les clones liés retrouvent leur modèle, et le nettoyage des anciennes versions de
+  modèles reconnaît les clones créés sous l'ancien chemin (aucune version utilisée n'est supprimée).
+- Le dossier « VForge » de la bibliothèque de Workstation est renommé « ForgeWright » au premier passage.
+- Les identifiants techniques inscrits dans les modèles déjà construits (compte `vforge` des Debian, variables
+  `guestinfo.vforge.*`, dossier `C:\VForge` dans les machines Windows, tâches planifiées, stockage Proxmox) gardent
+  leur nom : les modèles existants restent utilisables sans reconstruction.
+
 ## 1.0.0 - 19/12/2026
 
-Première version publique.
+Première version publique, sous le nom VForge (commandes `vforge ...` dans les notes ci-dessous).
 
 ### Déployer des labs
 

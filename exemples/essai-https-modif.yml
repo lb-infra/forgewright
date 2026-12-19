@@ -1,9 +1,9 @@
 # Démonstration « passer un service en HTTPS » (sujet type de l'E6), état cible :
 # GLPI publié en HTTPS par un reverse proxy nginx en DMZ (certificat de l'autorité du lab).
 # Seul le reverse proxy peut joindre GLPI ; le pare-feu redirige 80/443 de son adresse WAN vers lui.
-#   vforge lab deployer exemples/essai-https.yml
-#   vforge lab plan-modif exemples/essai-https-modif.yml   (aperçu)
-#   vforge lab appliquer exemples/essai-https-modif.yml    (instantané, modification, tests, retour arrière si écart)
+#   forgewright lab deployer exemples/essai-https.yml
+#   forgewright lab plan-modif exemples/essai-https-modif.yml   (aperçu)
+#   forgewright lab appliquer exemples/essai-https-modif.yml    (instantané, modification, tests, retour arrière si écart)
 lab: essai-https
 profil: 16go
 mode: examen
