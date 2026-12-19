@@ -119,7 +119,7 @@ def _executant_windows(tmp_path, monkeypatch, utilisateur, code=0):
     journal = "\ufeff==> Installation du rôle DHCP\nERREUR : refus\n"
     monkeypatch.setattr(pxm, "lire_fichier", lambda px, n, v, chemin: journal)
     ex = pl.ExecutantProxmox(None, "n", 11102, "SRV-DC01", tmp_path / "j", "192.168.12.1", afficher=lambda _: None,
-                             windows=True, utilisateur=utilisateur, mot_de_passe="Lab4127!")
+                             windows=True, utilisateur=utilisateur, mot_de_passe="Essai-1234!")
     return ex, ecrits, commandes, json
 
 
@@ -128,10 +128,10 @@ def test_role_windows_compte_du_domaine_par_le_lanceur(tmp_path, monkeypatch):
     ex.script("dhcp", "-Domaine", "pve-ad.internal", "-Etendues", "clients|10.11.20.0|a|b|c")
     donnees = json.loads(ecrits["C:\\VForge\\role-dhcp.json"])
     assert donnees == {"parametres": {"Domaine": "pve-ad.internal", "Etendues": "clients|10.11.20.0|a|b|c"},
-                       "compte": "PVEAD\\Administrateur", "mdp_compte": "Lab4127!"}
+                       "compte": "PVEAD\\Administrateur", "mdp_compte": "Essai-1234!"}
     assert "C:\\VForge\\role-dhcp.ps1" in ecrits and "C:\\VForge\\executer-role.ps1" in ecrits
     assert commandes[0][-3:] == ["C:\\VForge\\executer-role.ps1", "-Nom", "dhcp"]
-    assert not any("Lab4127!" in partie for partie in commandes[0])   # aucun mot de passe sur la ligne de commande
+    assert not any("Essai-1234!" in partie for partie in commandes[0])   # aucun mot de passe sur la ligne de commande
     assert (tmp_path / "j" / "role-dhcp.log").read_text(encoding="utf-8").startswith("==> Installation")
 
 
@@ -141,7 +141,7 @@ def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
     from vforge.roles import ErreurRole
     ex, ecrits, _, json = _executant_windows(tmp_path, monkeypatch, "Administrateur", code=1)
     with pytest.raises(ErreurRole, match="ERREUR : refus"):
-        ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Lab4127!")
+        ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Essai-1234!")
     # compte local : SYSTEM (sur Windows 11, une tâche sous l'administrateur local reste en file d'attente)
     assert json.loads(ecrits["C:\\VForge\\role-ad-foret.json"])["compte"] == ""
 
