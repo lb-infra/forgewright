@@ -74,3 +74,14 @@ def test_bilan_puis_menage_sur(params):
     assert not vieux.exists() and not captures.exists() and recent.exists()
     assert (params.journaux / "forgewright-2026-12.log").exists()
     assert not list(vmx.parent.glob("*.vmem")) and not vmware.allumees
+
+
+def test_dossiers_sans_etat_bien_decrits(params):
+    """_essais vide : pas listé ; reste d'un lab Proxmox : décrit comme tel, sans action proposée."""
+    (params.labs / "_essais").mkdir()
+    pve = params.labs / "pve-ad" / "SRV-DC01"
+    pve.mkdir(parents=True)
+    (pve / "role-dns.log").write_text("ok", encoding="utf-8")
+    lignes = {l["nom"]: l for l in espace.bilan(params, en_marche=set())["lignes"] if l["categorie"] == "Labs"}
+    assert "_essais" not in lignes
+    assert "Proxmox" in lignes["pve-ad"]["detail"] and lignes["pve-ad"]["action"] == ""

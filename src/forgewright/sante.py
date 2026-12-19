@@ -306,4 +306,6 @@ def nettoyer_essais(params: Parametres, journal: Logger, afficher=print, vmware:
     for reste in sorted(dossier.iterdir()):
         if reste.is_dir():
             shutil.rmtree(reste)
+    if not any(dossier.iterdir()):
+        dossier.rmdir()  # plus aucun clone : le dossier _essais lui-même disparaît
     return supprimes
