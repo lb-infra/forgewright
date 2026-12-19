@@ -1,0 +1,57 @@
+# Notes de version
+
+Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
+fichier de lab ou une commande existante cesse de fonctionner comme avant.
+
+## 1.0.0 - 19/12/2026
+
+Première version publique.
+
+### Déployer des labs
+
+- Description d'un lab dans un fichier YAML : zones en VLAN, adressage `10.<site>.<vlan>.0/24`, machines, rôles et
+  services ; contrôle du fichier (`vforge valider`) et plan sans rien créer (`vforge lab plan`).
+- Pare-feu OPNsense multi-zones, règles par alias avec refus par défaut, relais DHCP, publication HTTPS par un
+  reverse proxy en DMZ.
+- Active Directory sur Windows Server 2025 (forêt, DNS, DHCP, LDAPS), postes Windows 11 et serveurs Debian joints au
+  domaine.
+- Services : GLPI avec authentification LDAP, MariaDB, Nextcloud, reverse proxy, autorité de certification du lab.
+- Vérification automatique de chaque lab : flux autorisés et bloqués, services, publication HTTPS.
+- Fiche des machines, accès aux services depuis le PC, console, interface web locale (`vforge web`).
+
+### Faire évoluer et s'entraîner
+
+- Modification d'un lab en service avec instantané de sécurité et retour arrière automatique en cas d'écart
+  (`vforge lab plan-modif`, `vforge lab appliquer`) ; instantanés manuels.
+- Mode entraînement à l'épreuve E6 : sujets tirés au sort, pannes injectées, minutage des quatre phases, modes
+  opératoires, recette automatique.
+
+### Modèles et hyperviseurs
+
+- Construction automatique et sans surveillance des modèles Debian 13, OPNsense, Windows Server 2025 (Core et
+  interface graphique) et Windows 11, depuis les images officielles vérifiées ; machines en clones liés.
+- VMware Workstation Pro et Proxmox VE 9 (API à jeton, certificat épinglé, agent invité QEMU, zones en VLAN) avec
+  les mêmes fichiers de lab.
+
+### Sobriété
+
+- Arrêt et redémarrage propres des labs (`vforge lab arreter`, `vforge lab demarrer`, équivalents Proxmox), sans
+  fichier de mémoire laissé sur le disque ; VM d'un lab Proxmox non redémarrées avec l'hôte.
+- Machines rangées dans la bibliothèque de VMware Workstation, un dossier par lab.
+- Bilan et ménage de la place disque (`vforge espace`), contrôle de la place avant déploiement, suppression
+  automatique des anciennes versions de modèles.
+- Modèles compressés (VMDK streamOptimized et fiche), un seul exemplaire par modèle, décompression automatique au
+  déploiement.
+
+### Sécurité
+
+- Coffre chiffré pour tous les secrets ; aucun secret dans les journaux ni sur une ligne de commande des machines.
+- Vérification des images par empreinte et signature ; pilotes virtio-win fixés par empreinte SHA-256.
+- Tests automatiques sous Windows et Linux et recherche de secrets dans tout l'historique à chaque envoi.
+
+### Limites connues
+
+- Windows est la plateforme de référence : sous Linux, les tests passent mais le déploiement réel n'est pas encore
+  validé.
+- L'hôte Proxmox est déployé par VForge dans VMware Workstation ; la connexion à un Proxmox existant est prévue.
+- Le mot de passe du premier démarrage d'une machine reste dans son fichier `.vmx` jusqu'à l'arrêt du lab.

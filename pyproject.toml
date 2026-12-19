@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vforge"
-version = "0.1.0"
+version = "1.0.0"
 description = "Déploiement automatisé d'infrastructures réseau virtuelles pour labs BTS SIO SISR"
 readme = "README.md"
 license = "MIT"
