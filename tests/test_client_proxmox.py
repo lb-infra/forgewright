@@ -173,7 +173,7 @@ def test_essai_dans_une_zone_vlan(monkeypatch):
                       ("GET", "/nodes/n/qemu/9102/agent/exec-status"): lambda _: {"exited": 1, "exitcode": 0,
                                                                                   "out-data": sorties[lancer.dernier]},
                       ("POST", "/nodes/n/qemu/"): "UPID:x", ("DELETE", "/nodes/n/qemu/"): "UPID:x"})
-    resultat = pxm.essai_vm(px, "Lab4127!", afficher=lambda _: None)
+    resultat = pxm.essai_vm(px, "Essai-1234!", afficher=lambda _: None)
     assert "Debian GNU/Linux 13" in resultat and "10.99.10.1 joint 10.99.10.2 dans le VLAN 10" in resultat
     reglages = [a[2] for a in px.appels if a[:2] == ("PUT", "/nodes/n/qemu/9101/config")][0]
     assert reglages["net0"] == "virtio,bridge=vmbr1,tag=10" and reglages["ipconfig0"] == "ip=10.99.10.1/24"

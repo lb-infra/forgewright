@@ -17,7 +17,7 @@ def test_commande_de_preparation_tapable():
                 f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
                 "grep -q VFORGE-OK /tmp/p.log && shutdown -p now'")
     assert all(po.touche_qemu(c) for c in commande)
-    assert all(po.touche_qemu(c) for c in "Lab4127!")
+    assert all(po.touche_qemu(c) for c in "Essai-1234!")
 
 
 def test_premier_demarrage_lit_le_fichier_de_l_agent(tmp_path, monkeypatch):
@@ -26,7 +26,7 @@ def test_premier_demarrage_lit_le_fichier_de_l_agent(tmp_path, monkeypatch):
     pd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pd)
     config = tmp_path / "config.json"
-    config.write_text('{"nom": "FW-01", "mdp": "Lab4127!", "generation": "2"}', encoding="utf-8")
+    config.write_text('{"nom": "FW-01", "mdp": "Essai-1234!", "generation": "2"}', encoding="utf-8")
     monkeypatch.setattr(pd, "CONFIG_AGENT", config)
     monkeypatch.setattr(pd, "ETAT_AGENT", tmp_path / "etat")
     monkeypatch.setattr(pd, "RPCTOOL", tmp_path / "absent")
