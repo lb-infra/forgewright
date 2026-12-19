@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,9 @@ name = "vforge"
 version = "0.1.0"
 description = "Déploiement automatisé d'infrastructures réseau virtuelles pour labs BTS SIO SISR"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Léo B. (lb-infra)" }]
 requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.7",

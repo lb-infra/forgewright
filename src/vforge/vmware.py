@@ -130,6 +130,17 @@ class VMware:
         lignes += [f'guestinfo.{cle} = "{encoder_vmx(valeur)}"' for cle, valeur in valeurs.items()]
         vmx.write_text("\n".join(lignes) + "\n", encoding="utf-8")
 
+    @staticmethod
+    def retirer_guestinfo(vmx: Path, cles: list[str]) -> bool:
+        """Retire des variables guestinfo du .vmx (VM éteinte). Vrai si une ligne a été retirée."""
+        texte = vmx.read_text(encoding="utf-8")
+        lignes = [l for l in texte.splitlines()
+                  if not any(l.strip().lower().startswith(f"guestinfo.{cle}".lower()) for cle in cles)]
+        if len(lignes) == len(texte.splitlines()):
+            return False
+        vmx.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+        return True
+
     def lire_variable_invite(self, vmx: Path, nom: str) -> str:
         """Variable guestinfo posée par la VM elle-même (vide si absente ou illisible)."""
         try:
