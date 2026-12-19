@@ -119,12 +119,19 @@ def bilan(params: Parametres, en_marche: set[str] | None = None) -> dict:
         action = f"forgewright lab arreter {nom}" if allumees or suspendues else ""
         lignes.append({"categorie": "Labs", "nom": nom, "taille": taille(dossier), "recuperable": memoire,
                        "detail": detail, "action": action, "detruire": f"forgewright lab detruire {nom}"})
-    # Dossiers de labs sans état (restes d'essais) : signalés seulement.
+    # Dossiers de labs sans état : clones d'essai, ou journaux et certificat d'un lab Proxmox (ses machines sont
+    # dans Proxmox). Signalés seulement ; un dossier vide n'est pas listé.
     for dossier in sorted(params.labs.iterdir()) if params.labs.exists() else []:
-        if dossier.is_dir() and not (dossier / "etat.json").exists():
-            lignes.append({"categorie": "Labs", "nom": dossier.name, "taille": taille(dossier), "recuperable": 0,
-                           "detail": "dossier sans lab déployé (essais)",
-                           "action": "forgewright essais nettoyer" if dossier.name == "_essais" else ""})
+        if not dossier.is_dir() or (dossier / "etat.json").exists() or not any(dossier.iterdir()):
+            continue
+        if dossier.name == "_essais":
+            detail, action = "clones d'essai de modèles", "forgewright essais nettoyer"
+        elif any(dossier.rglob("*.vmx")):
+            detail, action = "machines sans état de lab (reste d'un déploiement interrompu)", ""
+        else:
+            detail, action = "journaux de rôles et certificat (lab Proxmox : machines dans Proxmox)", ""
+        lignes.append({"categorie": "Labs", "nom": dossier.name, "taille": taille(dossier), "recuperable": 0,
+                       "detail": detail, "action": action})
     # Dépôt d'ISO et de paquets.
     elements = depot.a_nettoyer(params)
     total_depot = taille(params.racine / "depot")

@@ -135,4 +135,4 @@ def test_nettoyer_essais(pilote, tmp_path, monkeypatch):
     class Journal:
         def info(self, *a): pass
     assert sante.nettoyer_essais(params, Journal(), afficher=lambda _: None, vmware=v) == 2
-    assert list((params.labs / "_essais").iterdir()) == []
+    assert not (params.labs / "_essais").exists()
