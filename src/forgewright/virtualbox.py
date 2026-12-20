@@ -142,7 +142,7 @@ class VirtualBox:
                   "--portcount", str(ports), "--hostiocache", "on")
 
     def ajouter_controleur_nvme(self, nom: str, controleur: str = "NVMe") -> None:
-        """Disque système en NVMe, comme sous VMware : les modèles y attendent /dev/nvme0n1."""
+        """Contrôleur NVMe (non utilisé pour les modèles : il peut se figer au redémarrage d'une VM)."""
         self.vbox("storagectl", nom, "--name", controleur, "--add", "pcie", "--controller", "NVMe",
                   "--portcount", "1", "--hostiocache", "on")
 

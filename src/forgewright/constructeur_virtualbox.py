@@ -94,7 +94,9 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
             fichier.write(horodatee + "\n")
 
     gabarits = DOSSIER_GABARITS / "debian13"
-    preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"), {"build_password": mot_de_passe})
+    # Disque en SATA (/dev/sda) : le contrôleur NVMe de VirtualBox peut se figer au redémarrage de fin d'installation.
+    preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"),
+                     {"build_password": mot_de_passe, "disque": "/dev/sda"})
     serveur = demarrer_serveur("127.0.0.1", {"/preseed.cfg": preseed.encode("utf-8")})
     port_ssh = port_local_libre()
     debut = datetime.now()
@@ -113,9 +115,8 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
                     "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none")
         disque = dossier / "disk.vdi"
         vbox.creer_disque(disque, 20480)
-        vbox.ajouter_controleur_nvme(nom)
-        vbox.attacher_disque(nom, disque, port=0, controleur="NVMe")
         vbox.ajouter_controleur(nom)
+        vbox.attacher_disque(nom, disque, port=0)
         vbox.attacher_dvd(nom, iso, port=1)
         # Lecteur des Guest Additions vide pendant l'installation : l'installateur Debian prendrait ce second CD
         # pour une source de paquets et échouerait à configurer APT. Le CD est inséré après l'installation.
