@@ -8,9 +8,9 @@ from matplotlib.patches import Patch
 
 from reseau import AUJOURDHUI, TACHES, VACANCES, calculer, date_debut, date_fin
 
-ORANGE, GRIS, ENCRE, DOUX = "#E59A2F", "#C8CBD2", "#333333", "#777777"
+from charte import DOUX, ENCRE, GRILLE, GRIS, OR as ORANGE, REPOS, appliquer
 tot, tard, crit, fin = calculer()
-plt.rcParams["font.family"] = "DejaVu Sans"
+appliquer()
 fig, ax = plt.subplots(figsize=(14, 6.6), dpi=150)
 n = len(TACHES)
 for i, (code, libelle, duree, d, a) in enumerate(TACHES):
@@ -35,10 +35,10 @@ for i, (code, libelle, duree, d, a) in enumerate(TACHES):
     ax.text(-0.01, y, f"{code}   {libelle}", va="center", ha="right", fontsize=10.5, color=ENCRE,
             transform=ax.get_yaxis_transform())
 
-ax.axvspan(VACANCES[0], VACANCES[1], color="#F2F2F2", zorder=0)
-ax.text(VACANCES[0] + (VACANCES[1] - VACANCES[0]) / 2, -0.85, "Vacances de Noël", ha="center", fontsize=9, color="#999999")
+ax.axvspan(VACANCES[0], VACANCES[1], color=REPOS, zorder=0)
+ax.text(VACANCES[0] + (VACANCES[1] - VACANCES[0]) / 2, -0.85, "Vacances de Noël", ha="center", fontsize=9, color=DOUX)
 ax.axvline(mdates.date2num(AUJOURDHUI) + 0.5, color=DOUX, lw=1.2, ls=(0, (4, 3)), zorder=1)
-ax.text(mdates.date2num(AUJOURDHUI) + 0.5, n - 0.2, "Aujourd'hui : v1 terminée (14/12)", ha="center", fontsize=9.5, color="#555555")
+ax.text(mdates.date2num(AUJOURDHUI) + 0.5, n - 0.2, "Aujourd'hui : v1 terminée (14/12)", ha="center", fontsize=9.5, color=DOUX)
 fin_chantier = date_fin(fin) + timedelta(days=1)
 ax.axvline(fin_chantier, color=ENCRE, lw=1.3, zorder=1)
 ax.plot([fin_chantier], [n - 0.75], marker="D", color=ENCRE, ms=8, zorder=4)
@@ -51,16 +51,16 @@ ax.set_yticks([])
 ax.xaxis.set_major_locator(mdates.WeekdayLocator(byweekday=mdates.MO))
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m"))
 ax.tick_params(axis="x", colors=ENCRE, labelsize=10, length=0)
-ax.grid(axis="x", color="#E6E6E6", lw=1, zorder=0)
+ax.grid(axis="x", color=GRILLE, lw=1, zorder=0)
 for cote in ("top", "right", "left"):
     ax.spines[cote].set_visible(False)
-ax.spines["bottom"].set_color("#CCCCCC")
-ax.set_title("VForge - Chantier Proxmox : planning prévisionnel (jours ouvrés, 15/12/2026 - 14/01/2027)",
-             loc="left", fontsize=12.5, color=ENCRE, fontweight="bold", pad=26, x=-0.27)
+ax.spines["bottom"].set_color(GRIS)
+ax.set_title("FORGEWRIGHT - CHANTIER PROXMOX : PLANNING PRÉVISIONNEL (jours ouvrés, 15/12/2026 - 14/01/2027)",
+             loc="left", fontsize=12.5, color=ENCRE, fontweight="heavy", pad=26, x=-0.27)
 legende = [Patch(color=ORANGE, label="Chemin critique"), Patch(color=GRIS, label="Autre tâche"),
            plt.Line2D([0], [0], color=GRIS, lw=1.2, ls=(0, (2, 2)), label="Marge totale")]
 ax.legend(handles=legende, loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=3, frameon=False, fontsize=10)
 fig.subplots_adjust(left=0.24, right=0.97, top=0.88, bottom=0.14)
-fig.savefig("VForge - Gantt chantier Proxmox.png")
-fig.savefig("VForge - Gantt chantier Proxmox.svg")
+fig.savefig("ForgeWright - Gantt chantier Proxmox.png")
+fig.savefig("ForgeWright - Gantt chantier Proxmox.svg")
 print("ok")

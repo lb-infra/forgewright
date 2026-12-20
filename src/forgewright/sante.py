@@ -21,7 +21,7 @@ from forgewright.config import Parametres
 from forgewright.modeles import SECRET_CLE_SSH, Modele
 from forgewright.vmware import VMware
 
-UTILISATEUR = "vforge"
+UTILISATEUR = "forgewright"
 
 
 @dataclass
@@ -82,7 +82,7 @@ def attendre_premier_demarrage(client: paramiko.SSHClient, ip: str, cle_privee: 
     limite = time.monotonic() + delai
     while time.monotonic() < limite:
         try:
-            _, sortie = executer(client, "Test-Path C:\\VForge\\premier-demarrage.fait", delai=30)
+            _, sortie = executer(client, "Test-Path C:\\ForgeWright\\premier-demarrage.fait", delai=30)
             if sortie == "True":
                 return client
         except (paramiko.SSHException, OSError, EOFError):
@@ -117,18 +117,18 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
     # Lecture dans le registre et non par le lecteur WSMan:, qui demande
     # interactivement de démarrer WinRM quand le service est arrêté (Windows 11).
     _, sortie = executer(client, (
-        "$regle = Get-NetFirewallRule -Name VForge-WinRM-Construction -ErrorAction SilentlyContinue; "
+        "$regle = Get-NetFirewallRule -Name ForgeWright-WinRM-Construction -ErrorAction SilentlyContinue; "
         "$cle = Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WSMAN\\Service -ErrorAction SilentlyContinue; "
         "$basic = [int]$cle.auth_basic; $clair = [int]$cle.allow_unencrypted; "
         "if (-not $regle -and $basic -eq 0 -and $clair -eq 0) { 'ferme' } else { \"regle=$([bool]$regle) basic=$basic clair=$clair\" }"))
     resultats.append(Resultat("WinRM de construction refermé", sortie == "ferme", sortie))
 
     _, sortie = executer(client, (
-        "if ((Test-Path C:\\VForge\\scellement.ps1) -or (Test-Path C:\\Windows\\System32\\Sysprep\\vforge-unattend.xml)) "
+        "if ((Test-Path C:\\ForgeWright\\scellement.ps1) -or (Test-Path C:\\Windows\\System32\\Sysprep\\forgewright-unattend.xml)) "
         "{ 'present' } else { 'absent' }"))
     resultats.append(Resultat("Scellement et réponses sysprep supprimés", sortie == "absent", sortie))
 
-    _, sortie = executer(client, "if (Test-Path C:\\VForge\\premier-demarrage.fait) { 'execute' } else { 'non execute' }")
+    _, sortie = executer(client, "if (Test-Path C:\\ForgeWright\\premier-demarrage.fait) { 'execute' } else { 'non execute' }")
     resultats.append(Resultat("Premier démarrage exécuté", sortie == "execute", sortie))
 
     _, sortie = executer(client, "(Get-Service VMTools).Status")
@@ -145,7 +145,7 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
         pass
     resultats.append(Resultat("Clés d'hôte SSH propres au clone", neuve, f"écrites le {cree}"))
 
-    _, sortie = executer(client, "\"$env:COMPUTERNAME|$(Get-Content C:\\VForge\\nom-modele.txt -ErrorAction SilentlyContinue)\"")
+    _, sortie = executer(client, "\"$env:COMPUTERNAME|$(Get-Content C:\\ForgeWright\\nom-modele.txt -ErrorAction SilentlyContinue)\"")
     nom, _, nom_modele = sortie.partition("|")
     resultats.append(Resultat("Nom de machine propre au clone", bool(nom) and nom != nom_modele,
                               f"{nom} (modèle : {nom_modele or 'inconnu'})"))
@@ -158,7 +158,7 @@ def controles(client: paramiko.SSHClient, ip: str) -> list[Resultat]:
     resultats.append(Resultat("Connexion par clé uniquement", methodes == ["publickey"],
                               f"méthodes acceptées : {', '.join(methodes)}"))
 
-    code, etat = executer(client, "sudo -n passwd -S vforge; sudo -n passwd -S root")
+    code, etat = executer(client, "sudo -n passwd -S forgewright; sudo -n passwd -S root")
     verrouilles = code == 0 and all(l.split()[1] == "L" for l in etat.splitlines() if l.strip())
     resultats.append(Resultat("Mots de passe verrouillés", verrouilles, etat.replace("\n", " | ")))
 
@@ -181,7 +181,7 @@ def controles(client: paramiko.SSHClient, ip: str) -> list[Resultat]:
     code, sortie = executer(client, "systemctl is-active open-vm-tools")
     resultats.append(Resultat("Outils VMware actifs", sortie == "active", sortie))
 
-    code, sortie = executer(client, "test -e /usr/local/sbin/vforge-scellement && echo present || echo absent")
+    code, sortie = executer(client, "test -e /usr/local/sbin/forgewright-scellement && echo present || echo absent")
     resultats.append(Resultat("Script de scellement supprimé", sortie == "absent", sortie))
     return resultats
 
@@ -196,6 +196,9 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         raise RuntimeError(str(exc)) from None
     if version is None:
         raise RuntimeError(f"Aucune version construite du modèle {modele.nom}.")
+    from forgewright.modeles import identifiants_a_jour, message_ancien_modele
+    if not identifiants_a_jour(version):
+        raise RuntimeError(message_ancien_modele(modele.nom))
     paquets.noter_utilisation(version)
     modele_vmx = version / f"{modele.nom}.vmx"
     if modele.systeme == "opnsense":
@@ -219,7 +222,7 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         # Mot de passe administrateur propre à ce clone, transmis par guestinfo et
         # appliqué par le script de premier démarrage (utile pour ouvrir la console).
         mot_de_passe = generer_mot_de_passe()
-        vmware.definir_guestinfo(clone_vmx, {"vforge.mdp": mot_de_passe})
+        vmware.definir_guestinfo(clone_vmx, {"forgewright.mdp": mot_de_passe})
         if garder:
             afficher(f"  mot de passe de {modele.utilisateur} sur ce clone : {mot_de_passe}")
     try:
@@ -269,7 +272,7 @@ def tester_opnsense(params: Parametres, journal: Logger, modele, modele_vmx: Pat
         etat = ""
         while time.monotonic() - debut < 600 and etat != "pret":
             time.sleep(10)
-            etat = vmware.lire_variable_invite(clone_vmx, "vforge.etat")
+            etat = vmware.lire_variable_invite(clone_vmx, "forgewright.etat")
         resultats.append(Resultat("Premier démarrage ForgeWright", etat == "pret",
                                   f"signalé en {time.monotonic() - debut:.0f} s" if etat == "pret" else "aucun signal en 10 min"))
         # Les VMware Tools publient l'adresse peu après le signal du script : on lui laisse 2 min.

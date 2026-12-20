@@ -13,9 +13,9 @@ export DEBIAN_FRONTEND=noninteractive
 # le mot de passe n'apparaît jamais dans la liste des processus.
 BDD_HOTE=${BDD_HOTE:-}
 if [ -n "${BDD_HOTE}" ]; then
-    IDENTIFIANTS=/root/.vforge-bdd.cnf
+    IDENTIFIANTS=/root/.forgewright-bdd.cnf
     (umask 077; printf '[client]\nhost=%s\nuser=glpi\npassword="%s"\n' "${BDD_HOTE}" "${BDD_MDP}" > "${IDENTIFIANTS}")
-    trap 'rm -f /root/.vforge-bdd.cnf' EXIT
+    trap 'rm -f /root/.forgewright-bdd.cnf' EXIT
     sql() { mariadb --defaults-extra-file="${IDENTIFIANTS}" glpi "$@"; }
 else
     sql() { mariadb glpi "$@"; }
@@ -91,9 +91,9 @@ if [ -n "${DC:-}" ]; then
 echo "==> Annuaire Active Directory (LDAPS ${DC}, port 636)"
 # Windows Server 2025 refuse les liaisons LDAP simples non chiffrées : GLPI passe par LDAPS,
 # en vérifiant le certificat du contrôleur avec l'AC du lab (ajoutée aux autorités du système).
-if [ -f /tmp/vforge-ac.crt ]; then
-    install -m 644 /tmp/vforge-ac.crt /usr/local/share/ca-certificates/vforge-lab.crt
-    rm -f /tmp/vforge-ac.crt
+if [ -f /tmp/forgewright-ac.crt ]; then
+    install -m 644 /tmp/forgewright-ac.crt /usr/local/share/ca-certificates/forgewright-lab.crt
+    rm -f /tmp/forgewright-ac.crt
     update-ca-certificates >/dev/null
 fi
 # Chiffrement avec la clé de GLPI (glpicrypt.key). Le chargeur de GLPI définit GLPI_ROOT
@@ -129,13 +129,13 @@ echo "==> Liaison LDAPS du compte ${COMPTE_LDAP} vérifiée"
 # la dernière qui correspond l'emporte : la règle Admin vient donc après la règle Technicien.
 echo "==> Droits GLPI par groupe AD : GLPI-Admins (Super-Admin), GLPI-Techniciens (Technician)"
 sql -e "DELETE r, c, a FROM glpi_rules r LEFT JOIN glpi_rulecriterias c ON c.rules_id = r.id
-    LEFT JOIN glpi_ruleactions a ON a.rules_id = r.id WHERE r.sub_type = 'RuleRight' AND r.name LIKE 'VForge - %';"
+    LEFT JOIN glpi_ruleactions a ON a.rules_id = r.id WHERE r.sub_type = 'RuleRight' AND r.name LIKE 'ForgeWright - %';"
 for DROIT in "GLPI-Techniciens|Technician" "GLPI-Admins|Super-Admin"; do
     GROUPE=${DROIT%|*}
     PROFIL=${DROIT#*|}
     sql -e "INSERT INTO glpi_rules (entities_id, sub_type, ranking, name, description, \`match\`, is_active, is_recursive,
         uuid, \`condition\`, date_mod, date_creation)
-    SELECT 0, 'RuleRight', COALESCE(MAX(ranking), 0) + 1, 'VForge - groupe AD ${GROUPE}',
+    SELECT 0, 'RuleRight', COALESCE(MAX(ranking), 0) + 1, 'ForgeWright - groupe AD ${GROUPE}',
         'Profil ${PROFIL} pour les membres du groupe AD ${GROUPE}', 'AND', 1, 1, UUID(), 0, NOW(), NOW()
     FROM glpi_rules WHERE sub_type = 'RuleRight';
 SET @regle = LAST_INSERT_ID();

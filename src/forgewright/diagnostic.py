@@ -19,7 +19,8 @@ from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE, trouver_iso, ErreurModele
 
 OK, ATTENTION, ERREUR = "ok", "attention", "erreur"
-REGLE_PARE_FEU = "VForge - Packer HTTP depuis VMnet8"  # nom historique, gardé pour les installations existantes
+REGLE_PARE_FEU = "ForgeWright - Packer HTTP depuis VMnet8"
+REGLE_PARE_FEU_HISTORIQUE = "VForge - Packer HTTP depuis VMnet8"  # créée par VForge 1.0.0, renommée par --corriger
 CARTE_NAT = "VMware Network Adapter VMnet8"
 PORTS_PACKER = "8100-8150"
 VMRUN_WINDOWS = [
@@ -65,8 +66,16 @@ def est_administrateur() -> bool:
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
-def regle_pare_feu_presente() -> bool:
-    return _powershell(f"Get-NetFirewallRule -DisplayName '{REGLE_PARE_FEU}' -ErrorAction Stop").returncode == 0
+def regle_pare_feu_presente(nom: str = REGLE_PARE_FEU) -> bool:
+    return _powershell(f"Get-NetFirewallRule -DisplayName '{nom}' -ErrorAction Stop").returncode == 0
+
+
+def renommer_regle_historique() -> None:
+    """Donne son nom actuel à la règle créée par VForge 1.0.0 (mêmes ports, même réseau)."""
+    resultat = _powershell(f"Set-NetFirewallRule -DisplayName '{REGLE_PARE_FEU_HISTORIQUE}' "
+                           f"-NewDisplayName '{REGLE_PARE_FEU}' -ErrorAction Stop")
+    if resultat.returncode != 0:
+        raise RuntimeError(resultat.stderr.strip() or "renommage de la règle impossible")
 
 
 def creer_regle_pare_feu() -> None:
@@ -118,8 +127,11 @@ def controler(params: Parametres) -> list[Controle]:
 
     if os.name == "nt":
         presente = regle_pare_feu_presente()
-        controles.append(Controle("Pare-feu (préconfiguration)", OK if presente else ERREUR,
-                                  "règle présente" if presente else "règle absente",
+        historique = not presente and regle_pare_feu_presente(REGLE_PARE_FEU_HISTORIQUE)
+        etat = OK if presente else ATTENTION if historique else ERREUR
+        message = ("règle présente" if presente else
+                   "règle présente sous l'ancien nom VForge (elle fonctionne)" if historique else "règle absente")
+        controles.append(Controle("Pare-feu (préconfiguration)", etat, message,
                                   "" if presente else "forgewright diagnostic --corriger (PowerShell en Administrateur)"))
     return controles
 
@@ -132,6 +144,9 @@ def corriger(params: Parametres, afficher=print) -> None:
     if os.name == "nt" and not regle_pare_feu_presente():
         if not est_administrateur():
             afficher("Règle de pare-feu : relancer cette commande dans un PowerShell en Administrateur.")
+        elif regle_pare_feu_presente(REGLE_PARE_FEU_HISTORIQUE):
+            renommer_regle_historique()
+            afficher(f"Règle de pare-feu renommée : {REGLE_PARE_FEU}")
         else:
             creer_regle_pare_feu()
             afficher(f"Règle de pare-feu créée : {REGLE_PARE_FEU}")

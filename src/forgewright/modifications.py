@@ -263,9 +263,9 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         vm, vmx = par_nom[nom], Path(etat["machines"][nom]["vmx"])
         afficher(f"  {nom} : déplacement vers {nouveau['vms'][nom]['zone']} ({nouveau['vms'][nom]['adresse']})")
         # Le script de premier démarrage réappliquera l'adresse depuis les nouvelles valeurs guestinfo.
-        if not vmware.executer_invite(vmx, "vforge", mot_de_passe, "/usr/bin/sudo", "rm", "-f",
-                                      "/var/lib/vforge/premier-demarrage.fait"):
-            raise lab.ErreurLab(f"{nom} : préparation du déplacement impossible (compte vforge refusé).")
+        if not vmware.executer_invite(vmx, "forgewright", mot_de_passe, "/usr/bin/sudo", "rm", "-f",
+                                      "/var/lib/forgewright/premier-demarrage.fait"):
+            raise lab.ErreurLab(f"{nom} : préparation du déplacement impossible (compte forgewright refusé).")
         vmware.arreter(vmx)
         lab.regler_vmx(vmx, lab.reglages_vm(vm, segments_ids, plan.lab))
         vmware.definir_guestinfo(vmx, lab.guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan))
@@ -275,7 +275,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         for dc in [n for n, v in nouveau["vms"].items() if "ad-foret" in v["roles"]]:
             oublier(dc, "dns-lab")
         if "nextcloud" in vm.services:
-            vmware.executer_invite(vmx, "vforge", mot_de_passe, "/usr/bin/sudo", "-u", "www-data", "php",
+            vmware.executer_invite(vmx, "forgewright", mot_de_passe, "/usr/bin/sudo", "-u", "www-data", "php",
                                    "/var/www/nextcloud/occ", "config:system:set", "trusted_domains", "2",
                                    f"--value={vm.cartes[0].adresse.split('/')[0]}")
         if set(vm.services) & {"glpi", "nextcloud"}:
@@ -316,7 +316,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         vmware.arreter(vmx)
         lab.regler_vmx(vmx, lab.reglages_vm(pare_feu, segments_ids, plan.lab))
         valeurs = lab.guestinfo_vm(pare_feu, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan)
-        valeurs["vforge.generation"] = str(generation)
+        valeurs["forgewright.generation"] = str(generation)
         vmware.definir_guestinfo(vmx, valeurs)
         vmware.demarrer(vmx)
         try:
@@ -342,7 +342,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         url = f"https://glpi.{plan.domaine}"
         for nom in services_de("glpi"):
             afficher(f"  {nom} : adresse publique de GLPI -> {url}")
-            if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "vforge", mot_de_passe,
+            if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "forgewright", mot_de_passe,
                                           "/usr/bin/sudo", "-u", "www-data", "php", "/var/www/glpi/bin/console",
                                           "config:set", "--context=core", "url_base", url):
                 raise lab.ErreurLab(f"{nom} : adresse publique de GLPI non modifiée.")
@@ -354,7 +354,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
                             ["overwritehost", f"--value=nextcloud.{plan.domaine}"],
                             ["overwrite.cli.url", f"--value=https://nextcloud.{plan.domaine}"],
                             ["trusted_proxies", "0", f"--value={plan.proxy}"]):
-                if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "vforge", mot_de_passe,
+                if not vmware.executer_invite(Path(etat["machines"][nom]["vmx"]), "forgewright", mot_de_passe,
                                               "/usr/bin/sudo", "-u", "www-data", "php", "/var/www/nextcloud/occ",
                                               "config:system:set", *reglage):
                     raise lab.ErreurLab(f"{nom} : réglage {reglage[0]} de Nextcloud non modifié.")

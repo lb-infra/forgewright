@@ -36,8 +36,8 @@ def test_liste_des_vm_en_marche(pilote):
 def test_instantane_cree_seulement_s_il_manque(pilote):
     v, faux = pilote({"listSnapshots": (0, "Total snapshots: 0\n")})
     v.assurer_instantane_base(Path("m.vmx"))
-    assert ["snapshot", "m.vmx", "vforge-base"] in faux.appels
-    v, faux = pilote({"listSnapshots": (0, "Total snapshots: 1\nvforge-base\n")})
+    assert ["snapshot", "m.vmx", "forgewright-base"] in faux.appels
+    v, faux = pilote({"listSnapshots": (0, "Total snapshots: 1\nforgewright-base\n")})
     v.assurer_instantane_base(Path("m.vmx"))
     assert not any(a[0] == "snapshot" for a in faux.appels)
 
@@ -46,7 +46,7 @@ def test_clone_lie_depuis_l_instantane(pilote, tmp_path):
     v, faux = pilote({})
     v.cloner(Path("m.vmx"), tmp_path / "c" / "c.vmx", "c")
     assert faux.appels[0] == ["clone", "m.vmx", str(tmp_path / "c" / "c.vmx"), "linked",
-                              "-snapshot=vforge-base", "-cloneName=c"]
+                              "-snapshot=forgewright-base", "-cloneName=c"]
 
 
 def test_erreur_vmrun(pilote):
@@ -112,10 +112,10 @@ def test_suppression_de_secours_limitee_aux_labs(pilote, tmp_path):
 
 def test_guestinfo_ajoute_au_vmx(tmp_path):
     vmx = tmp_path / "a.vmx"
-    vmx.write_text('displayname = "a"\nguestinfo.vforge.mdp = "ancien"\n')
-    VMware.definir_guestinfo(vmx, {"vforge.mdp": "Nouveau1!"})
+    vmx.write_text('displayname = "a"\nguestinfo.forgewright.mdp = "ancien"\n')
+    VMware.definir_guestinfo(vmx, {"forgewright.mdp": "Nouveau1!"})
     texte = vmx.read_text()
-    assert 'guestinfo.vforge.mdp = "Nouveau1!"' in texte and "ancien" not in texte
+    assert 'guestinfo.forgewright.mdp = "Nouveau1!"' in texte and "ancien" not in texte
 
 
 def test_nettoyer_essais(pilote, tmp_path, monkeypatch):

@@ -13,7 +13,7 @@ ip=$(hostname -I | awk '{print $1}')
 [ -n "$ip" ] || { echo "Aucune adresse IP : réseau non configuré"; exit 1; }
 sed -i '/^127\.0\.1\.1/d' /etc/hosts
 sed -i "/[[:space:]]$nom\$/d" /etc/hosts
-echo "$ip $nom.vforge.internal $nom" >> /etc/hosts
+echo "$ip $nom.forgewright.internal $nom" >> /etc/hosts
 [ "$(hostname --ip-address | awk '{print $1}')" = "$ip" ] || { echo "hostname --ip-address ne donne pas $ip"; exit 1; }
 
 echo "==> Clé du dépôt Proxmox, empreinte vérifiée"

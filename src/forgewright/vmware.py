@@ -18,7 +18,7 @@ from pathlib import Path
 
 from forgewright.diagnostic import trouver_vmrun
 
-INSTANTANE_BASE = "vforge-base"
+INSTANTANE_BASE = "forgewright-base"
 BAUX_WINDOWS = Path(r"C:\ProgramData\VMware\vmnetdhcp.leases")
 
 

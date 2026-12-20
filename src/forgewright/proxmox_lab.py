@@ -5,7 +5,7 @@ Même plan que sur VMware (forgewright.plan) ; seuls les moyens changent :
 - pare-feu : clone du modèle OPNsense 9010, configuré par un fichier JSON déposé par l'agent invité
   (les mêmes valeurs que guestinfo sous VMware) ;
 - Debian : clone du modèle 9001, adresse, passerelle et DNS donnés par cloud-init ;
-- Windows : clone des modèles 9020 à 9022, nom, mot de passe et adresse dans C:\\VForge\\config.json déposé par
+- Windows : clone des modèles 9020 à 9022, nom, mot de passe et adresse dans C:\\ForgeWright\\config.json déposé par
   l'agent invité (les mêmes valeurs que guestinfo sous VMware) ;
 - rôles (AD, DNS, DHCP, GLPI...) : les mêmes scripts que sur VMware, lancés par l'agent invité ;
 - vérification : commandes lancées dans les VM par l'agent invité, sans réseau d'administration.
@@ -26,7 +26,7 @@ from forgewright.plan import Plan, VMPlanifiee
 MODELES = {"opnsense": po.ID_MODELE_OPNSENSE, "debian13": pxm.ID_MODELE_DEBIAN, **pw.MODELES_WINDOWS}
 TAILLE_PAR_AGENT = 40 * 1024  # au-delà, la VM télécharge le fichier depuis le PC (empreinte vérifiée)
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-DOSSIER_WINDOWS = "C:\\VForge"
+DOSSIER_WINDOWS = "C:\\ForgeWright"
 LANCEUR_ROLES = pw.SCRIPTS / "executer-role.ps1"
 
 
@@ -199,8 +199,8 @@ def cartes_proxmox(vm: VMPlanifiee, lab: str, vlans: dict[str, int]) -> dict[str
 
 
 def config_pare_feu(vm: VMPlanifiee, mot_de_passe: str, plan: Plan, generation: int = 1) -> dict[str, str]:
-    """Les valeurs guestinfo du pare-feu, sans le préfixe « vforge. », plus la génération."""
-    valeurs = {cle.removeprefix("vforge."): valeur for cle, valeur in
+    """Les valeurs guestinfo du pare-feu, sans le préfixe « forgewright. », plus la génération."""
+    valeurs = {cle.removeprefix("forgewright."): valeur for cle, valeur in
                guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan).items()}
     valeurs["generation"] = str(generation)
     return valeurs
@@ -247,13 +247,13 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
     pxm.attendre_agent(px, noeud, vmid_fw, delai=600)
     if not deja:
         afficher(f"  {pare_feu.nom} : configuration (zones, règles, flux) déposée par l'agent invité, redémarrage")
-        pxm.ecrire_fichier(px, noeud, vmid_fw, "/conf/vforge/config.json",
+        pxm.ecrire_fichier(px, noeud, vmid_fw, "/conf/forgewright/config.json",
                            json.dumps(config_pare_feu(pare_feu, mot_de_passe, plan)).encode("utf-8"))
         code, sortie, erreurs = pxm.executer(px, noeud, vmid_fw, ["/usr/local/bin/python3",
-                                                                    "/usr/local/sbin/vforge-premier-demarrage.py"])
+                                                                    "/usr/local/sbin/forgewright-premier-demarrage.py"])
         if code != 0:
             raise pxm.ErreurProxmox(f"{pare_feu.nom} : configuration refusée ({(erreurs or sortie).strip()[-400:]})")
-        etat = pxm.lire_fichier(px, noeud, vmid_fw, "/var/db/vforge/etat").strip()
+        etat = pxm.lire_fichier(px, noeud, vmid_fw, "/var/db/forgewright/etat").strip()
         if etat != "pret":
             raise pxm.ErreurProxmox(f"{pare_feu.nom} : configuration en échec ({etat})")
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid_fw}/status/reboot"))
@@ -276,7 +276,7 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
             _cloner(px, noeud, MODELES[vm.modele], ids[vm.nom], f"{plan.lab}-{vm.nom}".lower(), vm, {
                 **cartes_proxmox(vm, plan.lab, vlans), "ipconfig0": ipconfig,
                 "nameserver": vm.dns or vm.passerelle, "searchdomain": plan.domaine,
-                "ciuser": "vforge", "cipassword": mot_de_passe}, afficher)
+                "ciuser": "forgewright", "cipassword": mot_de_passe}, afficher)
         _demarrer(px, noeud, ids[vm.nom], vm.memoire)
     for vm in nouvelles_windows:
         configurer_windows(px, noeud, ids[vm.nom], vm, mot_de_passe, afficher)
@@ -289,8 +289,8 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
 
 def config_windows(vm: VMPlanifiee, mot_de_passe: str) -> dict[str, str]:
     """Les valeurs guestinfo d'une machine Windows (nom, adresse, passerelle, DNS, mot de passe), sans le
-    préfixe « vforge. » : le script de premier démarrage les lit dans config.json sous Proxmox."""
-    return {cle.removeprefix("vforge."): valeur for cle, valeur in guestinfo_vm(vm, mot_de_passe).items()}
+    préfixe « forgewright. » : le script de premier démarrage les lit dans config.json sous Proxmox."""
+    return {cle.removeprefix("forgewright."): valeur for cle, valeur in guestinfo_vm(vm, mot_de_passe).items()}
 
 
 def configurer_windows(px: pxm.Proxmox, noeud: str, vmid: int, vm: VMPlanifiee, mot_de_passe: str,

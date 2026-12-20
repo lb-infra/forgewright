@@ -10,7 +10,7 @@ specifications:
   - Conservation de 7 jours (les plus anciennes sont supprimées automatiquement).
   - Une sauvegarde est lancée maintenant puis restaurée dans une base glpi_restauration pour prouver qu'elle est exploitable.
 documents:
-  - Fiche de %serveur_bdd% (vforge lab fiche), règle 3-2-1.
+  - Fiche de %serveur_bdd% (forgewright lab fiche), règle 3-2-1.
 production:
   - Tâche planifiée en place, sauvegarde du jour présente, base restaurée.
 documentation:

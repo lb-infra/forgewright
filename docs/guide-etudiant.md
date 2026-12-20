@@ -17,8 +17,9 @@ n'importe quelle commande affiche ses options.
 8. [Faire évoluer un lab](#8-faire-évoluer-un-lab)
 9. [S'entraîner à l'épreuve E6](#9-sentraîner-à-lépreuve-e6)
 10. [Proxmox VE](#10-proxmox-ve)
-11. [Dépannage](#11-dépannage)
-12. [Aide-mémoire](#12-aide-mémoire)
+11. [VirtualBox (prochaine version)](#11-virtualbox-prochaine-version)
+12. [Dépannage](#12-dépannage)
+13. [Aide-mémoire](#13-aide-mémoire)
 
 ## 1. Prérequis
 
@@ -314,7 +315,22 @@ Interface web de Proxmox : `https://<adresse de SRV-PVE>:8006`, compte `admin`, 
 server ». Pour faire tourner Proxmox dans Workstation, Hyper-V et la sécurité basée sur la virtualisation doivent
 être désactivés sur le PC (`forgewright diagnostic` le vérifie).
 
-## 11. Dépannage
+## 11. VirtualBox (prochaine version)
+
+Oracle VirtualBox 7 sera le troisième hyperviseur de ForgeWright, libre et gratuit, pour les PC où VMware Workstation
+n'est pas disponible. Il reprendra les mêmes fichiers de lab et le même principe :
+
+| Élément | Avec VirtualBox |
+|---|---|
+| Modèles | construits une fois depuis les mêmes images officielles, avec un instantané de base |
+| Clones | clones liés depuis l'instantané de base (quelques secondes par machine) |
+| Zones | un réseau interne VirtualBox par zone, sans limite pratique de nombre |
+| Pilotage des machines | `VBoxManage guestcontrol` et les propriétés invitées, par les Guest Additions |
+| Accès depuis le PC | carte NAT ou réseau privé hôte pour l'administration |
+
+Ce fournisseur est en cours de développement : en attendant, utiliser VMware Workstation ou Proxmox VE.
+
+## 12. Dépannage
 
 Tout ce que fait ForgeWright est écrit dans `C:\ForgeWright\journaux` : on commence toujours par là, puis on relance la même
 commande.
@@ -343,7 +359,7 @@ filtrage d'une machine, même sans réseau), `forgewright ecran` (capture de l'�
 | Proxmox refuse la connexion web | mauvais domaine | choisir « Proxmox VE authentication server » |
 | Le PC n'ouvre pas `https://glpi...` | fichier hosts ou autorité non importés | suivre `forgewright lab acces` |
 
-## 12. Aide-mémoire
+## 13. Aide-mémoire
 
 | Commande | Rôle |
 |---|---|

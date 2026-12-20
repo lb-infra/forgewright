@@ -321,7 +321,7 @@ def espace_commande(
 def ssh_executer(
     ip: str = typer.Argument(..., help="Adresse IP de la VM"),
     commande: str = typer.Argument(..., help="Commande à exécuter (PowerShell sur Windows)"),
-    utilisateur: str = typer.Option("vforge", "--utilisateur", "-u", help="Compte (Administrateur sur Windows)"),
+    utilisateur: str = typer.Option("forgewright", "--utilisateur", "-u", help="Compte (Administrateur sur Windows)"),
 ) -> None:
     """Exécute une commande sur une VM avec la clé SSH du coffre (diagnostic)."""
     from forgewright import sante
@@ -851,7 +851,7 @@ def lab_console(
     modele = CATALOGUE.get(machines[nom].get("modele", ""))
     windows = modele is not None and modele.systeme == "windows"
     typer.echo(f"Console de {nom} ouverte dans VMware Workstation. Clique dans l'écran, puis appuie sur Entrée.")
-    typer.echo("Compte : " + ("<NETBIOS>\\Administrateur" if windows else "vforge") +
+    typer.echo("Compte : " + ("<NETBIOS>\\Administrateur" if windows else "forgewright") +
                ", mot de passe du lab (forgewright lab fiche <topologie> " + nom + " --secrets).")
 
 
@@ -874,13 +874,13 @@ def lab_acces(fichier: Path = typer.Argument(..., exists=True, readable=True, he
         typer.echo(f"  https://{nom}")
     typer.echo("")
     typer.secho("1. Résolution des noms (PowerShell administrateur, une seule fois par lab) :", bold=True)
-    typer.echo(f"   Add-Content -Path $env:SystemRoot\\System32\\drivers\\etc\\hosts -Value \"{infos['adresse']} {noms}  # vforge {plan.lab}\"")
+    typer.echo(f"   Add-Content -Path $env:SystemRoot\\System32\\drivers\\etc\\hosts -Value \"{infos['adresse']} {noms}  # forgewright {plan.lab}\"")
     typer.echo("   Retrait :")
     # Réécriture en une opération .NET : Set-Content échoue parfois (« Le flux ne peut pas être lu »)
     # quand Windows garde le fichier hosts ouvert un instant.
     typer.echo(f"   $h = \"$env:SystemRoot\\System32\\drivers\\etc\\hosts\"; "
                f"[System.IO.File]::WriteAllLines($h, [string[]]@(Get-Content $h | "
-               f"Where-Object {{ $_ -notmatch '# vforge {plan.lab}$' }}))")
+               f"Where-Object {{ $_ -notmatch '# forgewright {plan.lab}$' }}))")
     typer.echo("")
     if infos["ac"].exists():
         typer.secho("2. Confiance dans l'AC du lab (PowerShell normal, magasin de l'utilisateur ; Windows demande confirmation) :", bold=True)
@@ -1174,7 +1174,7 @@ def _proxmox(lab: str):
 
     params, journal = _contexte()
     etat = labs.lire_etat(params, lab)
-    hote = next((n for n, m in etat.get("machines", {}).items() if "proxmox-vforge" in m.get("roles", [])), None)
+    hote = next((n for n, m in etat.get("machines", {}).items() if "proxmox-forgewright" in m.get("roles", [])), None)
     if not hote:
         _erreur(f"Aucun hôte Proxmox prêt dans le lab {lab} : forgewright lab deployer <topologie> (service proxmox).")
     maitre = _maitre()
@@ -1213,7 +1213,7 @@ def _proxmox(lab: str):
         from forgewright import sante
         from forgewright.modeles import SECRET_CLE_SSH
         return sante.connecter(adresse, Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH), delai=60,
-                               utilisateur="vforge")
+                               utilisateur="forgewright")
 
     px.hote_ssh = pxm.HoteSSH(connecter_ssh)  # seulement pour les snippets cloud-init (absents de l'API)
     px.maitre = maitre  # en mémoire, le temps de la commande (secrets des rôles)

@@ -24,16 +24,16 @@ apt-get -y install console-setup keyboard-configuration
 setupcon --save-only || true
 apt-get clean
 
-echo "==> Clé SSH de VForge"
-install -d -m 700 -o vforge -g vforge /home/vforge/.ssh
-printf '%s\n' "$SSH_PUBLIC_KEY" > /home/vforge/.ssh/authorized_keys
-chown vforge:vforge /home/vforge/.ssh/authorized_keys
-chmod 600 /home/vforge/.ssh/authorized_keys
+echo "==> Clé SSH de ForgeWright"
+install -d -m 700 -o forgewright -g forgewright /home/forgewright/.ssh
+printf '%s\n' "$SSH_PUBLIC_KEY" > /home/forgewright/.ssh/authorized_keys
+chown forgewright:forgewright /home/forgewright/.ssh/authorized_keys
+chmod 600 /home/forgewright/.ssh/authorized_keys
 
 echo "==> Clés d'hôte SSH régénérées au premier démarrage de chaque clone"
-cat > /etc/systemd/system/vforge-cles-ssh.service <<'EOF'
+cat > /etc/systemd/system/forgewright-cles-ssh.service <<'EOF'
 [Unit]
-Description=VForge - génération des clés d'hôte SSH au premier démarrage
+Description=ForgeWright - génération des clés d'hôte SSH au premier démarrage
 Before=ssh.service
 ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
 
@@ -44,17 +44,17 @@ ExecStart=/usr/bin/ssh-keygen -A
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl enable vforge-cles-ssh.service
+systemctl enable forgewright-cles-ssh.service
 
 echo "==> Configuration du clone au premier démarrage (nom, adresse, mot de passe)"
 # ForgeWright transmet la configuration par les variables guestinfo des VMware Tools :
 # elle n'a pas besoin du réseau, donc elle marche aussi dans une zone isolée.
-mkdir -p /var/lib/vforge
-cat > /usr/local/sbin/vforge-premier-demarrage <<'EOF'
+mkdir -p /var/lib/forgewright
+cat > /usr/local/sbin/forgewright-premier-demarrage <<'EOF'
 #!/bin/sh
 set -u
-journal=/var/log/vforge-premier-demarrage.log
-lire() { vmware-rpctool "info-get guestinfo.vforge.$1" 2>/dev/null || true; }
+journal=/var/log/forgewright-premier-demarrage.log
+lire() { vmware-rpctool "info-get guestinfo.forgewright.$1" 2>/dev/null || true; }
 noter() { echo "$(date -Is) $*" >> "$journal"; }
 noter "premier démarrage"
 nom=$(lire nom)
@@ -86,42 +86,42 @@ fi
 mdp=$(lire mdp)
 if [ -n "$mdp" ]; then
     # Pour la console uniquement : SSH reste réservé à la clé.
-    echo "vforge:$mdp" | chpasswd
-    vmware-rpctool "info-set guestinfo.vforge.mdp " >/dev/null 2>&1 || true
-    noter "mot de passe du compte vforge défini"
+    echo "forgewright:$mdp" | chpasswd
+    vmware-rpctool "info-set guestinfo.forgewright.mdp " >/dev/null 2>&1 || true
+    noter "mot de passe du compte forgewright défini"
 fi
-touch /var/lib/vforge/premier-demarrage.fait
-vmware-rpctool "info-set guestinfo.vforge.etat pret" >/dev/null 2>&1 || true
+touch /var/lib/forgewright/premier-demarrage.fait
+vmware-rpctool "info-set guestinfo.forgewright.etat pret" >/dev/null 2>&1 || true
 noter "terminé"
 EOF
-chmod 755 /usr/local/sbin/vforge-premier-demarrage
-cat > /etc/systemd/system/vforge-premier-demarrage.service <<'EOF'
+chmod 755 /usr/local/sbin/forgewright-premier-demarrage
+cat > /etc/systemd/system/forgewright-premier-demarrage.service <<'EOF'
 [Unit]
-Description=VForge - configuration du clone au premier démarrage
+Description=ForgeWright - configuration du clone au premier démarrage
 DefaultDependencies=no
 After=local-fs.target
-Before=network-pre.target vforge-cles-ssh.service
+Before=network-pre.target forgewright-cles-ssh.service
 Wants=network-pre.target
-ConditionPathExists=!/var/lib/vforge/premier-demarrage.fait
+ConditionPathExists=!/var/lib/forgewright/premier-demarrage.fait
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/vforge-premier-demarrage
+ExecStart=/usr/local/sbin/forgewright-premier-demarrage
 
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl enable vforge-premier-demarrage.service
+systemctl enable forgewright-premier-demarrage.service
 
-echo "==> Script de scellement (lancé par VForge juste avant l'arrêt)"
-cat > /usr/local/sbin/vforge-scellement <<'EOF'
+echo "==> Script de scellement (lancé par ForgeWright juste avant l'arrêt)"
+cat > /usr/local/sbin/forgewright-scellement <<'EOF'
 #!/bin/sh
 # Scelle le modèle : plus aucun mot de passe utilisable, identité machine vidée.
 # Lancé en dernier, car il coupe l'accès par mot de passe utilisé pour la construction.
 set -eu
-passwd -l vforge
+passwd -l forgewright
 passwd -l root
-cat > /etc/ssh/sshd_config.d/10-vforge.conf <<'CONF'
+cat > /etc/ssh/sshd_config.d/10-forgewright.conf <<'CONF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
@@ -135,13 +135,13 @@ rm -f /var/lib/dhcpcd/duid /var/lib/dhcpcd/secret /var/lib/dhcpcd/*.lease* /etc/
 rm -f /var/lib/dhcp/*.leases
 rm -rf /var/log/installer /tmp/* /var/tmp/*
 find /var/log -type f -exec truncate -s 0 {} +
-rm -f /root/.bash_history /home/vforge/.bash_history
+rm -f /root/.bash_history /home/forgewright/.bash_history
 rm -f "$0"
 # Blocs libérés rendus au disque virtuel extensible : le compactage du disque les récupère ensuite.
 fstrim -av || true
 sync
 shutdown -P now
 EOF
-chmod 700 /usr/local/sbin/vforge-scellement
+chmod 700 /usr/local/sbin/forgewright-scellement
 
 echo "==> Préparation terminée"

@@ -59,9 +59,9 @@ def test_vm_des_labs_rangees_par_lab_le_reste_intact(tmp_path):
     biblio = bib.Bibliotheque(texte)
     racine = biblio.dossiers(0)
     assert set(racine) == {"VM Base", "ForgeWright"}
-    vforge = racine["ForgeWright"]
-    assert set(biblio.dossiers(vforge)) == {"essai-web", "pve"}
-    assert biblio._champ(biblio.vm(glpi), "ParentID") == str(biblio.dossiers(vforge)["essai-web"])
+    forgewright = racine["ForgeWright"]
+    assert set(biblio.dossiers(forgewright)) == {"essai-web", "pve"}
+    assert biblio._champ(biblio.vm(glpi), "ParentID") == str(biblio.dossiers(forgewright)["essai-web"])
     assert biblio._champ(biblio.vm(bdd), "UUID") == "56 4d 01 02 03 04 05 06-07 08 09 0a 0b 0c 0d 0e"
     # Entrées de l'utilisateur intactes, entrée de lab disparue retirée (et son index), sauvegarde faite.
     assert 'vmlist3.DisplayName = "BASE Debian 13"' in texte and 'vmlist4.config = ""' in texte

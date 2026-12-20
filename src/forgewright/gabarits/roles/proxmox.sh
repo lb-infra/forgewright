@@ -13,7 +13,7 @@ esac
 
 echo "==> Paquets Proxmox VE (proxmox-ve, postfix en local, open-iscsi, chrony)"
 echo "postfix postfix/main_mailer_type select Local only" | debconf-set-selections
-echo "postfix postfix/mailname string $(hostname).vforge.internal" | debconf-set-selections
+echo "postfix postfix/mailname string $(hostname).forgewright.internal" | debconf-set-selections
 apt-get -y -q -o Dpkg::Options::=--force-confold install proxmox-ve postfix open-iscsi chrony
 
 echo "==> Retrait du noyau Debian et de os-prober"
@@ -22,6 +22,6 @@ update-grub
 
 echo "==> Compte d'administration admin@pve (domaine « Proxmox VE authentication server »)"
 pveum user delete admin@pve >/dev/null 2>&1 || true
-pveum user add admin@pve --password "$MDP" --comment "Administrateur VForge"
+pveum user add admin@pve --password "$MDP" --comment "Administrateur ForgeWright"
 pveum acl modify / --users admin@pve --roles Administrator
 echo "==> Phase 2 terminée : interface web https://$(hostname -I | awk '{print $1}'):8006 (compte admin)"

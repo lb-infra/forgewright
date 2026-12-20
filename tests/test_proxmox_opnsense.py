@@ -13,16 +13,16 @@ def test_touches_qemu_du_clavier_americain():
 def test_commande_de_preparation_tapable():
     # Tout ce que ForgeWright tape dans la console doit exister sur le clavier QEMU (pas d'accent, pas de caractère inconnu).
     url = "http://192.168.12.1:51234"
-    commande = (f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env VFORGE_URL={url} "
+    commande = (f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env FORGEWRIGHT_URL={url} "
                 f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
-                "grep -q VFORGE-OK /tmp/p.log && shutdown -p now'")
+                "grep -q FORGEWRIGHT-OK /tmp/p.log && shutdown -p now'")
     assert all(po.touche_qemu(c) for c in commande)
     assert all(po.touche_qemu(c) for c in "Essai-1234!")
 
 
 def test_premier_demarrage_lit_le_fichier_de_l_agent(tmp_path, monkeypatch):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("pd", po.GABARITS / "vforge-premier-demarrage.py")
+    spec = importlib.util.spec_from_file_location("pd", po.GABARITS / "forgewright-premier-demarrage.py")
     pd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pd)
     config = tmp_path / "config.json"

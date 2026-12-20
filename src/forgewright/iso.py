@@ -8,7 +8,7 @@ from pathlib import Path
 import pycdlib
 
 
-def creer_iso(destination: Path, fichiers: dict[str, bytes | Path], volume: str = "VFORGE") -> Path:
+def creer_iso(destination: Path, fichiers: dict[str, bytes | Path], volume: str = "FORGEWRIGHT") -> Path:
     """Écrit un ISO contenant les fichiers donnés (nom -> contenu ou chemin), noms longs Joliet."""
     image = pycdlib.PyCdlib()
     image.new(joliet=3, vol_ident=volume)

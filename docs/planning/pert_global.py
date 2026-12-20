@@ -1,4 +1,4 @@
-"""Réseau PERT prévisionnel global de VForge (activités sur flèches), tiré de planning_global.py."""
+"""Réseau PERT prévisionnel global de ForgeWright (activités sur flèches), tiré de planning_global.py."""
 import math
 
 import matplotlib
@@ -8,7 +8,7 @@ from matplotlib.patches import Circle, FancyArrowPatch
 
 from planning_global import DEBUT, FICTIVES, TACHES, calculer, date_fin
 
-ORANGE, HALO, GRIS, ENCRE, DOUX = "#E59A2F", "#FBE3C0", "#A9A9A9", "#333333", "#888888"
+from charte import DOUX, ENCRE, GRIS, HALO, OR as ORANGE, appliquer
 tot, tard, crit, fin = calculer()
 POS = {1: (0, 0), 2: (1.5, 0), 3: (3, 0), 4: (4.5, 0), 5: (6, 0), 6: (7.5, 0), 7: (9, 0),
        8: (10.2, 2.4), 9: (10.2, 4.2), 10: (12, 3.3), 11: (10.8, 0), 12: (11.6, -2.2), 13: (12.6, 0),
@@ -17,7 +17,7 @@ POS = {1: (0, 0), 2: (1.5, 0), 3: (3, 0), 4: (4.5, 0), 5: (6, 0), 6: (7.5, 0), 7
 POS = {e: (x * 1.35, y) for e, (x, y) in POS.items()}  # place pour les libellés entre les cercles
 R = 0.42
 critiques_evts = {e for e in POS if tot[e] == tard[e]}
-plt.rcParams["font.family"] = "DejaVu Sans"
+appliquer()
 fig, ax = plt.subplots(figsize=(26, 11), dpi=150)
 ax.set_aspect("equal")
 ax.axis("off")
@@ -47,7 +47,7 @@ for code, libelle, duree, d, a, _etat in TACHES:
     (x1, y1), (x2, y2) = POS[d], POS[a]
     dx, dy = LIBELLES.get(code, (0, 0.3))
     ax.text((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, f"{code} ({duree} j)", ha="center", va="center",
-            fontsize=12.5, fontweight="bold", color=ENCRE if critique else "#555555")
+            fontsize=12.5, fontweight="bold", color=ENCRE if critique else DOUX)
 for d, a in FICTIVES:
     critique = d in critiques_evts and a in critiques_evts and tot[d] == tot[a]
     fleche(d, a, ORANGE if critique else GRIS, 2.2 if critique else 1.4, style=(0, (4, 3)), halo=critique)
@@ -65,13 +65,13 @@ for e, (x, y) in POS.items():
     ax.text(x, y - R - 0.22, jour.strftime("%d/%m"), ha="center", va="center", fontsize=10, color=DOUX)
 
 chemin = " - ".join(c for c, *_ in TACHES if c in crit)
-ax.text(-0.5, 5.3, "VForge - Réseau PERT prévisionnel global", fontsize=17, fontweight="bold", color=ENCRE)
+ax.text(-0.5, 5.3, "FORGEWRIGHT - RÉSEAU PERT PRÉVISIONNEL GLOBAL", fontsize=17, fontweight="heavy", color=ENCRE)
 
 # Tableau des tâches (rappel des libellés) et légende
 for i, (code, libelle, duree, *_r) in enumerate(TACHES):
     colonne, ligne = divmod(i, 7)
     ax.text(-0.5 + colonne * 9.4, -3.6 - ligne * 0.42, f"{code}  {libelle}", fontsize=10.5,
-            color=ENCRE if code in crit else "#555555", fontweight="bold" if code in crit else "normal")
+            color=ENCRE if code in crit else DOUX, fontweight="bold" if code in crit else "normal")
 lx, ly = 0.2, 3.6
 ax.add_patch(Circle((lx, ly), R, facecolor="white", edgecolor=ENCRE, lw=1.6))
 ax.plot([lx - R, lx + R], [ly, ly], color=ENCRE, lw=1.1)
@@ -93,6 +93,6 @@ ax.text(1.1, 1.25, f"Chemin critique : {chemin}", fontsize=10.5, color=DOUX, va=
 ax.set_xlim(-0.7, 27.7)
 ax.set_ylim(-6.7, 5.7)
 fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
-fig.savefig("VForge - PERT global du projet.png")
-fig.savefig("VForge - PERT global du projet.svg")
+fig.savefig("ForgeWright - PERT global du projet.png")
+fig.savefig("ForgeWright - PERT global du projet.svg")
 print("ok")

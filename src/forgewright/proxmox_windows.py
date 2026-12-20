@@ -6,7 +6,7 @@ Même démarche que sur VMware (constructeur.construire_windows), avec trois dif
 - agent : les outils invités virtio installent l'agent invité QEMU. Le projet virtio-win ne signe pas cet
   installateur et ne publie aucune empreinte : ForgeWright fixe une version archivée de l'ISO (qui ne change plus)
   et son empreinte SHA-256, que Proxmox vérifie au téléchargement. Les pilotes, eux, sont signés ;
-- configuration des clones : un fichier C:\\VForge\\config.json déposé par l'agent remplace guestinfo.
+- configuration des clones : un fichier C:\\ForgeWright\\config.json déposé par l'agent remplace guestinfo.
 La préparation et le scellement (sysprep) sont exactement ceux de VMware, en SSH par la clé de ForgeWright.
 """
 
@@ -197,15 +197,15 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
 
     assurer_virtio(px, noeud, afficher)
     volume_iso = assurer_iso_windows(px, noeud, hote, iso, sha256, afficher)
-    nom_config = f"vforge-config-{vmid}.iso"
+    nom_config = f"forgewright-config-{vmid}.iso"
     with tempfile.TemporaryDirectory() as dossier:
         config = creer_iso(Path(dossier) / nom_config, {
             "autounattend.xml": fichier_reponses(variables, mot_de_passe).encode("utf-8"),
-            "vforge-agent.ps1": (SCRIPTS / "vforge-agent.ps1").read_bytes(),
-            "vforge-ssh.ps1": (SCRIPTS / "vforge-ssh.ps1").read_bytes(),
+            "forgewright-agent.ps1": (SCRIPTS / "forgewright-agent.ps1").read_bytes(),
+            "forgewright-ssh.ps1": (SCRIPTS / "forgewright-ssh.ps1").read_bytes(),
             "openssh.msi": msi_openssh,
-            "vforge.pub": (cle_publique + "\n").encode("ascii"),
-        }, volume="VFORGE_CONFIG")
+            "forgewright.pub": (cle_publique + "\n").encode("ascii"),
+        }, volume="FW_CONFIG")
         hote.deposer_iso(config, nom_config, afficher=lambda _: None)
     verifier_memoire(px, noeud)
     try:
@@ -235,7 +235,7 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
             if time.monotonic() > limite:
                 raise pxm.ErreurProxmox(
                     "L'agent invité ne répond pas après 90 minutes : voir les captures d'écran dans "
-                    f"{captures} (et C:\\VForge\\vforge-agent.log dans la VM).")
+                    f"{captures} (et C:\\ForgeWright\\forgewright-agent.log dans la VM).")
             if time.monotonic() >= prochaine:
                 _capturer(hote, vmid, captures, f"{numero:02d}-installation")
                 prochaine, numero = prochaine + 300, numero + 1
@@ -325,9 +325,9 @@ def _attendre_windows(ip: str, admin: str, cle_privee: str, afficher):
 def _attendre_scellement(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 3600) -> None:
     limite = time.monotonic() + delai
     while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
-        etat = _lire(px, noeud, vmid, r"C:\VForge\scellement.etat")
+        etat = _lire(px, noeud, vmid, r"C:\ForgeWright\scellement.etat")
         if etat.startswith("echec"):
-            journal = _lire(px, noeud, vmid, r"C:\VForge\scellement.log")
+            journal = _lire(px, noeud, vmid, r"C:\ForgeWright\scellement.log")
             raise pxm.ErreurProxmox(f"Le scellement a échoué dans la VM : {etat[6:].strip()}\n"
                                     f"Journal du scellement :\n{journal[-1500:] or '(illisible)'}")
         if time.monotonic() > limite:
@@ -350,23 +350,23 @@ def essayer(px: pxm.Proxmox, nom: str, afficher=print) -> str:
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{essai}/status/start"))
         afficher("  Clone démarré : personnalisation de Windows (5 à 10 minutes)")
         pxm.attendre_agent(px, noeud, essai, delai=1200)
-        pxm.ecrire_fichier(px, noeud, essai, r"C:\VForge\config.json",
+        pxm.ecrire_fichier(px, noeud, essai, r"C:\ForgeWright\config.json",
                            json.dumps({"nom": nom_machine}).encode("utf-8"))
         limite = time.monotonic() + 1800
         etat = ""
         while etat != "pret":
-            etat = _lire(px, noeud, essai, r"C:\VForge\etat")
+            etat = _lire(px, noeud, essai, r"C:\ForgeWright\etat")
             if etat and etat != "pret":
                 raise pxm.ErreurProxmox(f"Premier démarrage du clone d'essai en échec : {etat}")
             if time.monotonic() > limite:
-                journal = _lire(px, noeud, essai, r"C:\VForge\premier-demarrage.log")
+                journal = _lire(px, noeud, essai, r"C:\ForgeWright\premier-demarrage.log")
                 raise pxm.ErreurProxmox("Le clone d'essai ne signale pas la fin de son premier démarrage en 30 min. "
                                         f"Journal : {journal[-500:] or '(illisible)'}")
             time.sleep(10)
         _, sortie, _ = pxm.executer(px, noeud, essai, ["cmd", "/c", "hostname"])
         if sortie.strip().upper() != nom_machine:
             raise pxm.ErreurProxmox(f"Nom de machine du clone : {sortie.strip()} au lieu de {nom_machine}.")
-        reste = _lire(px, noeud, essai, r"C:\VForge\config.json")
+        reste = _lire(px, noeud, essai, r"C:\ForgeWright\config.json")
         if reste:
             raise pxm.ErreurProxmox("La configuration du clone n'a pas été effacée après usage.")
         resultat = f"{nom} : agent invité OK, configuration lue et effacée, nom {nom_machine}, premier démarrage « pret »"

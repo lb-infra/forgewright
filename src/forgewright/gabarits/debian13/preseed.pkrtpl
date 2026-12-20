@@ -20,11 +20,11 @@ d-i mirror/http/hostname string deb.debian.org
 d-i mirror/http/directory string /debian
 d-i mirror/http/proxy string
 
-# Comptes : pas de connexion root, un compte d'administration « vforge »
+# Comptes : pas de connexion root, un compte d'administration « forgewright »
 d-i passwd/root-login boolean false
 d-i passwd/make-user boolean true
-d-i passwd/user-fullname string VForge
-d-i passwd/username string vforge
+d-i passwd/user-fullname string ForgeWright
+d-i passwd/username string forgewright
 d-i passwd/user-password password ${build_password}
 d-i passwd/user-password-again password ${build_password}
 
@@ -59,7 +59,7 @@ d-i grub-installer/bootdev string default
 d-i grub-installer/force-efi-extra-removable boolean true
 
 # sudo sans mot de passe pour le compte d'automatisation (accès par clé SSH seulement)
-d-i preseed/late_command string in-target sh -c 'echo "vforge ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/vforge && chmod 440 /etc/sudoers.d/vforge'
+d-i preseed/late_command string in-target sh -c 'echo "forgewright ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/forgewright && chmod 440 /etc/sudoers.d/forgewright'
 
 d-i cdrom-detect/eject boolean true
 d-i finish-install/reboot_in_progress note

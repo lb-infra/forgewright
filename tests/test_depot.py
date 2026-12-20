@@ -81,7 +81,7 @@ def test_fichier_tronque_remplace(params):
 def test_diagnostic_signale_les_manques(params, monkeypatch):
     monkeypatch.setattr(diagnostic.shutil, "which", lambda _: None)
     monkeypatch.setattr(diagnostic, "VMRUN_WINDOWS", [])
-    monkeypatch.setattr(diagnostic, "regle_pare_feu_presente", lambda: False)
+    monkeypatch.setattr(diagnostic, "regle_pare_feu_presente", lambda nom=None: False)
     controles = {c.nom: c for c in diagnostic.controler(params)}
     assert controles["VMware Workstation"].etat == diagnostic.ERREUR
     assert controles["ISO debian13"].solution == "forgewright depot telecharger debian13"
@@ -244,3 +244,19 @@ def test_iso_partage_par_deux_modeles_compte_une_fois(params):
     assert len(elements) == 1 and elements[0]["supprimable"]
     assert "winserver2025-core, winserver2025-gui" in elements[0]["raison"]
     assert d.nettoyer(params, elements) == 100
+
+
+def test_diagnostic_regle_pare_feu_a_l_ancien_nom(params, monkeypatch):
+    """Règle créée par VForge 1.0.0 : elle fonctionne, --corriger lui donne son nom actuel."""
+    monkeypatch.setattr(diagnostic.os, "name", "nt")
+    monkeypatch.setattr(diagnostic, "regle_pare_feu_presente",
+                        lambda nom=diagnostic.REGLE_PARE_FEU: nom == diagnostic.REGLE_PARE_FEU_HISTORIQUE)
+    controle = next(c for c in diagnostic.controler(params) if c.nom == "Pare-feu (préconfiguration)")
+    assert controle.etat == diagnostic.ATTENTION and "ancien nom" in controle.message
+    renommee = []
+    monkeypatch.setattr(diagnostic, "est_administrateur", lambda: True)
+    monkeypatch.setattr(diagnostic, "renommer_regle_historique", lambda: renommee.append(True))
+    monkeypatch.setattr(diagnostic, "creer_regle_pare_feu", lambda: pytest.fail("règle recréée"))
+    sortie = []
+    diagnostic.corriger(params, afficher=sortie.append)
+    assert renommee and any("renommée" in l for l in sortie)

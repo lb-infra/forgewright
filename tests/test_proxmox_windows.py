@@ -40,7 +40,7 @@ def test_reponses_vmware_inchangees_sans_pilotes():
 
 def test_scripts_powershell_en_utf8_avec_bom():
     # PowerShell 5.1 lit un script sans BOM comme de l'ANSI : les accents seraient altérés.
-    for nom in ("vforge-agent.ps1", "vforge-ssh.ps1", "preparation.ps1"):
+    for nom in ("forgewright-agent.ps1", "forgewright-ssh.ps1", "preparation.ps1"):
         assert (pw.SCRIPTS / nom).read_bytes().startswith(b"\xef\xbb\xbf"), nom
 
 
@@ -48,12 +48,12 @@ def test_agent_seul_installe_sans_redemarrage():
     # l'installateur complet échoue en phase specialize (Windows 11, code 1603) : paquet MSI de l'agent seul
     # et Windows Installer refuse aussi le paquet de l'agent en specialize : installé par une tâche planifiée
     # une fois Windows installé (IMAGE_STATE_COMPLETE), tâche effacée ensuite (validé le 15/12 sur Windows 11)
-    texte = (pw.SCRIPTS / "vforge-agent.ps1").read_text(encoding="utf-8-sig")
+    texte = (pw.SCRIPTS / "forgewright-agent.ps1").read_text(encoding="utf-8-sig")
     assert "qemu-ga-x86_64.msi" in texte and '"/qn", "/norestart"' in texte
     assert "virtio-win-guest-tools.exe" not in texte
     assert texte.index("IMAGE_STATE_COMPLETE") < texte.index("Start-Process msiexec.exe")
-    assert "Register-ScheduledTask -TaskName VForgeAgent" in texte
-    assert "Unregister-ScheduledTask -TaskName VForgeAgent" in texte
+    assert "Register-ScheduledTask -TaskName ForgeWrightAgent" in texte
+    assert "Unregister-ScheduledTask -TaskName ForgeWrightAgent" in texte
 
 
 def test_sysprep_attendu_jusqu_a_la_fin():
@@ -65,11 +65,11 @@ def test_sysprep_attendu_jusqu_a_la_fin():
 
 def test_premier_demarrage_proxmox_par_fichier_efface():
     texte = (pw.SCRIPTS / "preparation.ps1").read_text(encoding="utf-8-sig")
-    assert "$configuration = \"C:\\VForge\\config.json\"" in texte
+    assert "$configuration = \"C:\\ForgeWright\\config.json\"" in texte
     assert "PSObject.Properties.Remove($nom)" in texte           # chaque valeur effacée après lecture
     assert "Remove-Item $configuration" in texte                  # et le fichier à la fin
-    assert "Set-Content -Path C:\\VForge\\scellement.etat" in texte
-    assert "icacls C:\\VForge /inheritance:r" in texte            # dossier réservé à SYSTEM et aux administrateurs
+    assert "Set-Content -Path C:\\ForgeWright\\scellement.etat" in texte
+    assert "icacls C:\\ForgeWright /inheritance:r" in texte            # dossier réservé à SYSTEM et aux administrateurs
 
 
 class FauxProxmox(pxm.Proxmox):
@@ -163,8 +163,8 @@ def test_essai_du_clone_configuration_lue_puis_effacee(monkeypatch):
     def ecrire(donnees):
         fichiers[donnees["file"]] = base64.b64decode(donnees["content"]).decode()
         # ce que fait le premier démarrage : lit la configuration, renomme, l'efface et signale « pret »
-        fichiers["nom"] = json.loads(fichiers.pop(r"C:\VForge\config.json"))["nom"]
-        fichiers[r"C:\VForge\etat"] = "\ufeffpret\r\n"
+        fichiers["nom"] = json.loads(fichiers.pop(r"C:\ForgeWright\config.json"))["nom"]
+        fichiers[r"C:\ForgeWright\etat"] = "\ufeffpret\r\n"
 
     def lire(donnees):
         if donnees["file"] not in fichiers:

@@ -1,4 +1,4 @@
-﻿# Annuaire du lab : OU, groupes et utilisateurs à partir du CSV préparé par VForge.
+﻿# Annuaire du lab : OU, groupes et utilisateurs à partir du CSV préparé par ForgeWright.
 #   OU=<Racine>
 #     OU=Utilisateurs  -> une OU par service (OU=Informatique, OU=Comptabilité...)
 #     OU=Groupes       -> GG_<Service> (groupe global de sécurité) et groupes supplémentaires
@@ -6,7 +6,7 @@
 # Mot de passe initial : celui du lab ; -Changer 1 impose son changement à la première connexion.
 param([string]$Csv, [string]$Racine, [string]$Mdp, [int]$Changer = 0)
 $ErrorActionPreference = "Stop"
-Start-Transcript -Path C:\VForge\role-annuaire.log -Force | Out-Null
+Start-Transcript -Path C:\ForgeWright\role-annuaire.log -Force | Out-Null
 
 function Assurer-OU([string]$Nom, [string]$Parent) {
     $dn = "OU=$Nom,$Parent"

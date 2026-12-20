@@ -117,7 +117,7 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
             fiche.acces.append(Acces("ouverture de session (compte local)", "Administrateur", admin))
         fiche.notes.append("SSH par clé uniquement ; console VMware avec le mot de passe")
     elif systeme == "linux":
-        fiche.acces.append(Acces("console VMware (root verrouillé, administration par sudo)", "vforge", admin))
+        fiche.acces.append(Acces("console VMware (root verrouillé, administration par sudo)", "forgewright", admin))
         if vm.domaine:
             fiche.acces.append(Acces("connexion des comptes du domaine (SSSD, noms courts)", "prenom.nom",
                                      None, "mot de passe Active Directory de l'utilisateur"))

@@ -1,9 +1,9 @@
-"""Planning prévisionnel global de VForge, du cadrage à l'oral E6.
+"""Planning prévisionnel global de ForgeWright, du cadrage à l'oral E6.
 
 Style prévisionnel : chaque tâche a une durée estimée en jours ouvrés, et les tâches s'enchaînent sans
 interruption depuis le 01/12/2026 (les périodes sans séance sont comptées comme des jours de travail). Le
 réseau PERT (activités sur flèches) donne les dates au plus tôt et au plus tard et le chemin critique ; le
-Gantt en tire les dates. L'état d'avancement (réalisé, en cours, à venir) est celui du 15/12/2026.
+Gantt en tire les dates. L'état d'avancement (réalisé, en cours, à venir) est celui du 20/12/2026.
 """
 from datetime import date, timedelta
 
@@ -26,9 +26,9 @@ TACHES = [
     ("T15", "Note de justification et guide (v1)", 2, 10, 15, "fait"),
     ("T16", "Matériel : mini-PC et switch Zyxel", 4, 14, 15, "en cours"),
     ("T17", "Fournisseur VirtualBox", 5, 14, 16, "à venir"),
-    ("T18", "Documentation finale, Gantt et PERT", 3, 15, 17, "en cours"),
+    ("T18", "Nom ForgeWright, docs finales, Gantt, PERT", 3, 15, 17, "en cours"),
     ("T19", "Infrastructure de l'épreuve E6", 6, 17, 18, "à venir"),
-    ("T20", "Portfolio E5 et site de présentation", 4, 17, 19, "à venir"),
+    ("T20", "Portfolio E5 et site de présentation", 4, 17, 19, "en cours"),
     ("T21", "Répétition de l'oral E6", 2, 18, 20, "à venir"),
 ]
 # Tâches fictives (durée 0) : les rôles Linux de Proxmox reprennent les services faits sous VMware (7 -> 11),
@@ -38,7 +38,7 @@ FICTIVES = [(7, 11), (12, 13), (16, 17), (19, 20)]
 DEBUT = date(2026, 12, 1)
 FERIES = {date(2026, 12, 25), date(2027, 1, 1)}
 VACANCES = (date(2026, 12, 19), date(2027, 1, 4))  # vacances de Noël, zone B (Angers)
-POINT = date(2026, 12, 15)  # date du point d'avancement
+POINT = date(2026, 12, 20)  # date du point d'avancement
 
 
 def _jours_ouvres():

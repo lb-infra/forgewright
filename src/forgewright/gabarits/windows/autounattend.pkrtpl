@@ -43,8 +43,8 @@ ${pilotes_virtio}    <component name="Microsoft-Windows-Setup" processorArchitec
       </ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
-        <FullName>VForge</FullName>
-        <Organization>VForge</Organization>
+        <FullName>ForgeWright</FullName>
+        <Organization>ForgeWright</Organization>
       </UserData>
     </component>
   </settings>
@@ -52,7 +52,7 @@ ${pilotes_virtio}    <component name="Microsoft-Windows-Setup" processorArchitec
 %{ if poste_client ~}
     <!-- Windows 11 : le compte administrateur intégré est désactivé par défaut. On
          l'active (repéré par son SID, car son nom dépend de la langue) pour la
-         construction ; les clones n'y accèdent que par la clé SSH de VForge. -->
+         construction ; les clones n'y accèdent que par la clé SSH de ForgeWright. -->
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>powershell -NoProfile -Command "Get-LocalUser | Where-Object { $_.SID -like 'S-1-5-21-*-500' } | Enable-LocalUser"</Path></RunSynchronousCommand>
@@ -60,7 +60,7 @@ ${pilotes_virtio}    <component name="Microsoft-Windows-Setup" processorArchitec
              session. Une session interactive inscrirait des applications du Store au compte
              administrateur (App Installer, intégré à Windows et impossible à retirer), et
              sysprep refuserait ensuite de sceller le modèle. -->
-        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c for %i in (D E F G H I J) do @if exist %i:\vforge-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\vforge-ssh.ps1</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c for %i in (D E F G H I J) do @if exist %i:\forgewright-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\forgewright-ssh.ps1</Path></RunSynchronousCommand>
       </RunSynchronous>
     </component>
 %{ endif ~}
@@ -100,8 +100,8 @@ ${pilotes_virtio}    <component name="Microsoft-Windows-Setup" processorArchitec
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>cmd /c for %i in (D E F G H I J) do @if exist %i:\vforge-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\vforge-ssh.ps1</CommandLine>
-          <Description>SSH par cle pour la construction du modele (CD de configuration VForge)</Description>
+          <CommandLine>cmd /c for %i in (D E F G H I J) do @if exist %i:\forgewright-ssh.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %i:\forgewright-ssh.ps1</CommandLine>
+          <Description>SSH par cle pour la construction du modele (CD de configuration ForgeWright)</Description>
         </SynchronousCommand>
       </FirstLogonCommands>
 %{ endif ~}

@@ -40,9 +40,9 @@ for INI in /etc/php/*/apache2/php.ini /etc/php/*/cli/php.ini; do
             s/^;*post_max_size.*/post_max_size = 100M/; s/^;*opcache.interned_strings_buffer.*/opcache.interned_strings_buffer = 16/' "$INI"
 done
 for MODS in /etc/php/*/mods-available; do
-    printf 'apc.enable_cli=1\n' > "${MODS}/vforge-apcu-cli.ini"
+    printf 'apc.enable_cli=1\n' > "${MODS}/forgewright-apcu-cli.ini"
 done
-phpenmod vforge-apcu-cli
+phpenmod forgewright-apcu-cli
 
 echo "==> Nextcloud ${VERSION}"
 rm -rf "${RACINE}"
@@ -79,9 +79,9 @@ fi
 
 if [ -n "${DC:-}" ]; then
     echo "==> Annuaire Active Directory (LDAPS ${DC}, port 636, comptes actifs du domaine)"
-    if [ -f /tmp/vforge-ac.crt ]; then
-        install -m 644 /tmp/vforge-ac.crt /usr/local/share/ca-certificates/vforge-lab.crt
-        rm -f /tmp/vforge-ac.crt
+    if [ -f /tmp/forgewright-ac.crt ]; then
+        install -m 644 /tmp/forgewright-ac.crt /usr/local/share/ca-certificates/forgewright-lab.crt
+        rm -f /tmp/forgewright-ac.crt
         update-ca-certificates >/dev/null
     fi
     occ app:enable user_ldap >/dev/null

@@ -31,7 +31,7 @@ Créer le compte de Julie Martin dans le service %service%, l'ajouter aux bons g
 
 ## Mode opératoire
 
-%dc% est un Windows Server **Core** : pas d'interface graphique, tout se fait en PowerShell. Ouvre sa console avec `vforge lab console <lab> %dc%`, connecte-toi avec `%netbios%\Administrateur` et le mot de passe du lab, puis tape `powershell` si l'invite est `C:\>`.
+%dc% est un Windows Server **Core** : pas d'interface graphique, tout se fait en PowerShell. Ouvre sa console avec `forgewright lab console <lab> %dc%`, connecte-toi avec `%netbios%\Administrateur` et le mot de passe du lab, puis tape `powershell` si l'invite est `C:\>`.
 
 ### 1. Repérer l'OU et les groupes
 
