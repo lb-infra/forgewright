@@ -544,8 +544,8 @@ def modele_preparer(
 ) -> None:
     """Construit puis teste un ou plusieurs modèles d'affilée : on lance, on peut partir.
 
-    Le mot de passe maître est demandé une seule fois, le PC ne se met pas en veille
-    pendant le travail, et un bilan est écrit dans C:\\ForgeWright\\journaux à la fin.
+    Le mot de passe maître est demandé une seule fois, le PC et son écran restent allumés
+    pendant le travail (couvercle ouvert), et un bilan est écrit dans C:\\ForgeWright\\journaux à la fin.
     Compter environ 1 h pour les quatre modèles.
     """
     from forgewright import enchainement, sante
