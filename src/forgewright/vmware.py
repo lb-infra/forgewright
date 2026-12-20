@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from forgewright.diagnostic import trouver_vmrun
+from forgewright import horloge
 
 INSTANTANE_BASE = "forgewright-base"
 BAUX_WINDOWS = Path(r"C:\ProgramData\VMware\vmnetdhcp.leases")
@@ -181,13 +182,13 @@ class VMware:
         Deux sources : les outils VMware de la VM (vmrun getGuestIPAddress), et à
         défaut le serveur DHCP de VMware, en cherchant le bail de la MAC de la VM.
         """
-        debut = time.monotonic()
+        debut = horloge.secondes()
         limite = debut + delai
         prochain = debut + 30
         derniere_erreur = ""
-        while time.monotonic() < limite:
-            if time.monotonic() >= prochain:
-                afficher(f"  toujours en attente de l'adresse IP ({time.monotonic() - debut:.0f} s)"
+        while horloge.secondes() < limite:
+            if horloge.secondes() >= prochain:
+                afficher(f"  toujours en attente de l'adresse IP ({horloge.secondes() - debut:.0f} s)"
                          + (f" - vmrun : {derniere_erreur}" if derniere_erreur else ""))
                 prochain += 30
             try:

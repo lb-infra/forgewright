@@ -37,6 +37,7 @@ from forgewright.gabarits import rendre
 from forgewright.iso import creer_iso
 from forgewright.vmware import VMware
 from forgewright.vnc import ClientVNC
+from forgewright import horloge
 
 DOSSIER_GABARITS = Path(__file__).parent / "gabarits"
 PORTS_HTTP = range(8100, 8151)
@@ -215,7 +216,7 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
     import io
 
     cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee)) if cle_privee else None
-    debut = time.monotonic()
+    debut = horloge.secondes()
     limite = debut + delai
     prochain = debut + 60
     refus_depuis = None
@@ -231,8 +232,8 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
             # Refus temporaire possible : au premier démarrage de Windows, le serveur SSH
             # démarre quelques instants avant que la clé de ForgeWright soit en place.
             client.close()
-            refus_depuis = refus_depuis or time.monotonic()
-            if time.monotonic() - refus_depuis > DELAI_REFUS_SSH:
+            refus_depuis = refus_depuis or horloge.secondes()
+            if horloge.secondes() - refus_depuis > DELAI_REFUS_SSH:
                 raise ErreurConstruction(
                     f"SSH sur {ip} : identifiants refusés pour {utilisateur} depuis "
                     f"{DELAI_REFUS_SSH // 60} min") from None
@@ -240,10 +241,10 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
             continue
         except (paramiko.SSHException, OSError, EOFError) as exc:
             client.close()
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise ErreurConstruction(f"SSH sans réponse sur {ip} après {delai // 60} min ({exc})") from None
-            if time.monotonic() >= prochain:
-                afficher(f"  SSH pas encore prêt sur {ip} ({time.monotonic() - debut:.0f} s) : {exc}")
+            if horloge.secondes() >= prochain:
+                afficher(f"  SSH pas encore prêt sur {ip} ({horloge.secondes() - debut:.0f} s) : {exc}")
                 prochain += 60
             time.sleep(10)
 
@@ -263,12 +264,12 @@ def connecter_vm(vmware: VMware, vmx: Path, utilisateur: str, delai: int, cle_pr
     L'adresse change en cours de route : l'installateur obtient un premier bail DHCP,
     puis le système installé en demande un nouveau (autre identifiant client) au redémarrage.
     """
-    debut = time.monotonic()
+    debut = horloge.secondes()
     limite = debut + delai
     derniere = None
     prochain = debut + 60
     while True:
-        reste = max(60, int(limite - time.monotonic()))
+        reste = max(60, int(limite - horloge.secondes()))
         ip = vmware.adresse_ip(vmx, delai=reste)
         if ip != derniere:
             afficher(f"==> Adresse de la VM : {ip}, attente de SSH")
@@ -276,16 +277,32 @@ def connecter_vm(vmware: VMware, vmx: Path, utilisateur: str, delai: int, cle_pr
         try:
             return ip, connecter(ip, utilisateur, 20, cle_privee=cle_privee, mot_de_passe=mot_de_passe)
         except ErreurConstruction as exc:
-            if "identifiants refusés" in str(exc) or time.monotonic() > limite:
+            if "identifiants refusés" in str(exc) or horloge.secondes() > limite:
                 raise
-            if time.monotonic() >= prochain:
-                afficher(f"  SSH pas encore prêt sur {ip} ({time.monotonic() - debut:.0f} s)")
+            if horloge.secondes() >= prochain:
+                afficher(f"  SSH pas encore prêt sur {ip} ({horloge.secondes() - debut:.0f} s)")
                 prochain += 60
 
 
 COMMANDE_WINDOWS_PRET = (
     "if ((Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State').ImageState "
     "-eq 'IMAGE_STATE_COMPLETE') { exit 0 } else { exit 1 }")
+
+
+def capturer_ecran(port: int, secret: str, destination: Path | None, afficher=print) -> None:
+    """Enregistre l'écran de la VM par sa console VNC ; ne lève jamais d'erreur (diagnostic seulement)."""
+    if destination is None:
+        return
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        console = ClientVNC("127.0.0.1", port, secret)
+        try:
+            console.capturer(destination)
+        finally:
+            console.fermer()
+        afficher(f"  écran de la VM enregistré : {destination}")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def attendre_windows_pret(vmware: VMware, vmx: Path, admin: str, cle_privee: str, delai: int,
@@ -295,10 +312,10 @@ def attendre_windows_pret(vmware: VMware, vmx: Path, admin: str, cle_privee: str
     SSH est installé pendant l'installation (phase specialize) : il peut répondre alors que
     l'OOBE n'est pas finie et que Windows va encore redémarrer, ce qui couperait la connexion.
     """
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     annonce = False
     while True:
-        reste = max(60, int(limite - time.monotonic()))
+        reste = max(60, int(limite - horloge.secondes()))
         ip, client = connecter_vm(vmware, vmx, admin, reste, cle_privee=cle_privee, afficher=afficher)
         try:
             if executer(client, COMMANDE_WINDOWS_PRET, 60, afficher=lambda _: None) == 0:
@@ -309,7 +326,7 @@ def attendre_windows_pret(vmware: VMware, vmx: Path, admin: str, cle_privee: str
         except (paramiko.SSHException, OSError, EOFError, ErreurConstruction):
             afficher("  connexion coupée (Windows redémarre), nouvelle tentative")
         client.close()
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurConstruction(f"Windows n'a pas fini de s'installer après {delai // 60} min")
         time.sleep(20)
 
@@ -319,7 +336,7 @@ def executer(client: paramiko.SSHClient, commande: str, delai: int, afficher=pri
     canal = client.get_transport().open_session()
     canal.set_combine_stderr(True)
     canal.exec_command(commande)
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     reste = b""
     while not canal.exit_status_ready() or canal.recv_ready():
         if canal.recv_ready():
@@ -327,7 +344,7 @@ def executer(client: paramiko.SSHClient, commande: str, delai: int, afficher=pri
             *lignes, reste = reste.split(b"\n")
             for ligne in lignes:
                 afficher("    " + decoder(ligne).rstrip())
-        elif time.monotonic() > limite:
+        elif horloge.secondes() > limite:
             canal.close()
             raise ErreurConstruction(f"Commande trop longue (plus de {delai // 60} min)")
         else:
@@ -357,9 +374,9 @@ def suspendue(vmx: Path) -> bool:
 
 
 def attendre_arret(vmware: VMware, vmx: Path, delai: int, surveiller_scellement: bool = False) -> None:
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while vmx in vmware.en_marche():
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurConstruction(f"La VM ne s'est pas éteinte après {delai // 60} min")
         if surveiller_scellement:
             # Le script de scellement signale lui-même un échec (sysprep refusé...) : inutile d'attendre.
@@ -451,7 +468,8 @@ def construire_debian(sortie: Path, iso: Path, mot_de_passe: str, cle_publique: 
 
 
 def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path, variables: dict[str, str],
-                       mot_de_passe: str, cle_publique: str, cle_privee: str, vmware: VMware, afficher=print) -> Path:
+                       mot_de_passe: str, cle_publique: str, cle_privee: str, vmware: VMware,
+                       capture_echec: Path | None = None, afficher=print) -> Path:
     gabarits = DOSSIER_GABARITS / "windows"
     client_poste = variables.get("poste_client") == "true"
     admin = variables.get("admin_user", "Administrateur")
@@ -476,11 +494,18 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     afficher("==> Démarrage de la VM (sans interface)")
     vmware.demarrer(vmx)
     time.sleep(2)
+    # « Appuyez sur une touche pour démarrer à partir du CD » ne reste que quelques secondes, et le PC chargé
+    # (une autre VM qui s'arrête, un disque qu'on compacte) peut retarder son affichage : sans touche, la VM
+    # démarre sur un disque vide et attend indéfiniment. Une pression par seconde pendant 20 s couvre ce retard.
     console = ClientVNC("127.0.0.1", port, secret)
-    console.jouer([("touche", "espace"), ("attente", 1)] * 5)
+    console.jouer([("touche", "espace"), ("attente", 1)] * 20)
     console.fermer()
     afficher("==> Installation de Windows (10 à 20 minutes)")
-    ip_vm, client = attendre_windows_pret(vmware, vmx, admin, cle_privee, 5400, afficher)
+    try:
+        ip_vm, client = attendre_windows_pret(vmware, vmx, admin, cle_privee, 5400, afficher)
+    except Exception:
+        capturer_ecran(port, secret, capture_echec, afficher)  # ce que la VM affichait, pour comprendre
+        raise
     afficher(f"==> Connecté en SSH ({ip_vm}), installation de Windows terminée")
 
     afficher("==> VMware Tools")
@@ -606,9 +631,9 @@ def construire_opnsense(sortie: Path, iso: Path, mot_de_passe: str, vmware: VMwa
             ("touche", "entree")], attente=10)
         console.fermer()
 
-        limite = time.monotonic() + 1800
+        limite = horloge.secondes() + 1800
         while "/journal" not in fichiers:
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise ErreurConstruction("La préparation d'OPNsense n'a pas répondu en 30 minutes "
                                          f"(captures dans {captures}).")
             time.sleep(10)

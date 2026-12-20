@@ -18,6 +18,15 @@ ForgeWright. Les fichiers de lab et les commandes ne changent pas ; **les modèl
 - Sur le PC : clé SSH `ssh/forgewright` dans le coffre, marqueur `# forgewright <lab>` dans le fichier hosts,
   certificat `ac-forgewright-<lab>.crt`, règle de pare-feu « ForgeWright - Packer HTTP depuis VMnet8 ».
 
+### Fiabilité des constructions
+
+- Les délais d'attente ne comptent plus la veille du PC : un PC qui s'endort pendant une construction la reprend
+  au réveil au lieu de la déclarer en échec.
+- Windows : la touche qui lance l'installation depuis le CD est envoyée pendant 20 s (5 s auparavant), pour un
+  PC chargé qui affiche l'invite en retard.
+- Windows : en cas d'échec de l'installation, l'écran de la VM est enregistré dans les journaux.
+- Le mot de passe maître est vérifié sans exiger la clé SSH, créée par la première construction.
+
 ### Reprise d'une installation 2.0.0
 
 - Un modèle construit avant la 2.1.0 est refusé au déploiement et au test, avec la commande qui le reconstruit.

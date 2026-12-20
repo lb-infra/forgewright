@@ -20,6 +20,7 @@ from forgewright.coffre import Coffre, generer_mot_de_passe
 from forgewright.config import Parametres
 from forgewright.modeles import SECRET_CLE_SSH, Modele
 from forgewright.vmware import VMware
+from forgewright import horloge
 
 UTILISATEUR = "forgewright"
 
@@ -48,7 +49,7 @@ def methodes_acceptees(ip: str, utilisateur: str = UTILISATEUR, port: int = 22) 
 def connecter(ip: str, cle_privee: str, delai: int = 180, utilisateur: str = UTILISATEUR) -> paramiko.SSHClient:
     """Connexion par clé. La clé d'hôte, toute neuve, est affichée pour traçabilité."""
     cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee))
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while True:
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -58,7 +59,7 @@ def connecter(ip: str, cle_privee: str, delai: int = 180, utilisateur: str = UTI
             return client
         except (paramiko.SSHException, OSError, EOFError):
             client.close()
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise TimeoutError(f"SSH sans réponse sur {ip} après {delai} s") from None
             time.sleep(5)
 
@@ -79,8 +80,8 @@ def executer(client: paramiko.SSHClient, commande: str, delai: int = 120) -> tup
 def attendre_premier_demarrage(client: paramiko.SSHClient, ip: str, cle_privee: str, utilisateur: str,
                                afficher=print, delai: int = 900) -> paramiko.SSHClient:
     """Attend la fin du script de premier démarrage, qui peut redémarrer la VM (renommage)."""
-    limite = time.monotonic() + delai
-    while time.monotonic() < limite:
+    limite = horloge.secondes() + delai
+    while horloge.secondes() < limite:
         try:
             _, sortie = executer(client, "Test-Path C:\\ForgeWright\\premier-demarrage.fait", delai=30)
             if sortie == "True":
@@ -89,7 +90,7 @@ def attendre_premier_demarrage(client: paramiko.SSHClient, ip: str, cle_privee: 
             afficher("  redémarrage du clone (nom de machine), reconnexion...")
             client.close()
             time.sleep(15)
-            client = connecter(ip, cle_privee, delai=max(60, int(limite - time.monotonic())), utilisateur=utilisateur)
+            client = connecter(ip, cle_privee, delai=max(60, int(limite - horloge.secondes())), utilisateur=utilisateur)
             continue
         time.sleep(10)
     return client
@@ -103,10 +104,10 @@ def controles_windows(client: paramiko.SSHClient, ip: str, utilisateur: str, deb
 
     # SSH répond parfois avant que Windows ait fini sa personnalisation : on
     # attend que l'image passe à l'état « terminé » (5 minutes au plus).
-    limite = time.monotonic() + 300
+    limite = horloge.secondes() + 300
     while True:
         _, etat = executer(client, "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State).ImageState")
-        if etat == "IMAGE_STATE_COMPLETE" or time.monotonic() > limite:
+        if etat == "IMAGE_STATE_COMPLETE" or horloge.secondes() > limite:
             break
         time.sleep(10)
     resultats.append(Resultat("Sysprep effectué (SID neuf)", etat == "IMAGE_STATE_COMPLETE", etat))
@@ -214,10 +215,10 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
     afficher(f"Modèle : {modele.nom} version {version.name}")
     afficher("Instantané de base du modèle...")
     vmware.assurer_instantane_base(modele_vmx)
-    debut = time.monotonic()
+    debut = horloge.secondes()
     afficher(f"Clone lié : {nom}")
     vmware.cloner(modele_vmx, clone_vmx, nom)
-    afficher(f"  créé en {time.monotonic() - debut:.1f} s")
+    afficher(f"  créé en {horloge.secondes() - debut:.1f} s")
     if modele.systeme == "windows":
         # Mot de passe administrateur propre à ce clone, transmis par guestinfo et
         # appliqué par le script de premier démarrage (utile pour ouvrir la console).
@@ -229,7 +230,7 @@ def tester_modele(params: Parametres, journal: Logger, modele: Modele, maitre: s
         afficher("Démarrage...")
         vmware.demarrer(clone_vmx)
         ip = vmware.adresse_ip(clone_vmx, afficher=afficher)
-        afficher(f"  adresse IP : {ip} ({time.monotonic() - debut:.0f} s depuis le clonage)")
+        afficher(f"  adresse IP : {ip} ({horloge.secondes() - debut:.0f} s depuis le clonage)")
         afficher("Connexion SSH par la clé du coffre...")
         windows = modele.systeme == "windows"
         if windows:
@@ -268,16 +269,16 @@ def tester_opnsense(params: Parametres, journal: Logger, modele, modele_vmx: Pat
     try:
         vmware.demarrer(clone_vmx)
         afficher("Démarrage du pare-feu...")
-        debut = time.monotonic()
+        debut = horloge.secondes()
         etat = ""
-        while time.monotonic() - debut < 600 and etat != "pret":
+        while horloge.secondes() - debut < 600 and etat != "pret":
             time.sleep(10)
             etat = vmware.lire_variable_invite(clone_vmx, "forgewright.etat")
         resultats.append(Resultat("Premier démarrage ForgeWright", etat == "pret",
-                                  f"signalé en {time.monotonic() - debut:.0f} s" if etat == "pret" else "aucun signal en 10 min"))
+                                  f"signalé en {horloge.secondes() - debut:.0f} s" if etat == "pret" else "aucun signal en 10 min"))
         # Les VMware Tools publient l'adresse peu après le signal du script : on lui laisse 2 min.
-        adresse, limite = "", time.monotonic() + 120
-        while not adresse and time.monotonic() < limite:
+        adresse, limite = "", horloge.secondes() + 120
+        while not adresse and horloge.secondes() < limite:
             adresse = vmware.lire_variable_invite(clone_vmx, "ip")
             if not adresse:
                 time.sleep(5)

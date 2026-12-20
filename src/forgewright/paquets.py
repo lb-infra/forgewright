@@ -32,6 +32,7 @@ from typing import Callable
 from forgewright import __version__
 from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE, Modele, clones_dependants, versions
+from forgewright import horloge
 
 FORMAT = 1
 DISQUE = "disk.vmdk"
@@ -163,7 +164,7 @@ def empaqueter(params: Parametres, journal: Logger, modele: Modele, version: Pat
     temporaire = cible.with_name(cible.name + ".tmp")
     shutil.rmtree(temporaire, ignore_errors=True)
     temporaire.mkdir(parents=True)
-    debut = time.monotonic()
+    debut = horloge.secondes()
     afficher(f"  {modele.nom} {version.name} : compression du disque ({taille(version / DISQUE) / 1024**3:.1f} Go)...")
     try:
         convertir(version / DISQUE, temporaire / DISQUE, 5)
@@ -179,7 +180,7 @@ def empaqueter(params: Parametres, journal: Logger, modele: Modele, version: Pat
         shutil.rmtree(temporaire, ignore_errors=True)
         raise
     gain = 1 - donnees["disque"]["taille_paquet"] / max(1, donnees["disque"]["taille_decompresse"])
-    afficher(f"  {modele.nom} {version.name} : paquet créé en {(time.monotonic() - debut) / 60:.1f} min, "
+    afficher(f"  {modele.nom} {version.name} : paquet créé en {(horloge.secondes() - debut) / 60:.1f} min, "
              f"{donnees['disque']['taille_paquet'] / 1024**3:.1f} Go ({gain:.0%} de place en moins)")
     journal.info("Modèle %s %s compressé : %.1f Go -> %.1f Go", modele.nom, version.name,
                  donnees["disque"]["taille_decompresse"] / 1024**3, donnees["disque"]["taille_paquet"] / 1024**3)
@@ -205,7 +206,7 @@ def decompresser(params: Parametres, journal: Logger, modele: Modele, paquet: Pa
     temporaire = cible.with_name(cible.name + ".tmp")
     shutil.rmtree(temporaire, ignore_errors=True)
     temporaire.mkdir(parents=True)
-    debut = time.monotonic()
+    debut = horloge.secondes()
     afficher(f"  {modele.nom} {paquet.name} : décompression ({donnees['disque']['taille_decompresse'] / 1024**3:.1f} Go)...")
     try:
         convertir(paquet / DISQUE, temporaire / DISQUE, 0)
@@ -218,7 +219,7 @@ def decompresser(params: Parametres, journal: Logger, modele: Modele, paquet: Pa
         raise
     if not garder_paquet:  # un seul exemplaire : il sera recréé à la prochaine compression
         shutil.rmtree(paquet)
-    afficher(f"  {modele.nom} {paquet.name} : prêt ({(time.monotonic() - debut) / 60:.1f} min)"
+    afficher(f"  {modele.nom} {paquet.name} : prêt ({(horloge.secondes() - debut) / 60:.1f} min)"
              + ("" if garder_paquet else ", paquet supprimé (un seul exemplaire)"))
     journal.info("Modèle %s %s décompressé depuis son paquet", modele.nom, paquet.name)
     return cible

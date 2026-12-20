@@ -13,7 +13,6 @@ from __future__ import annotations
 import html
 import secrets
 import threading
-import time
 import urllib.parse
 from datetime import datetime
 from http import cookies
@@ -21,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from forgewright.config import Parametres
+from forgewright import horloge
 
 COOKIE = "forgewright_session"
 STYLE = """
@@ -128,7 +128,7 @@ class Interface:
                 sortie.write(f"{datetime.now():%H:%M:%S} {ligne}\n")
 
         def executer() -> None:
-            debut = time.monotonic()
+            debut = horloge.secondes()
             try:
                 if action == "verifier":
                     resultats = lab.verifier(self.params, plan, maitre, afficher=afficher)
@@ -138,7 +138,7 @@ class Interface:
                     lab.deployer(self.params, journal, plan, fichier, maitre, examen=topo.mode == "examen",
                                  afficher=afficher)
                     tache.fin = "réussie"
-                afficher(f"Terminé en {(time.monotonic() - debut) / 60:.0f} min ({tache.fin}).")
+                afficher(f"Terminé en {(horloge.secondes() - debut) / 60:.0f} min ({tache.fin}).")
                 journal.info("Interface web : %s du lab %s : %s", tache.titre.lower(), nom, tache.fin)
             except Exception as exc:  # noqa: BLE001 - toute erreur est montrée dans la page
                 tache.fin = f"échec : {exc}"

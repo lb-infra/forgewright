@@ -13,6 +13,7 @@ import json
 import ssl
 import time
 import urllib.parse
+from forgewright import horloge
 
 PORT = 8006
 IMAGE_DEBIAN = "debian-13-genericcloud-amd64.qcow2"
@@ -80,7 +81,7 @@ class Proxmox:
         return noeuds[0]["node"]
 
     def attendre_tache(self, noeud: str, upid: str, delai: int = 1800, afficher=lambda _: None) -> None:
-        limite = time.monotonic() + delai
+        limite = horloge.secondes() + delai
         chemin = f"/nodes/{noeud}/tasks/{urllib.parse.quote(upid, safe='')}/status"
         while True:
             etat = self.requete("GET", chemin)
@@ -88,7 +89,7 @@ class Proxmox:
                 if etat.get("exitstatus") != "OK":
                     raise ErreurProxmox(f"Tâche Proxmox en échec : {etat.get('exitstatus')} ({upid})")
                 return
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise ErreurProxmox(f"Tâche Proxmox trop longue ({delai // 60} min) : {upid}")
             time.sleep(3)
 
@@ -141,9 +142,9 @@ def agent_repond(px: Proxmox, noeud: str, vmid: int) -> bool:
 
 
 def attendre_agent(px: Proxmox, noeud: str, vmid: int, delai: int = 300) -> None:
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while not agent_repond(px, noeud, vmid):
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurProxmox(f"L'agent invité de la VM {vmid} ne répond pas après {delai // 60} min.")
         time.sleep(5)
 
@@ -151,7 +152,7 @@ def attendre_agent(px: Proxmox, noeud: str, vmid: int, delai: int = 300) -> None
 def executer(px: Proxmox, noeud: str, vmid: int, commande: list[str], delai: int = 600) -> tuple[int, str, str]:
     """Lance une commande dans la VM par l'agent invité ; renvoie (code de sortie, sortie, erreurs)."""
     pid = px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/agent/exec", {"command": commande})["pid"]
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     echecs = 0
     while True:
         try:
@@ -166,7 +167,7 @@ def executer(px: Proxmox, noeud: str, vmid: int, commande: list[str], delai: int
             continue
         if etat.get("exited"):
             return int(etat.get("exitcode", 0)), etat.get("out-data", ""), etat.get("err-data", "")
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurProxmox(f"Commande trop longue dans la VM {vmid} ({delai // 60} min) : {commande[0]}")
         time.sleep(2)
 
@@ -302,17 +303,17 @@ def figer_en_modele(px: Proxmox, noeud: str, vmid: int, delai: int = 300) -> Non
     upid = px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/template")
     if isinstance(upid, str) and upid.startswith("UPID:"):
         px.attendre_tache(noeud, upid, delai=delai)
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while int(px.machines(noeud).get(vmid, {}).get("template") or 0) != 1:
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurProxmox(f"La VM {vmid} n'est pas devenue un modèle après {delai // 60} min.")
         time.sleep(3)
 
 
 def attendre_arret(px: Proxmox, noeud: str, vmid: int, delai: int = 1200) -> None:
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise ErreurProxmox(f"La VM {vmid} ne s'est pas arrêtée après {delai // 60} min (préparation bloquée ?).")
         time.sleep(10)
 
