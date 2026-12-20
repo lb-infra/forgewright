@@ -117,7 +117,9 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
         vbox.attacher_disque(nom, disque, port=0, controleur="NVMe")
         vbox.ajouter_controleur(nom)
         vbox.attacher_dvd(nom, iso, port=1)
-        vbox.attacher_dvd(nom, additions, port=2)
+        # Lecteur des Guest Additions vide pendant l'installation : l'installateur Debian prendrait ce second CD
+        # pour une source de paquets et échouerait à configurer APT. Le CD est inséré après l'installation.
+        vbox.attacher_dvd(nom, "vide", port=2)
         suivre("==> Démarrage de la VM (sans interface)")
         vbox.demarrer(nom)
         time.sleep(12)  # menu GRUB du CD
@@ -136,7 +138,8 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
         client = connecter("127.0.0.1", "forgewright", 3600, mot_de_passe=mot_de_passe, port=port_ssh,
                            afficher=suivre)
         serveur.shutdown()
-        suivre("==> Connecté en SSH, préparation")
+        suivre("==> Connecté en SSH, préparation (CD des Guest Additions inséré)")
+        vbox.attacher_dvd(nom, additions, port=2)
         sftp = client.open_sftp()
         sftp.put(str(gabarits / "scripts" / "preparation.sh"), "/tmp/preparation.sh")
         sftp.close()
