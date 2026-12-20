@@ -20,6 +20,7 @@ Leçons des premiers essais (20/12/2026), gardées dans le code :
 
 from __future__ import annotations
 
+import base64
 import json
 import shlex
 import socket
@@ -115,7 +116,7 @@ class Chantier:
     def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool) -> None:
         self.suivre("==> Création de la VM et du disque virtuel")
         self.vbox.creer_vm(self.nom, TYPES_OS[self.modele], self.parent)
-        options = ["--memory", str(memoire), "--cpus", "2", "--firmware", "efi",
+        options = ["--memory", str(memoire), "--cpus", "4" if windows else "2", "--firmware", "efi",
                    "--rtc-use-utc", "off" if windows else "on", "--audio-enabled", "off",
                    "--graphicscontroller", "vboxsvga" if windows else "vmsvga", "--vram", "64" if windows else "16",
                    "--nic1", "nat", "--nic-type1", carte, "--nat-localhostreachable1", "on",
@@ -265,6 +266,26 @@ def attendre_windows_pret(port: int, admin: str, cle_privee: str, delai: int, af
         time.sleep(20)
 
 
+# Vérifie tout de suite que Windows lit les propriétés invitées (sinon le test du clone
+# attendrait 30 min pour rien) : la valeur posée par l'hôte doit être relue dans la VM.
+SONDE_WINDOWS = (
+    "$v = @(\"$env:SystemRoot\\System32\\VBoxControl.exe\", "
+    "'C:\\Program Files\\Oracle\\VirtualBox Guest Additions\\VBoxControl.exe') | "
+    "Where-Object { Test-Path $_ } | Select-Object -First 1; "
+    "if (-not $v) { Write-Output 'VBoxControl introuvable'; exit 2 }; "
+    "$r = & $v --nologo guestproperty get /ForgeWright/sonde; & $v --nologo guestproperty delete /ForgeWright/sonde; "
+    "if ($r -match 'Value: ok') { Write-Output \"    ==> Propriétés invitées lues ($v)\"; exit 0 }; "
+    "Write-Output \"Lecture impossible : $r\"; exit 1")
+
+
+def verifier_proprietes_windows(vbox: VirtualBox, nom: str, client, suivre) -> None:
+    vbox.definir_proprietes(nom, {"sonde": "ok"})
+    code = base64.b64encode(SONDE_WINDOWS.encode("utf-16-le")).decode("ascii")
+    commande = f"powershell -NoProfile -EncodedCommand {code}"
+    if executer(client, commande, 120, suivre) != 0:
+        raise ErreurConstruction("Windows ne lit pas les propriétés invitées de VirtualBox (VBoxControl).")
+
+
 def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, empreinte: str, msi_openssh: Path,
                        cle_publique: str, cle_privee: str, mot_de_passe: str, journal, afficher=print) -> Path:
     """Construit une version d'un modèle Windows (winserver2025-core, winserver2025-gui, win11) pour VirtualBox."""
@@ -321,6 +342,7 @@ def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, 
         client.close()
         time.sleep(45)
         client = connecter("127.0.0.1", admin, 1200, cle_privee=cle_privee, port=chantier.port_ssh)
+        verifier_proprietes_windows(vbox, chantier.nom, client, suivre)
 
         preparer_windows(client, admin, cle_publique, client_poste, "virtualbox", suivre)
         suivre("==> Scellement (sysprep)")
