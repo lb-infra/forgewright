@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from forgewright import proxmox as pxm
+from forgewright import horloge
 
 MODELES_WINDOWS = {"winserver2025-core": 9020, "winserver2025-gui": 9021, "win11": 9022}
 DECALAGE_ESSAI = 100  # clone d'essai : 9120, 9121, 9122
@@ -142,7 +143,7 @@ def appuyer(px: pxm.Proxmox, noeud: str, vmid: int, touche: str) -> None:
 
 def adresse_ipv4(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 600) -> str:
     """Adresse IPv4 de la VM lue par l'agent invité (comme vmrun getGuestIPAddress sur VMware)."""
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while True:
         try:
             cartes = px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/agent/network-get-interfaces").get("result", [])
@@ -153,7 +154,7 @@ def adresse_ipv4(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 600) -> st
                 ip = adresse.get("ip-address", "")
                 if adresse.get("ip-address-type") == "ipv4" and not ip.startswith(("127.", "169.254.")):
                     return ip
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise pxm.ErreurProxmox(f"Aucune adresse IPv4 pour la VM {vmid} après {delai // 60} min.")
         time.sleep(10)
 
@@ -229,14 +230,14 @@ def construire(px: pxm.Proxmox, hote, nom: str, variables: dict[str, str], iso: 
         _capturer(hote, vmid, captures, "01-demarrage")
         afficher("  Installation de Windows (20 à 40 minutes en virtualisation imbriquée) ; "
                  f"une capture d'écran toutes les 5 minutes dans {captures}")
-        limite = time.monotonic() + 5400
-        prochaine, numero = time.monotonic() + 300, 2
+        limite = horloge.secondes() + 5400
+        prochaine, numero = horloge.secondes() + 300, 2
         while not pxm.agent_repond(px, noeud, vmid):
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise pxm.ErreurProxmox(
                     "L'agent invité ne répond pas après 90 minutes : voir les captures d'écran dans "
                     f"{captures} (et C:\\ForgeWright\\forgewright-agent.log dans la VM).")
-            if time.monotonic() >= prochaine:
+            if horloge.secondes() >= prochaine:
                 _capturer(hote, vmid, captures, f"{numero:02d}-installation")
                 prochaine, numero = prochaine + 300, numero + 1
             time.sleep(15)
@@ -286,7 +287,7 @@ def redemarrer(client, ip: str, admin: str, cle_privee: str, afficher=print, del
         client.exec_command("shutdown /r /t 5")
     finally:
         client.close()
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while True:
         time.sleep(30)
         try:
@@ -297,7 +298,7 @@ def redemarrer(client, ip: str, admin: str, cle_privee: str, afficher=print, del
             nouveau.close()
         except (constructeur.ErreurConstruction, paramiko.SSHException, OSError, EOFError):
             pass
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise pxm.ErreurProxmox(f"Windows n'est pas revenu en SSH sur {ip} {delai // 60} min après son redémarrage.")
 
 
@@ -307,7 +308,7 @@ def _attendre_windows(ip: str, admin: str, cle_privee: str, afficher):
 
     from forgewright import constructeur
 
-    limite = time.monotonic() + 3600
+    limite = horloge.secondes() + 3600
     while True:
         try:
             client = constructeur.connecter(ip, admin, 600, cle_privee=cle_privee, afficher=afficher)
@@ -315,22 +316,22 @@ def _attendre_windows(ip: str, admin: str, cle_privee: str, afficher):
                 return client
             client.close()
         except (constructeur.ErreurConstruction, paramiko.SSHException, OSError, EOFError):
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise pxm.ErreurProxmox(f"Windows n'a pas fini de s'installer sur {ip} après 60 minutes.")
         time.sleep(20)
 
 
 def _attendre_scellement(px: pxm.Proxmox, noeud: str, vmid: int, delai: int = 3600) -> None:
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while px.requete("GET", f"/nodes/{noeud}/qemu/{vmid}/status/current").get("status") != "stopped":
         etat = _lire(px, noeud, vmid, r"C:\ForgeWright\scellement.etat")
         if etat.startswith("echec"):
             journal = _lire(px, noeud, vmid, r"C:\ForgeWright\scellement.log")
             raise pxm.ErreurProxmox(f"Le scellement a échoué dans la VM : {etat[6:].strip()}\n"
                                     f"Journal du scellement :\n{journal[-1500:] or '(illisible)'}")
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise pxm.ErreurProxmox(f"La VM {vmid} ne s'est pas éteinte après {delai // 60} min (sysprep bloqué ?).")
         time.sleep(20)
 
@@ -352,13 +353,13 @@ def essayer(px: pxm.Proxmox, nom: str, afficher=print) -> str:
         pxm.attendre_agent(px, noeud, essai, delai=1200)
         pxm.ecrire_fichier(px, noeud, essai, r"C:\ForgeWright\config.json",
                            json.dumps({"nom": nom_machine}).encode("utf-8"))
-        limite = time.monotonic() + 1800
+        limite = horloge.secondes() + 1800
         etat = ""
         while etat != "pret":
             etat = _lire(px, noeud, essai, r"C:\ForgeWright\etat")
             if etat and etat != "pret":
                 raise pxm.ErreurProxmox(f"Premier démarrage du clone d'essai en échec : {etat}")
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 journal = _lire(px, noeud, essai, r"C:\ForgeWright\premier-demarrage.log")
                 raise pxm.ErreurProxmox("Le clone d'essai ne signale pas la fin de son premier démarrage en 30 min. "
                                         f"Journal : {journal[-500:] or '(illisible)'}")

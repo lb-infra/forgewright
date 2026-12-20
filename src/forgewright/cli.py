@@ -11,6 +11,7 @@ from forgewright.config import Parametres
 from forgewright.journal import obtenir_journal
 from forgewright import depot, diagnostic, modeles
 from forgewright.topologie import charger
+from forgewright import horloge
 
 app = typer.Typer(help="ForgeWright : déploiement automatisé de labs réseau.", no_args_is_help=True)
 coffre_app = typer.Typer(help="Gérer le coffre de secrets chiffré.", no_args_is_help=True)
@@ -704,14 +705,14 @@ def lab_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True,
     maitre = _maitre()
     typer.secho(f"Déploiement du lab {plan.lab}", bold=True)
     suivre = _suivi(params, f"deploiement-{plan.lab}")
-    debut = time.monotonic()
+    debut = horloge.secondes()
     try:
         labs.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
         mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
     except (labs.ErreurLab, ErreurVMware, ErreurCoffre) as exc:
         suivre(f"ÉCHEC : {exc}")
         _erreur(exc)
-    suivre(f"Lab {plan.lab} prêt en {(time.monotonic() - debut) / 60:.0f} min.")
+    suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min.")
     _ranger_bibliotheque(params)
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
@@ -973,7 +974,7 @@ def lab_appliquer(
     if not oui:
         typer.confirm(f"Appliquer ces {len(changements)} changement(s) au lab {plan.lab} ?", abort=True)
     suivre = _suivi(params, f"modification-{plan.lab}")
-    debut = time.monotonic()
+    debut = horloge.secondes()
     try:
         nombre = modifications.appliquer(params, journal, plan, fichier, _maitre(), topo.mode == "examen",
                                          afficher=suivre)
@@ -981,7 +982,7 @@ def lab_appliquer(
         journal.error("Lab %s : modification annulée : %s", plan.lab, exc)
         _erreur(exc)
     journal.info("Lab %s : %d changement(s) appliqué(s)", plan.lab, nombre)
-    typer.secho(f"{nombre} changement(s) appliqué(s) et vérifié(s) en {(time.monotonic() - debut) / 60:.0f} min.",
+    typer.secho(f"{nombre} changement(s) appliqué(s) et vérifié(s) en {(horloge.secondes() - debut) / 60:.0f} min.",
                 fg=typer.colors.GREEN)
 
 
@@ -1190,7 +1191,7 @@ def _proxmox(lab: str):
     empreinte = etat.get("proxmox", {}).get("empreinte", "")
     px = pxm.Proxmox(adresse, jeton, empreinte)
     # Hôte tout juste rallumé (forgewright lab demarrer) : l'API répond 1 à 3 minutes après le démarrage de la VM.
-    limite = time.monotonic() + 180
+    limite = horloge.secondes() + 180
     while True:
         try:
             version = px.version()
@@ -1198,7 +1199,7 @@ def _proxmox(lab: str):
         except pxm.ErreurProxmox as exc:
             _erreur(exc)
         except OSError as exc:  # connexion refusée ou sans réponse : Proxmox démarre encore
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 _erreur(f"L'API de Proxmox ne répond pas sur {adresse}:8006 ({exc}). Vérifier que {hote} a fini de "
                         f"démarrer (console de la VM dans Workstation), puis relancer.")
             typer.echo(f"  Proxmox ne répond pas encore sur {adresse} (démarrage en cours ?), nouvel essai dans 15 s")

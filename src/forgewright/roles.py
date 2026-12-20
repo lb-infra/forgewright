@@ -22,6 +22,7 @@ from forgewright.modeles import CATALOGUE
 from forgewright.plan import Plan, VMPlanifiee
 from forgewright.topologie import APPLICATIONS_BDD
 from forgewright.vmware import ErreurVMware, VMware
+from forgewright import horloge
 
 DOSSIER_ROLES = Path(__file__).parent / "gabarits" / "roles"
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -104,10 +105,10 @@ class Executant:
     def attendre(self, controle: tuple[str, ...] = (), delai: int = 1200) -> None:
         """Attend la machine (après un redémarrage qu'elle a programmé) et qu'un contrôle réussisse."""
         time.sleep(60)
-        limite = time.monotonic() + delai
+        limite = horloge.secondes() + delai
         controle = controle or (r"C:\Windows\System32\cmd.exe", "/c", "exit 0")
         while not self.commande(*controle, delai=60):
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise ErreurRole(f"{self.vmx.stem} ne répond pas après son redémarrage ({delai // 60} min).")
             time.sleep(15)
 

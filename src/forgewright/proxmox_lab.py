@@ -22,6 +22,7 @@ from forgewright import proxmox_windows as pw
 from forgewright.lab import adresse_mac, guestinfo_vm
 from forgewright.modeles import CATALOGUE
 from forgewright.plan import Plan, VMPlanifiee
+from forgewright import horloge
 
 MODELES = {"opnsense": po.ID_MODELE_OPNSENSE, "debian13": pxm.ID_MODELE_DEBIAN, **pw.MODELES_WINDOWS}
 TAILLE_PAR_AGENT = 40 * 1024  # au-delà, la VM télécharge le fichier depuis le PC (empreinte vérifiée)
@@ -172,10 +173,10 @@ class ExecutantProxmox:
         from forgewright.roles import ErreurRole
 
         time.sleep(60 if self.windows else 30)
-        limite = time.monotonic() + delai
+        limite = horloge.secondes() + delai
         pxm.attendre_agent(self.px, self.noeud, self.vmid, delai=delai)
         while controle and not self.commande(*controle, delai=60):
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise ErreurRole(f"{self.nom} : contrôle en échec {delai // 60} min après le redémarrage.")
             time.sleep(15)
 
@@ -237,7 +238,7 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
         if vm.modele not in MODELES:
             raise pxm.ErreurProxmox(f"{vm.nom} : modèle {vm.modele} pas encore disponible dans Proxmox "
                                     f"(possibles : {', '.join(MODELES)}).")
-    debut = time.monotonic()
+    debut = horloge.secondes()
     pare_feu = next(vm for vm in plan.vms if vm.modele == "opnsense")
     vmid_fw = ids[pare_feu.nom]
     deja = vmid_fw in px.machines(noeud)
@@ -283,7 +284,7 @@ def deployer(px: pxm.Proxmox, plan: Plan, vlans: dict[str, int], site: int, mot_
     for vm in plan.vms:
         if vm is not pare_feu:
             pxm.attendre_agent(px, noeud, ids[vm.nom], delai=1200)
-    afficher(f"Lab {plan.lab} prêt dans Proxmox en {(time.monotonic() - debut) / 60:.0f} min.")
+    afficher(f"Lab {plan.lab} prêt dans Proxmox en {(horloge.secondes() - debut) / 60:.0f} min.")
     return ids
 
 
@@ -301,7 +302,7 @@ def configurer_windows(px: pxm.Proxmox, noeud: str, vmid: int, vm: VMPlanifiee, 
     pxm.attendre_agent(px, noeud, vmid, delai=delai)
     pxm.ecrire_fichier(px, noeud, vmid, f"{DOSSIER_WINDOWS}\\config.json",
                        json.dumps(config_windows(vm, mot_de_passe)).encode("utf-8"))
-    limite = time.monotonic() + delai
+    limite = horloge.secondes() + delai
     while True:
         try:
             etat = pxm.lire_fichier(px, noeud, vmid, f"{DOSSIER_WINDOWS}\\etat").lstrip("\ufeff").strip()
@@ -311,7 +312,7 @@ def configurer_windows(px: pxm.Proxmox, noeud: str, vmid: int, vm: VMPlanifiee, 
             return
         if etat:
             raise pxm.ErreurProxmox(f"{vm.nom} : premier démarrage en échec ({etat}).")
-        if time.monotonic() > limite:
+        if horloge.secondes() > limite:
             raise pxm.ErreurProxmox(f"{vm.nom} : premier démarrage non terminé après {delai // 60} min.")
         time.sleep(15)
 

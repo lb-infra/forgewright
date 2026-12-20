@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from forgewright import proxmox as pxm
+from forgewright import horloge
 
 ID_MODELE_OPNSENSE = 9010
 NOM_MODELE_OPNSENSE = "modele-opnsense"
@@ -143,9 +144,9 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
                       f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
                       "grep -q FORGEWRIGHT-OK /tmp/p.log && shutdown -p now'"),
             ("touche", "entree")], attente=10)
-        limite = time.monotonic() + 1800
+        limite = horloge.secondes() + 1800
         while "/journal" not in fichiers:
-            if time.monotonic() > limite:
+            if horloge.secondes() > limite:
                 raise pxm.ErreurProxmox(f"La préparation d'OPNsense n'a pas répondu en 30 minutes (captures dans "
                                         f"{captures}).")
             time.sleep(10)
@@ -174,14 +175,14 @@ def essayer(px: pxm.Proxmox, afficher=print) -> str:
     try:
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{ID_ESSAI_OPNSENSE}/status/start"))
         pxm.attendre_agent(px, noeud, ID_ESSAI_OPNSENSE, delai=600)
-        limite = time.monotonic() + 300
+        limite = horloge.secondes() + 300
         etat = ""
         while not etat:
             try:
                 etat = pxm.lire_fichier(px, noeud, ID_ESSAI_OPNSENSE, "/var/db/forgewright/etat").strip()
             except pxm.ErreurProxmox:
                 etat = ""
-            if not etat and time.monotonic() > limite:
+            if not etat and horloge.secondes() > limite:
                 raise pxm.ErreurProxmox("Le clone d'essai OPNsense ne signale pas la fin de son premier démarrage.")
             time.sleep(5)
         if etat != "pret":

@@ -26,6 +26,7 @@ from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE
 from forgewright.plan import Plan, VMPlanifiee, flux_autorise
 from forgewright.vmware import ErreurVMware, VMware
+from forgewright import horloge
 
 DELAI_PRET = 1800  # secondes accordées à chaque machine pour son premier démarrage
 # Sobriété : pas de fichier .vmem de la taille de la RAM à côté de chaque VM allumée (sous Windows, VMware
@@ -268,7 +269,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         clone_vmx = dossier_lab(params, plan.lab) / vm.nom / f"{vm.nom}.vmx"
         if clone_vmx.parent.exists():  # reste d'un déploiement interrompu
             shutil.rmtree(clone_vmx.parent)
-        debut = time.monotonic()
+        debut = horloge.secondes()
         vmware.assurer_instantane_base(modele_vmx)
         vmware.cloner(modele_vmx, clone_vmx, f"{plan.lab}-{vm.nom}")
         regler_vmx(clone_vmx, reglages_vm(vm, segments_ids, plan.lab))
@@ -279,7 +280,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": False}
         ecrire_etat(params, etat)
         journal.info("Lab %s : %s créée depuis %s %s", plan.lab, vm.nom, vm.modele, construites[-1].name)
-        afficher(f"  + {vm.nom} : clone de {vm.modele} {construites[-1].name} ({time.monotonic() - debut:.1f} s)")
+        afficher(f"  + {vm.nom} : clone de {vm.modele} {construites[-1].name} ({horloge.secondes() - debut:.1f} s)")
         a_demarrer.append(vm.nom)
 
     for nom in a_demarrer:
@@ -310,7 +311,7 @@ def attendre_prets(vmware: VMware, etat: dict, noms: list[str], afficher=print, 
         return
     afficher("Premier démarrage des machines (Windows : quelques minutes) :")
     restantes = set(noms)
-    debut = time.monotonic()
+    debut = horloge.secondes()
     prochain = debut + 60
     while restantes:
         for nom in sorted(restantes):
@@ -321,13 +322,13 @@ def attendre_prets(vmware: VMware, etat: dict, noms: list[str], afficher=print, 
             if signal == "pret":
                 etat["machines"][nom]["pret"] = True
                 restantes.discard(nom)
-                afficher(f"  ok {nom} prête ({time.monotonic() - debut:.0f} s)")
+                afficher(f"  ok {nom} prête ({horloge.secondes() - debut:.0f} s)")
         if not restantes:
             break
-        if time.monotonic() - debut > delai:
+        if horloge.secondes() - debut > delai:
             raise ErreurLab(f"Machines pas prêtes après {delai // 60} min : {', '.join(sorted(restantes))}")
-        if time.monotonic() >= prochain:
-            afficher(f"  ... en attente : {', '.join(sorted(restantes))} ({time.monotonic() - debut:.0f} s)")
+        if horloge.secondes() >= prochain:
+            afficher(f"  ... en attente : {', '.join(sorted(restantes))} ({horloge.secondes() - debut:.0f} s)")
             prochain += 60
         time.sleep(10)
 
@@ -537,14 +538,14 @@ def instantane(params: Parametres, lab: str, nom: str = "initial", vmware: VMwar
         raise ErreurLab(f"Espace disque insuffisant : {besoin / 1024**3:.1f} Go nécessaires (mémoire des VM "
                         f"allumées et marge), {libre / 1024**3:.1f} Go libres. Libérer de la place "
                         "(forgewright depot nettoyer, forgewright modele nettoyer) ou éteindre des VM.")
-    debut = time.monotonic()
+    debut = horloge.secondes()
     # Toutes les VM en même temps : chacune écrit sa mémoire de son côté (7 min en série pour 5 VM).
     from concurrent.futures import ThreadPoolExecutor
 
     def prendre(element):
         machine, vmx = element
         vmware.prendre_instantane(vmx, PREFIXE_INSTANTANE + nom)
-        return machine, vmx in allumees, time.monotonic() - debut
+        return machine, vmx in allumees, horloge.secondes() - debut
 
     with ThreadPoolExecutor(max_workers=len(machines)) as groupe:
         for machine, memoire, ecoule in groupe.map(prendre, machines.items()):
@@ -554,7 +555,7 @@ def instantane(params: Parametres, lab: str, nom: str = "initial", vmware: VMwar
         "roles": {n: list(m.get("roles", [])) for n, m in etat["machines"].items()},
     }
     ecrire_etat(params, etat)
-    return time.monotonic() - debut
+    return horloge.secondes() - debut
 
 
 def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware | None = None,
@@ -565,7 +566,7 @@ def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware
     if nom not in etat.get("instantanes", {}):
         disponibles = ", ".join(etat.get("instantanes", {})) or "aucun"
         raise ErreurLab(f"Pas d'instantané « {nom} » pour le lab {lab} (disponibles : {disponibles}).")
-    debut = time.monotonic()
+    debut = horloge.secondes()
     comprises = etat["instantanes"][nom].get("roles", {})
     for machine, donnees in etat["machines"].items():
         vmx = Path(donnees["vmx"])
@@ -579,7 +580,7 @@ def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware
         if machine in etat["machines"]:
             etat["machines"][machine]["roles"] = list(roles)
     ecrire_etat(params, etat)
-    return time.monotonic() - debut
+    return horloge.secondes() - debut
 
 
 def supprimer_instantane(params: Parametres, lab: str, nom: str, vmware: VMware | None = None,

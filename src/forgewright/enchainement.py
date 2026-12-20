@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -18,6 +17,7 @@ from pathlib import Path
 from forgewright.coffre import Coffre
 from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE, Modele
+from forgewright import horloge
 
 # Valeurs de SetThreadExecutionState (API Windows) : rester éveillé tant que ForgeWright travaille.
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
@@ -88,7 +88,7 @@ def enchainer(params: Parametres, journal: Logger, choisis: list[Modele], maitre
         for i, modele in enumerate(choisis, 1):
             etape = Etape(modele.nom)
             etapes.append(etape)
-            depart = time.monotonic()
+            depart = horloge.secondes()
             afficher("")
             afficher(f"===== [{i}/{len(choisis)}] {modele.nom} - {modele.description} =====")
             if tester_seulement:
@@ -114,12 +114,12 @@ def enchainer(params: Parametres, journal: Logger, choisis: list[Modele], maitre
                     etape.details += [f"contrôle raté : {r.nom} - {r.detail}" for r in rates]
                 except KeyboardInterrupt:
                     etape.test = "interrompu"
-                    etape.minutes = (time.monotonic() - depart) / 60
+                    etape.minutes = (horloge.secondes() - depart) / 60
                     break
                 except Exception as exc:
                     journal.exception("Test de %s", modele.nom)
                     etape.test = "ÉCHEC"
                     etape.details.append(f"test : {exc}")
-            etape.minutes = (time.monotonic() - depart) / 60
+            etape.minutes = (horloge.secondes() - depart) / 60
             afficher(f"----- {modele.nom} : {'prêt' if etape.reussie else 'à revoir'} ({etape.minutes:.0f} min)")
     return etapes, ecrire_bilan(params, etapes, debut)

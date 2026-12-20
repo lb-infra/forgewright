@@ -274,7 +274,9 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
     try:
         if modele.systeme == "windows":
             constructeur.construire_windows(sortie, iso, outils, msi_openssh, variables, mot_de_passe,
-                                            cle_publique, cle_privee, vmware, afficher=suivre)
+                                            cle_publique, cle_privee, vmware,
+                                            capture_echec=params.journaux / f"ecran-{modele.nom}-{version}.png",
+                                            afficher=suivre)
         elif modele.systeme == "opnsense":
             constructeur.construire_opnsense(sortie, iso, mot_de_passe, vmware,
                                              captures=params.journaux / f"captures-opnsense-{version}",
