@@ -148,6 +148,12 @@ class VirtualBox:
         self.vbox("storagectl", nom, "--name", controleur, "--add", "pcie", "--controller", "NVMe",
                   "--portcount", "1", "--hostiocache", "off")
 
+    def ajouter_controleur_sas(self, nom: str, controleur: str = "SAS") -> None:
+        """Contrôleur LSI Logic SAS : disque de Windows 11 (pilote intégré à Windows), à la place de SATA (AHCI)
+        sur lequel l'installation de Windows 11 se fige (« AHCI#0: Port 0 reset »)."""
+        self.vbox("storagectl", nom, "--name", controleur, "--add", "sas", "--controller", "LSILogicSAS",
+                  "--portcount", "1", "--hostiocache", "off")
+
     def attacher_disque(self, nom: str, disque: Path, port: int = 0, controleur: str = "SATA",
                         discard: bool = True) -> None:
         # discard + nonrotational : la VM signale les blocs libérés (TRIM), le compactage les récupère.
