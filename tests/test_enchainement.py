@@ -50,3 +50,15 @@ def test_ctrl_c_arrete_toute_la_serie(params):
     etapes, bilan = enchainement.enchainer(params, logging.getLogger("t"), choisis, "x",
                                            construire, lambda m: [], afficher=lambda _: None)
     assert [e.construction for e in etapes] == ["interrompue", "non faite"]
+
+
+def test_mot_de_passe_verifie_sans_cle_ssh(tmp_path, monkeypatch):
+    """Coffre sans clé SSH (installation neuve, ou clé renommée en 2.1.0) : seul le mot de passe compte."""
+    from forgewright.coffre import Coffre, ErreurCoffre
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
+    p = Parametres.charger()
+    p.initialiser()
+    Coffre(p.coffre).creer("maitre-de-test-1")
+    enchainement.verifier_maitre(p, "maitre-de-test-1")
+    with pytest.raises(ErreurCoffre):
+        enchainement.verifier_maitre(p, "mauvais-mot-de-passe")

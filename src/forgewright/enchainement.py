@@ -17,7 +17,7 @@ from pathlib import Path
 
 from forgewright.coffre import Coffre
 from forgewright.config import Parametres
-from forgewright.modeles import CATALOGUE, SECRET_CLE_SSH, Modele
+from forgewright.modeles import CATALOGUE, Modele
 
 # Valeurs de SetThreadExecutionState (API Windows) : rester éveillé tant que ForgeWright travaille.
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
@@ -59,8 +59,10 @@ def choisir(noms: list[str]) -> list[Modele]:
 
 
 def verifier_maitre(params: Parametres, maitre: str) -> None:
-    """Échoue tout de suite si le mot de passe est faux, plutôt qu'au bout d'une heure."""
-    Coffre(params.coffre).lire(maitre, SECRET_CLE_SSH)
+    """Échoue tout de suite si le mot de passe est faux, plutôt qu'au bout d'une heure. Le coffre entier est
+    déchiffré : la clé SSH n'existe pas forcément encore (premier modèle, ou nouveau nom depuis la 2.1.0) et sera
+    créée par la construction."""
+    Coffre(params.coffre).ouvrir(maitre)
 
 
 def ecrire_bilan(params: Parametres, etapes: list[Etape], debut: datetime) -> Path:
