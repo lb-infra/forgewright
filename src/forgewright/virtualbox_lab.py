@@ -194,11 +194,20 @@ def utilisateur(machine: dict) -> str:
     return machine.get("utilisateur") or ("forgewright" if machine.get("systeme") == "linux" else "Administrateur")
 
 
-def ping(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str) -> bool:
-    if machine.get("systeme") == "linux":
-        programme, arguments = "/usr/bin/ping", ("-c", "2", "-W", "2", cible)
+def joignable(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str, cible_windows: bool) -> bool:
+    """Depuis l'intérieur de la machine : ping vers une Debian ; vers un Windows, qui ne répond pas au ping
+    (pare-feu de Windows), connexion TCP au port SSH (ouvert sur tous les profils réseau)."""
+    linux = machine.get("systeme") == "linux"
+    if not cible_windows:
+        programme, arguments = (("/usr/bin/ping", ("-c", "2", "-W", "2", cible)) if linux else
+                                (r"C:\Windows\System32\PING.EXE", ("-n", "2", "-w", "2000", cible)))
+    elif linux:
+        programme, arguments = "/bin/bash", ("-c", f"timeout 4 bash -c '</dev/tcp/{cible}/22' 2>/dev/null")
     else:
-        programme, arguments = r"C:\Windows\System32\PING.EXE", ("-n", "2", "-w", "2000", cible)
+        programme = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        arguments = ("-NoProfile", "-Command",
+                     f"if ((New-Object Net.Sockets.TcpClient).ConnectAsync('{cible}', 22).Wait(4000)) {{ exit 0 }}"
+                     " else { exit 1 }")
     try:
         code, _ = vbox.executer(machine["vm"], utilisateur(machine), mot_de_passe, programme, *arguments, delai=60)
     except ErreurVirtualBox:
@@ -208,7 +217,7 @@ def ping(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str) -> bool
 
 def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None = None,
              afficher=print) -> list[dict]:
-    """Pings depuis chaque machine vers les autres : même zone joignable, autre zone isolée (pas de pare-feu)."""
+    """Depuis chaque machine vers les autres : même zone joignable, autre zone isolée (pas de pare-feu)."""
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
     mot_de_passe = mot_de_passe_lab(params, maitre, lab, examen=False)
@@ -219,11 +228,12 @@ def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None 
             if cible == source or vers["adresse"] in ("dhcp", "-"):
                 continue
             attendu = depuis["segment"] == vers["segment"]
-            obtenu = ping(vbox, depuis, mot_de_passe, vers["adresse"].split("/")[0])
+            windows = vers.get("systeme") == "windows"
+            obtenu = joignable(vbox, depuis, mot_de_passe, vers["adresse"].split("/")[0], windows)
             ligne = {"source": source, "cible": cible, "attendu": attendu, "obtenu": obtenu, "ok": attendu == obtenu}
             resultats.append(ligne)
             afficher(f"  [{' ok ' if ligne['ok'] else 'ÉCHEC'}] {source} -> {cible} "
-                     f"({vers['adresse']}) : {'joignable' if obtenu else 'injoignable'}"
+                     f"({vers['adresse']}, {'SSH' if windows else 'ping'}) : {'joignable' if obtenu else 'injoignable'}"
                      f"{'' if attendu else ' (zones différentes : isolées)'}")
     return resultats
 

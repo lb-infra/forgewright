@@ -82,8 +82,8 @@ def test_deploiement_clones_reseau_interne_et_proprietes(tmp_path, monkeypatch):
 
     resultats = vl.verifier(params, "essai-reseau", "maitre", vbox=vbox, afficher=lambda _: None)
     assert len(resultats) == 2 and all(r["ok"] for r in resultats)
-    assert ("essai-reseau-SRV-WIN01", "Administrateur", "10.9.10.1") in vbox.pings
-    assert ("essai-reseau-SRV-DEB01", "forgewright", "10.9.10.2") in vbox.pings
+    assert ("essai-reseau-SRV-WIN01", "Administrateur", "10.9.10.1") in vbox.pings  # ping vers la Debian
+    assert any(n == "essai-reseau-SRV-DEB01" and "/dev/tcp/10.9.10.2/22" in c for n, _, c in vbox.pings)  # SSH
 
     # Deuxième passage : rien n'est recréé.
     vbox.reglages.clear()
