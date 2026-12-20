@@ -81,7 +81,10 @@ Set-Content -Path C:\ForgeWright\premier-demarrage.ps1 -Encoding utf8 -Value @'
 # Chaque valeur est effacée après lecture (variable vidée, propriété supprimée, clé retirée du fichier).
 $journal = "C:\ForgeWright\premier-demarrage.log"
 $rpc = "C:\Program Files\VMware\VMware Tools\rpctool.exe"
-$vbox = "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe"
+# VBoxControl est installé dans System32 par les Guest Additions 7.x (dans leur dossier avant).
+$vbox = @("$env:SystemRoot\System32\VBoxControl.exe", "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $vbox) { $vbox = "$env:SystemRoot\System32\VBoxControl.exe" }
 $configuration = "C:\ForgeWright\config.json"
 function Ecrire($texte) { "$(Get-Date -Format s) $texte" | Out-File $journal -Append -Encoding utf8 }
 function Lire($nom) {
@@ -236,8 +239,9 @@ function Signaler($texte) {
     Set-Content -Path C:\ForgeWright\scellement.etat -Value $texte -Encoding utf8  # lu par l'agent invité (Proxmox)
     $outil = "C:\Program Files\VMware\VMware Tools\vmtoolsd.exe"
     if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.forgewright.scellement $texte" | Out-Null }
-    $vbox = "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe"
-    if (Test-Path $vbox) { & $vbox --nologo guestproperty set /ForgeWright/scellement "$texte" 2>$null | Out-Null }
+    $vbox = @("$env:SystemRoot\System32\VBoxControl.exe", "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($vbox) { & $vbox --nologo guestproperty set /ForgeWright/scellement "$texte" 2>$null | Out-Null }
 }
 # Toute erreur inattendue est notée et signalée à ForgeWright, qui arrête alors d'attendre.
 trap { Etape "erreur : $_"; Signaler "echec: $_"; break }
