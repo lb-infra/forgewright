@@ -127,7 +127,7 @@ class Chantier:
         self.vbox.regler(self.nom, *options)
         self.vbox.creer_disque(self.disque, disque_mo)
         self.vbox.ajouter_controleur(self.nom)
-        self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE)
+        self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE, discard=not windows)
 
     def capturer(self, suffixe: str = "") -> None:
         try:
@@ -269,7 +269,7 @@ def attendre_windows_pret(port: int, admin: str, cle_privee: str, delai: int, af
 # Vérifie tout de suite que Windows lit les propriétés invitées (sinon le test du clone
 # attendrait 30 min pour rien) : la valeur posée par l'hôte doit être relue dans la VM.
 SONDE_WINDOWS = (
-    "$v = @(\"$env:SystemRoot\\System32\\VBoxControl.exe\", "
+    "$ProgressPreference = 'SilentlyContinue'; $v = @(\"$env:SystemRoot\\System32\\VBoxControl.exe\", "
     "'C:\\Program Files\\Oracle\\VirtualBox Guest Additions\\VBoxControl.exe') | "
     "Where-Object { Test-Path $_ } | Select-Object -First 1; "
     "if (-not $v) { Write-Output 'VBoxControl introuvable'; exit 2 }; "
