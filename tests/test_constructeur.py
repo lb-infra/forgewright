@@ -25,7 +25,8 @@ def test_gabarits_reels_sans_variable_restante():
         assert ("LabConfig" in rendu) is client
         assert ("<AutoLogon>" in rendu) is not client  # aucune session interactive sur le poste client
     debian = (constructeur.DOSSIER_GABARITS / "debian13" / "preseed.pkrtpl").read_text(encoding="utf-8")
-    assert "Mdp1!" in gabarits.rendre(debian, {"build_password": "Mdp1!"})
+    rendu = gabarits.rendre(debian, {"build_password": "Mdp1!", "disque": "/dev/sda"})
+    assert "Mdp1!" in rendu and "partman-auto/disk string /dev/sda" in rendu and "${" not in rendu
 
 
 def test_vmx_puis_nettoyage(tmp_path):

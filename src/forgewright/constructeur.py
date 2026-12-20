@@ -431,7 +431,8 @@ def _finir(vmware: VMware, vmx: Path, afficher) -> None:
 def construire_debian(sortie: Path, iso: Path, mot_de_passe: str, cle_publique: str,
                       vmware: VMware, afficher=print) -> Path:
     gabarits = DOSSIER_GABARITS / "debian13"
-    preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"), {"build_password": mot_de_passe})
+    preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"),
+                     {"build_password": mot_de_passe, "disque": "/dev/nvme0n1"})
     ip = ip_hote_nat()
     serveur = demarrer_serveur(ip, {"/preseed.cfg": preseed.encode("utf-8")})
     materiel = Materiel("debian13", "debian12-64", 2, 2048, 20480, "vmxnet3")
