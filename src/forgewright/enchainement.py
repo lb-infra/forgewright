@@ -20,15 +20,20 @@ from forgewright.modeles import CATALOGUE, Modele
 from forgewright import horloge
 
 # Valeurs de SetThreadExecutionState (API Windows) : rester éveillé tant que ForgeWright travaille.
-ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
 
 
 @contextmanager
 def sans_veille():
-    """Empêche la mise en veille automatique de Windows pendant le bloc (l'écran peut s'éteindre)."""
+    """Empêche la mise en veille automatique de Windows pendant le bloc.
+
+    L'écran reste allumé lui aussi : sur les portables récents (veille moderne, « Modern Standby »), éteindre
+    l'écran fait entrer le PC en veille, et ES_SYSTEM_REQUIRED seul ne l'en empêche pas. Rabattre le couvercle
+    met toujours le PC en veille.
+    """
     actif = os.name == "nt"
     if actif:
-        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
     try:
         yield
     finally:

@@ -20,6 +20,8 @@ ForgeWright. Les fichiers de lab et les commandes ne changent pas ; **les modèl
 
 ### Fiabilité des constructions
 
+- Pendant `modele preparer`, l'écran reste allumé : sur les portables à veille moderne, l'écran éteint
+  mettait le PC en veille malgré la demande de ForgeWright (couvercle à laisser ouvert).
 - Les délais d'attente ne comptent plus la veille du PC : un PC qui s'endort pendant une construction la reprend
   au réveil au lieu de la déclarer en échec.
 - Windows : la touche qui lance l'installation depuis le CD est envoyée pendant 20 s (5 s auparavant), pour un
