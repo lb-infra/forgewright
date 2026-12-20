@@ -146,10 +146,14 @@ class VirtualBox:
         self.vbox("storagectl", nom, "--name", controleur, "--add", "pcie", "--controller", "NVMe",
                   "--portcount", "1", "--hostiocache", "on")
 
-    def attacher_disque(self, nom: str, disque: Path, port: int = 0, controleur: str = "SATA") -> None:
+    def attacher_disque(self, nom: str, disque: Path, port: int = 0, controleur: str = "SATA",
+                        discard: bool = True) -> None:
         # discard + nonrotational : la VM signale les blocs libérés (TRIM), le compactage les récupère.
+        # Sans discard pour Windows : chaque TRIM d'un bloc VDI entier déplace des blocs dans le fichier,
+        # et les rafales de TRIM de l'installation de Windows 11 figent le disque (« AHCI Port 0 reset »).
         self.vbox("storageattach", nom, "--storagectl", controleur, "--port", str(port), "--device", "0",
-                  "--type", "hdd", "--medium", str(disque), "--discard", "on", "--nonrotational", "on")
+                  "--type", "hdd", "--medium", str(disque), "--discard", "on" if discard else "off",
+                  "--nonrotational", "on")
 
     def attacher_dvd(self, nom: str, iso: Path | None | str, port: int, controleur: str = "SATA") -> None:
         """Insère un ISO dans le lecteur du port indiqué ; iso=None retire le lecteur, "vide" laisse un lecteur
