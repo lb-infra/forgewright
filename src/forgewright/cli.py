@@ -1757,44 +1757,78 @@ def virtualbox_verifier() -> None:
     typer.echo(f"  Modèle debian13 : {version.name if version else 'pas encore construit'}")
 
 
-@virtualbox_app.command("modele-debian")
-def virtualbox_modele_debian(
+MODELES_VIRTUALBOX = ("debian13", "winserver2025-core", "winserver2025-gui", "win11")
+
+
+@virtualbox_app.command("modele")
+def virtualbox_modele(
+    noms: list[str] = typer.Argument(..., help="Modèles : " + ", ".join(MODELES_VIRTUALBOX)),
     sans_test: bool = typer.Option(False, "--sans-test", help="Ne pas tester le modèle sur un clone d'essai"),
     tester_seulement: bool = typer.Option(False, "--tester-seulement", help="Tester la dernière version, sans construire"),
 ) -> None:
-    """Construit puis teste le modèle Debian 13 pour VirtualBox (environ 15 min)."""
+    """Construit puis teste des modèles VirtualBox d'affilée (Debian : 15 min ; Windows : 25 à 40 min chacun)."""
     from forgewright import constructeur_virtualbox as cv
     from forgewright import enchainement
-    from forgewright.coffre import Coffre, ErreurCoffre
+    from forgewright.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
     from forgewright.constructeur import ErreurConstruction
-    from forgewright.modeles import CATALOGUE, cle_publique_ssh, iso_ou_telechargement, verifier
-    from forgewright.coffre import generer_mot_de_passe
+    from forgewright.modeles import (CATALOGUE, SECRET_CLE_SSH, cle_publique_ssh, iso_ou_telechargement,
+                                     verifier)
     from forgewright.virtualbox import ErreurVirtualBox
 
+    inconnus = [n for n in noms if n not in MODELES_VIRTUALBOX]
+    if inconnus:
+        _erreur(f"Modèle(s) inconnu(s) pour VirtualBox : {', '.join(inconnus)} "
+                f"(possibles : {', '.join(MODELES_VIRTUALBOX)})")
     params, journal = _contexte()
     vbox = _virtualbox()
-    modele = CATALOGUE["debian13"]
-    try:
-        with enchainement.sans_veille():
-            if tester_seulement:
-                dossier = cv.version_courante(params, "debian13")
-                if not dossier:
-                    _erreur("Aucun modèle debian13 VirtualBox : forgewright virtualbox modele-debian")
-            else:
-                maitre = _maitre()
+    maitre = None if tester_seulement else _maitre()
+    bilan = []
+    with enchainement.sans_veille():
+        if maitre:
+            try:
                 enchainement.verifier_maitre(params, maitre)
-                iso = iso_ou_telechargement(params, modele, typer.echo)
-                typer.echo(f"ISO : {iso.name} - vérification de l'empreinte...")
-                empreinte = verifier(params, modele, iso)
-                cle = cle_publique_ssh(params, Coffre(params.coffre), maitre)
-                dossier = cv.construire_debian(params, vbox, iso, empreinte, cle, generer_mot_de_passe(24),
-                                               journal, afficher=typer.echo)
-            if sans_test:
-                return
-            typer.echo(f"Test du modèle {dossier.name}")
-            echecs = cv.tester_debian(params, vbox, dossier, journal, afficher=typer.echo)
-    except (ErreurConstruction, ErreurVirtualBox, ErreurCoffre) as exc:
-        _erreur(exc)
-    if echecs:
-        _erreur(f"Modèle construit mais {len(echecs)} contrôle(s) en échec : {', '.join(echecs)}")
-    typer.secho("Modèle debian13 VirtualBox prêt et testé.", fg=typer.colors.GREEN)
+            except ErreurCoffre as exc:
+                _erreur(exc)
+        for nom in noms:
+            typer.secho(f"===== {nom} (VirtualBox) =====", bold=True)
+            modele = CATALOGUE[nom]
+            try:
+                if tester_seulement:
+                    dossier = cv.version_courante(params, nom)
+                    if not dossier:
+                        raise ErreurConstruction(f"Aucun modèle {nom} VirtualBox construit.")
+                else:
+                    iso = iso_ou_telechargement(params, modele, typer.echo)
+                    typer.echo(f"ISO : {iso.name} - vérification de l'empreinte...")
+                    empreinte = verifier(params, modele, iso)
+                    coffre = Coffre(params.coffre)
+                    cle = cle_publique_ssh(params, coffre, maitre)
+                    if modele.systeme == "windows":
+                        from forgewright.depot import preparer_openssh
+                        dossier = cv.construire_windows(params, vbox, modele, iso, empreinte,
+                                                        preparer_openssh(params, afficher=typer.echo), cle,
+                                                        coffre.lire(maitre, SECRET_CLE_SSH),
+                                                        generer_mot_de_passe(24), journal, afficher=typer.echo)
+                    else:
+                        dossier = cv.construire_debian(params, vbox, iso, empreinte, cle, generer_mot_de_passe(24),
+                                                       journal, afficher=typer.echo)
+                echecs = [] if sans_test else cv.tester(params, vbox, dossier, journal, afficher=typer.echo)
+                bilan.append((nom, not echecs, ", ".join(echecs) or "prêt" + ("" if sans_test else " et testé")))
+            except (ErreurConstruction, ErreurVirtualBox, ErreurCoffre) as exc:
+                typer.secho(str(exc), fg=typer.colors.RED, err=True)
+                bilan.append((nom, False, str(exc)[:160]))
+    typer.secho("===== Bilan =====", bold=True)
+    for nom, ok, texte in bilan:
+        typer.secho(f"  [{' ok ' if ok else 'À REVOIR'}] {nom:<20} {texte}",
+                    fg=typer.colors.GREEN if ok else typer.colors.RED)
+    if not all(ok for _, ok, _ in bilan):
+        raise typer.Exit(code=1)
+
+
+@virtualbox_app.command("modele-debian", hidden=True)
+def virtualbox_modele_debian(
+    sans_test: bool = typer.Option(False, "--sans-test"),
+    tester_seulement: bool = typer.Option(False, "--tester-seulement"),
+) -> None:
+    """Ancienne forme de « virtualbox modele debian13 »."""
+    virtualbox_modele(["debian13"], sans_test=sans_test, tester_seulement=tester_seulement)

@@ -1,15 +1,21 @@
 """Construction et test des modèles ForgeWright sous Oracle VirtualBox.
 
 Même déroulé que sous VMware (constructeur.py), avec les outils de VirtualBox :
-1. VM créée par VBoxManage (disque VDI, carte réseau NAT avec redirection SSH vers 127.0.0.1) ;
-2. démarrage sans interface ; la commande d'installation est tapée au clavier virtuel (controlvm
+1. VM créée par VBoxManage (disque VDI en SATA, carte réseau NAT avec redirection SSH vers 127.0.0.1) ;
+2. démarrage sans interface. Debian : la commande d'installation est tapée au clavier virtuel (controlvm
    keyboardputstring), la préconfiguration est servie par un petit serveur web local, que la VM joint par
-   l'adresse 10.0.2.2 du NAT de VirtualBox (le PC lui-même) ;
-3. préparation par SSH : mises à jour, Guest Additions (compilées depuis le CD livré avec VirtualBox),
+   l'adresse 10.0.2.2 du NAT de VirtualBox (le PC lui-même). Windows : les réponses automatiques sont sur un
+   CD joint à la VM, comme sous VMware ;
+3. préparation par SSH : mises à jour, Guest Additions (CD livré avec VirtualBox, inséré après l'installation),
    clé SSH de ForgeWright, configuration des clones au premier démarrage ;
 4. scellement, arrêt, retrait des CD, compactage du disque, instantané de base pour les clones liés.
 
-Les modèles VirtualBox vivent à part des modèles VMware : <racine>/virtualbox/modeles/<modèle>/<version>.
+Les modèles VirtualBox vivent à part des modèles VMware : <racine>/virtualbox/modeles/<modèle>/<VM>.
+
+Leçons des premiers essais (20/12/2026), gardées dans le code :
+- disque en SATA : le contrôleur NVMe de VirtualBox pouvait se figer au redémarrage de fin d'installation ;
+- CD des Guest Additions inséré après l'installation : l'installateur Debian le prenait pour un CD de paquets ;
+- « localhostreachable » : sans lui, depuis VirtualBox 7, la VM ne joint plus le PC par 10.0.2.2.
 """
 
 from __future__ import annotations
@@ -23,11 +29,14 @@ from pathlib import Path
 
 from forgewright import __version__, horloge
 from forgewright.config import Parametres
-from forgewright.constructeur import (DOSSIER_GABARITS, ErreurConstruction, connecter, demarrer_serveur,
-                                      executer, rendre)
+from forgewright.constructeur import (COMMANDE_WINDOWS_PRET, DOSSIER_GABARITS, ErreurConstruction, connecter,
+                                      demarrer_serveur, envoyer_windows, executer, preparer_windows, rendre)
 from forgewright.virtualbox import ErreurVirtualBox, VirtualBox, iso_guest_additions
 
 IP_PC_VUE_DU_NAT = "10.0.2.2"  # le PC, vu d'une VM en NAT VirtualBox (redirigé vers 127.0.0.1)
+PORT_DISQUE, PORT_ISO, PORT_CONFIG, PORT_ADDITIONS = 0, 1, 2, 3  # ports SATA
+TYPES_OS = {"debian13": "Debian12_64", "winserver2025-core": "Windows2022_64",
+            "winserver2025-gui": "Windows2022_64", "win11": "Windows11_64"}
 
 
 def racine_virtualbox(params: Parametres) -> Path:
@@ -71,62 +80,131 @@ def nom_vm_modele(modele: str, version: str) -> str:
     return f"forgewright-{modele}-{version}"
 
 
+def additions(vbox: VirtualBox) -> Path:
+    iso = iso_guest_additions(Path(vbox.vboxmanage))
+    if not iso:
+        raise ErreurConstruction("CD des Guest Additions introuvable dans le dossier de VirtualBox : réinstaller "
+                                 "VirtualBox en gardant les options par défaut.")
+    return iso
+
+
+class Chantier:
+    """Une construction de modèle : VM, journal, nettoyage en cas d'échec, finition et fiche du modèle."""
+
+    def __init__(self, params: Parametres, vbox: VirtualBox, modele: str, journal, afficher=print):
+        verifier_vmware_arrete()
+        self.params, self.vbox, self.modele, self.journal, self.afficher = params, vbox, modele, journal, afficher
+        self.version = datetime.now().strftime("%Y%m%d-%H%M")
+        self.nom = nom_vm_modele(modele, self.version)
+        self.parent = dossier_modeles(params) / modele
+        self.dossier = self.parent / self.nom
+        self.disque = self.dossier / "disk.vdi"
+        if self.dossier.exists() or self.nom in vbox.vms():
+            raise ErreurConstruction(f"La version {self.version} existe déjà : attendre une minute et relancer.")
+        params.journaux.mkdir(parents=True, exist_ok=True)
+        self.fichier_journal = params.journaux / f"construction-virtualbox-{modele}-{self.version}.log"
+        self.port_ssh = port_local_libre()
+        self.debut = datetime.now()
+
+    def suivre(self, ligne: str) -> None:
+        horodatee = f"{datetime.now():%H:%M:%S} {ligne}"
+        self.afficher(horodatee)
+        with self.fichier_journal.open("a", encoding="utf-8") as fichier:
+            fichier.write(horodatee + "\n")
+
+    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool) -> None:
+        self.suivre("==> Création de la VM et du disque virtuel")
+        self.vbox.creer_vm(self.nom, TYPES_OS[self.modele], self.parent)
+        options = ["--memory", str(memoire), "--cpus", "2", "--firmware", "efi",
+                   "--rtc-use-utc", "off" if windows else "on", "--audio-enabled", "off",
+                   "--graphicscontroller", "vboxsvga" if windows else "vmsvga", "--vram", "64" if windows else "16",
+                   "--nic1", "nat", "--nic-type1", carte, "--nat-localhostreachable1", "on",
+                   "--nat-pf1", f"ssh,tcp,127.0.0.1,{self.port_ssh},,22",
+                   "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none"]
+        if windows:
+            options += ["--mouse", "usbtablet", "--usb-ohci", "on"]
+        self.vbox.regler(self.nom, *options)
+        self.vbox.creer_disque(self.disque, disque_mo)
+        self.vbox.ajouter_controleur(self.nom)
+        self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE)
+
+    def capturer(self, suffixe: str = "") -> None:
+        try:
+            self.vbox.capturer(self.nom, self.params.journaux /
+                               f"ecran-virtualbox-{self.modele}-{self.version}{suffixe}.png")
+        except ErreurVirtualBox:
+            pass
+
+    def echec(self, exc: BaseException) -> ErreurConstruction:
+        self.suivre("Échec ou interruption : arrêt de la VM et suppression de la construction inachevée")
+        try:
+            if self.nom in self.vbox.en_marche():
+                self.capturer()
+            self.vbox.supprimer(self.nom)
+        except Exception:  # noqa: BLE001 - le nettoyage ne doit jamais masquer l'erreur d'origine
+            pass
+        self.journal.error("Modèle VirtualBox %s : échec de la construction : %s", self.modele, exc)
+        return ErreurConstruction(f"{exc} Détails : {self.fichier_journal}")
+
+    def attendre_scellement(self, delai: int = 3600) -> None:
+        """Attend l'arrêt de la VM après le scellement ; un échec signalé par la VM arrête l'attente."""
+        self.suivre("==> Attente de l'arrêt (scellement)")
+        limite = horloge.secondes() + delai
+        while horloge.secondes() < limite:
+            if self.vbox.etat(self.nom) in ("poweroff", "aborted"):
+                return
+            signal = self.vbox.lire_propriete(self.nom, "scellement")
+            if signal.startswith("echec"):
+                raise ErreurConstruction(f"Le scellement a échoué dans la VM : {signal[6:].strip()}")
+            time.sleep(10)
+        raise ErreurConstruction(f"La VM ne s'est pas éteinte après le scellement ({delai // 60} min)")
+
+    def finir(self, iso: Path, empreinte: str, infos_modele: dict) -> Path:
+        self.suivre("==> Retrait des CD et de la redirection SSH, compactage du disque")
+        for port in (PORT_ISO, PORT_CONFIG, PORT_ADDITIONS):
+            self.vbox.attacher_dvd(self.nom, None, port=port)
+        self.vbox.regler(self.nom, "--nat-pf1", "delete", "ssh", "--nat-localhostreachable1", "off")
+        self.vbox.compacter(self.disque)
+        self.vbox.assurer_instantane_base(self.nom)
+        for fichier in self.dossier.glob("config.iso"):
+            fichier.unlink()
+        duree = datetime.now() - self.debut
+        from forgewright.modeles import IDENTIFIANTS
+        infos = {"modele": self.modele, "version": self.version, "hyperviseur": "virtualbox", "vm": self.nom,
+                 "date": datetime.now().isoformat(timespec="seconds"),
+                 "duree_minutes": round(duree.total_seconds() / 60, 1), "iso": iso.name, "empreinte": empreinte,
+                 "virtualbox": self.vbox.version(), "constructeur": "forgewright", "forgewright": __version__,
+                 "identifiants": IDENTIFIANTS, **infos_modele}
+        (self.dossier / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
+        self.journal.info("Modèle VirtualBox %s : version %s construite en %.0f min", self.modele, self.version,
+                          duree.total_seconds() / 60)
+        self.suivre(f"==> Modèle prêt : {self.nom} ({duree.total_seconds() / 60:.0f} min)")
+        return self.dossier
+
+
+# --- Debian -------------------------------------------------------------------------------------------------------
+
 def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte: str, cle_publique: str,
                       mot_de_passe: str, journal, afficher=print) -> Path:
     """Construit une version du modèle debian13 pour VirtualBox et renvoie son dossier."""
-    verifier_vmware_arrete()
-    additions = iso_guest_additions(Path(vbox.vboxmanage))
-    if not additions:
-        raise ErreurConstruction("CD des Guest Additions introuvable dans le dossier de VirtualBox : réinstaller "
-                                 "VirtualBox en gardant les options par défaut.")
-    version = datetime.now().strftime("%Y%m%d-%H%M")
-    nom = nom_vm_modele("debian13", version)
-    parent = dossier_modeles(params) / "debian13"
-    if (parent / version).exists() or nom in vbox.vms():
-        raise ErreurConstruction(f"La version {version} existe déjà : attendre une minute et relancer.")
-    params.journaux.mkdir(parents=True, exist_ok=True)
-    journal_construction = params.journaux / f"construction-virtualbox-debian13-{version}.log"
-
-    def suivre(ligne: str) -> None:
-        horodatee = f"{datetime.now():%H:%M:%S} {ligne}"
-        afficher(horodatee)
-        with journal_construction.open("a", encoding="utf-8") as fichier:
-            fichier.write(horodatee + "\n")
-
+    cd_additions = additions(vbox)
+    chantier = Chantier(params, vbox, "debian13", journal, afficher)
+    suivre = chantier.suivre
     gabarits = DOSSIER_GABARITS / "debian13"
-    # Disque en SATA (/dev/sda) : le contrôleur NVMe de VirtualBox peut se figer au redémarrage de fin d'installation.
     preseed = rendre((gabarits / "preseed.pkrtpl").read_text(encoding="utf-8"),
                      {"build_password": mot_de_passe, "disque": "/dev/sda"})
     serveur = demarrer_serveur("127.0.0.1", {"/preseed.cfg": preseed.encode("utf-8")})
-    port_ssh = port_local_libre()
-    debut = datetime.now()
-    journal.info("Modèle VirtualBox debian13 : construction de la version %s depuis %s", version, iso.name)
-    dossier = parent / nom
-    disque = dossier / "disk.vdi"
+    journal.info("Modèle VirtualBox debian13 : construction de la version %s depuis %s", chantier.version, iso.name)
     try:
-        suivre("==> Création de la VM et du disque virtuel")
-        dossier = vbox.creer_vm(nom, "Debian12_64", parent)
-        vbox.regler(nom, "--memory", "2048", "--cpus", "2", "--firmware", "efi", "--rtc-use-utc", "on",
-                    "--graphicscontroller", "vmsvga", "--vram", "16", "--audio-enabled", "off",
-                    # localhostreachable : depuis VirtualBox 7, la VM ne joint plus le PC (10.0.2.2 -> 127.0.0.1)
-                    # sans cette option ; il lui faut la préconfiguration servie par le PC.
-                    "--nic1", "nat", "--nic-type1", "virtio", "--nat-localhostreachable1", "on",
-                    "--nat-pf1", f"ssh,tcp,127.0.0.1,{port_ssh},,22",
-                    "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none")
-        disque = dossier / "disk.vdi"
-        vbox.creer_disque(disque, 20480)
-        vbox.ajouter_controleur(nom)
-        vbox.attacher_disque(nom, disque, port=0)
-        vbox.attacher_dvd(nom, iso, port=1)
-        # Lecteur des Guest Additions vide pendant l'installation : l'installateur Debian prendrait ce second CD
-        # pour une source de paquets et échouerait à configurer APT. Le CD est inséré après l'installation.
-        vbox.attacher_dvd(nom, "vide", port=2)
+        chantier.creer(2048, 20480, "virtio", windows=False)
+        vbox.attacher_dvd(chantier.nom, iso, port=PORT_ISO)
+        vbox.attacher_dvd(chantier.nom, "vide", port=PORT_ADDITIONS)
         suivre("==> Démarrage de la VM (sans interface)")
-        vbox.demarrer(nom)
+        vbox.demarrer(chantier.nom)
         time.sleep(12)  # menu GRUB du CD
         suivre("==> Commande d'installation tapée dans la VM")
         url = f"http://{IP_PC_VUE_DU_NAT}:{serveur.server_port}/preseed.cfg"
-        vbox.jouer(nom, [
+        vbox.jouer(chantier.nom, [
             ("texte", "c"), ("attente", 3),
             ("texte", f"linux /install.amd/vmlinuz auto=true priority=critical url={url} "
                       "locale=fr_FR.UTF-8 keymap=fr hostname=debian13 domain= interface=auto --- quiet"),
@@ -134,13 +212,13 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
             ("texte", "initrd /install.amd/initrd.gz"), ("touche", "entree"), ("attente", 1),
             ("texte", "boot"), ("touche", "entree"),
         ])
-        vbox.capturer(nom, params.journaux / f"ecran-virtualbox-debian13-{version}-demarrage.png")
+        chantier.capturer("-demarrage")
         suivre("==> Installation de Debian (environ 5 à 10 minutes)")
-        client = connecter("127.0.0.1", "forgewright", 3600, mot_de_passe=mot_de_passe, port=port_ssh,
+        client = connecter("127.0.0.1", "forgewright", 3600, mot_de_passe=mot_de_passe, port=chantier.port_ssh,
                            afficher=suivre)
         serveur.shutdown()
         suivre("==> Connecté en SSH, préparation (CD des Guest Additions inséré)")
-        vbox.attacher_dvd(nom, additions, port=2)
+        vbox.attacher_dvd(chantier.nom, cd_additions, port=PORT_ADDITIONS)
         sftp = client.open_sftp()
         sftp.put(str(gabarits / "scripts" / "preparation.sh"), "/tmp/preparation.sh")
         sftp.close()
@@ -154,50 +232,130 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
             time.sleep(5)
         finally:
             client.close()
-        suivre("==> Attente de l'arrêt (scellement)")
-        vbox.attendre_arret(nom, 900)
-        suivre("==> Retrait des CD et de la redirection SSH, compactage du disque")
-        vbox.attacher_dvd(nom, None, port=1)
-        vbox.attacher_dvd(nom, None, port=2)
-        vbox.regler(nom, "--nat-pf1", "delete", "ssh", "--nat-localhostreachable1", "off")
-        vbox.compacter(disque)
-        vbox.assurer_instantane_base(nom)
+        vbox.attendre_arret(chantier.nom, 900)
+        return chantier.finir(iso, empreinte, {"systeme": "linux", "utilisateur": "forgewright"})
     except BaseException as exc:
         serveur.shutdown()
-        suivre("Échec ou interruption : arrêt de la VM et suppression de la construction inachevée")
-        try:
-            if nom in vbox.en_marche():
-                vbox.capturer(nom, params.journaux / f"ecran-virtualbox-debian13-{version}.png")
-            vbox.supprimer(nom)
-        except Exception:  # noqa: BLE001 - le nettoyage ne doit jamais masquer l'erreur d'origine
-            pass
+        erreur = chantier.echec(exc)
         if isinstance(exc, KeyboardInterrupt):
             raise
-        journal.error("Modèle VirtualBox debian13 : échec de la construction : %s", exc)
-        raise ErreurConstruction(f"{exc} Détails : {journal_construction}") from None
-
-    duree = datetime.now() - debut
-    from forgewright.modeles import IDENTIFIANTS
-    infos = {"modele": "debian13", "version": version, "hyperviseur": "virtualbox", "vm": nom,
-             "date": datetime.now().isoformat(timespec="seconds"),
-             "duree_minutes": round(duree.total_seconds() / 60, 1), "iso": iso.name, "empreinte": empreinte,
-             "systeme": "linux", "utilisateur": "forgewright", "virtualbox": vbox.version(),
-             "constructeur": "forgewright", "forgewright": __version__, "identifiants": IDENTIFIANTS}
-    (dossier / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
-    journal.info("Modèle VirtualBox debian13 : version %s construite en %.0f min", version,
-                 duree.total_seconds() / 60)
-    suivre(f"==> Modèle prêt : {nom} ({duree.total_seconds() / 60:.0f} min)")
-    return dossier
+        raise erreur from None
 
 
-def tester_debian(params: Parametres, vbox: VirtualBox, dossier: Path, journal, afficher=print) -> list[str]:
+# --- Windows ------------------------------------------------------------------------------------------------------
+
+def attendre_windows_pret(port: int, admin: str, cle_privee: str, delai: int, afficher):
+    """Comme constructeur.attendre_windows_pret, par la redirection SSH du NAT de VirtualBox."""
+    limite = horloge.secondes() + delai
+    annonce = False
+    while True:
+        reste = max(60, int(limite - horloge.secondes()))
+        client = connecter("127.0.0.1", admin, reste, cle_privee=cle_privee, port=port, afficher=afficher)
+        try:
+            if executer(client, COMMANDE_WINDOWS_PRET, 60, afficher=lambda _: None) == 0:
+                return client
+            if not annonce:
+                afficher("  SSH répond, Windows finit son installation")
+                annonce = True
+        except Exception:  # noqa: BLE001 - Windows redémarre pendant son installation
+            afficher("  connexion coupée (Windows redémarre), nouvelle tentative")
+        client.close()
+        if horloge.secondes() > limite:
+            raise ErreurConstruction(f"Windows n'a pas fini de s'installer après {delai // 60} min")
+        time.sleep(20)
+
+
+def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, empreinte: str, msi_openssh: Path,
+                       cle_publique: str, cle_privee: str, mot_de_passe: str, journal, afficher=print) -> Path:
+    """Construit une version d'un modèle Windows (winserver2025-core, winserver2025-gui, win11) pour VirtualBox."""
+    from forgewright.iso import creer_iso
+
+    cd_additions = additions(vbox)
+    chantier = Chantier(params, vbox, modele.nom, journal, afficher)
+    suivre = chantier.suivre
+    variables = dict(modele.variables)
+    gabarits = DOSSIER_GABARITS / "windows"
+    client_poste = variables.get("poste_client") == "true"
+    admin = variables.get("admin_user", "Administrateur")
+    reponses = rendre((gabarits / "autounattend.pkrtpl").read_text(encoding="utf-8"), {
+        "build_password": mot_de_passe, "image_index": variables["image_index"], "admin_user": admin,
+        "poste_client": client_poste, "connexion_auto": not client_poste, "pilotes_virtio": ""})
+    journal.info("Modèle VirtualBox %s : construction de la version %s depuis %s", modele.nom, chantier.version,
+                 iso.name)
+    try:
+        chantier.creer(4096, 61440, "82540EM", windows=True)
+        config = creer_iso(chantier.dossier / "config.iso", {
+            "autounattend.xml": reponses.encode("utf-8"),
+            "forgewright-ssh.ps1": (gabarits / "scripts" / "forgewright-ssh.ps1").read_bytes(),
+            "openssh.msi": msi_openssh,
+            "forgewright.pub": (cle_publique + "\n").encode("ascii"),
+        }, volume="FW_CONFIG")
+        vbox.attacher_dvd(chantier.nom, iso, port=PORT_ISO)
+        vbox.attacher_dvd(chantier.nom, config, port=PORT_CONFIG)
+        vbox.attacher_dvd(chantier.nom, "vide", port=PORT_ADDITIONS)
+        suivre("==> Démarrage de la VM (sans interface)")
+        vbox.demarrer(chantier.nom)
+        time.sleep(2)
+        # « Appuyez sur une touche pour démarrer à partir du CD » : tabulation, sans effet si la fenêtre
+        # d'installation est déjà ouverte (voir constructeur.construire_windows).
+        vbox.jouer(chantier.nom, [("touche", "tab"), ("attente", 1)] * 20)
+        chantier.capturer("-demarrage")
+        suivre("==> Installation de Windows (10 à 20 minutes)")
+        try:
+            client = attendre_windows_pret(chantier.port_ssh, admin, cle_privee, 5400, suivre)
+        except Exception:
+            chantier.capturer("-installation")
+            raise
+        suivre("==> Connecté en SSH, installation de Windows terminée")
+
+        suivre("==> Guest Additions de VirtualBox")
+        vbox.attacher_dvd(chantier.nom, cd_additions, port=PORT_ADDITIONS)
+        time.sleep(5)
+        envoyer_windows(client, (gabarits / "scripts" / "outils-virtualbox.ps1").read_bytes(),
+                        r"C:\Windows\Temp\outils-virtualbox.ps1")
+        if executer(client, r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\outils-virtualbox.ps1",
+                    1800, suivre) != 0:
+            raise ErreurConstruction("Échec de l'installation des Guest Additions")
+        executer(client, "shutdown /r /t 5", 60, afficher=lambda _: None)
+        suivre("==> Redémarrage")
+        client.close()
+        time.sleep(45)
+        client = connecter("127.0.0.1", admin, 1200, cle_privee=cle_privee, port=chantier.port_ssh)
+
+        preparer_windows(client, admin, cle_publique, client_poste, "virtualbox", suivre)
+        suivre("==> Scellement (sysprep)")
+        try:
+            client.exec_command(
+                "$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass "
+                "-File C:\\ForgeWright\\scellement.ps1'; "
+                "$p = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest; "
+                "Register-ScheduledTask -TaskName ForgeWrightScellement -Action $a -Principal $p -Force | Out-Null; "
+                "Start-ScheduledTask -TaskName ForgeWrightScellement")
+            time.sleep(10)
+        finally:
+            client.close()
+        chantier.attendre_scellement()
+        return chantier.finir(iso, empreinte, {"systeme": "windows", "utilisateur": admin})
+    except BaseException as exc:
+        erreur = chantier.echec(exc)
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        raise erreur from None
+
+
+# --- Tests sur un clone d'essai ------------------------------------------------------------------------------------
+
+def tester(params: Parametres, vbox: VirtualBox, dossier: Path, journal, afficher=print) -> list[str]:
     """Clone lié d'essai : configuration par propriétés invitées, puis contrôles par les Guest Additions.
     Renvoie la liste des contrôles en échec (vide si tout va bien)."""
-    from forgewright.constructeur import mot_de_passe_vnc  # 8 caractères aléatoires, suffisant pour un essai
+    from forgewright.coffre import generer_mot_de_passe
 
     infos = json.loads((dossier / "modele.json").read_text(encoding="utf-8"))
-    modele, essai = infos["vm"], f"essai-debian13-{datetime.now():%Y%m%d-%H%M%S}"
-    mdp = "Essai-" + mot_de_passe_vnc()
+    windows = infos.get("systeme") == "windows"
+    modele, essai = infos["vm"], f"essai-{infos['modele']}-{datetime.now():%Y%m%d-%H%M%S}"
+    utilisateur = infos.get("utilisateur", "forgewright")
+    mdp = generer_mot_de_passe(16)
+    nom_machine = "ESSAI-VBOX" if windows else "essai-deb"
     echecs = []
     verifier_vmware_arrete()
     afficher(f"Clone lié d'essai : {essai}")
@@ -205,30 +363,44 @@ def tester_debian(params: Parametres, vbox: VirtualBox, dossier: Path, journal, 
     vbox.cloner(modele, essai, dossier_essais(params))
     afficher(f"  créé en {horloge.secondes() - debut:.1f} s")
     try:
-        vbox.definir_proprietes(essai, {"nom": "essai-deb", "mdp": mdp})
+        vbox.definir_proprietes(essai, {"nom": nom_machine, "mdp": mdp})
         vbox.demarrer(essai)
-        afficher("Premier démarrage (configuration par les propriétés invitées)...")
-        vbox.attendre_propriete(essai, "etat", "pret", 600)
-        time.sleep(10)  # service des Guest Additions prêt à lancer des commandes
+        afficher("Premier démarrage (configuration par les propriétés invitées"
+                 + (", Windows termine sa personnalisation : quelques minutes)..." if windows else ")..."))
+        vbox.attendre_propriete(essai, "etat", "pret", 1800 if windows else 600)
+        time.sleep(20 if windows else 10)  # service des Guest Additions prêt à lancer des commandes
 
         def controle(libelle: str, programme: str, *arguments: str, attendu: str = "") -> None:
             try:
-                code, sortie = vbox.executer(essai, "forgewright", mdp, programme, *arguments, delai=60)
+                code, sortie = vbox.executer(essai, utilisateur, mdp, programme, *arguments, delai=120)
             except ErreurVirtualBox as exc:
                 code, sortie = -1, str(exc)
-            reussi = code == 0 and attendu in sortie
+            reussi = code == 0 and attendu.lower() in sortie.lower()
             afficher(f"  [{' ok ' if reussi else 'ÉCHEC'}] {libelle}" + ("" if reussi else f" : {sortie[-200:]}"))
             if not reussi:
                 echecs.append(libelle)
 
-        controle("nom de la machine", "/usr/bin/hostname", attendu="essai-deb")
-        controle("Guest Additions actives", "/usr/bin/systemctl", "is-active", "vboxadd-service", attendu="active")
+        if windows:
+            ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            controle("nom de la machine", r"C:\Windows\System32\hostname.exe", attendu=nom_machine)
+            controle("sysprep effectué", ps, "-NoProfile", "-Command",
+                     "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\State).ImageState",
+                     attendu="IMAGE_STATE_COMPLETE")
+            controle("Guest Additions actives", ps, "-NoProfile", "-Command", "(Get-Service VBoxService).Status",
+                     attendu="Running")
+            controle("serveur SSH actif", ps, "-NoProfile", "-Command", "(Get-Service sshd).Status", attendu="Running")
+            controle("accès Internet (NAT)", ps, "-NoProfile", "-Command",
+                     "(Resolve-DnsName www.microsoft.com -ErrorAction Stop | Select-Object -First 1).Name",
+                     attendu="microsoft")
+        else:
+            controle("nom de la machine", "/usr/bin/hostname", attendu=nom_machine)
+            controle("Guest Additions actives", "/usr/bin/systemctl", "is-active", "vboxadd-service", attendu="active")
+            controle("accès Internet (NAT)", "/usr/bin/getent", "hosts", "deb.debian.org")
+            controle("SSH par clé uniquement", "/usr/bin/grep", "-q", "PasswordAuthentication no",
+                     "/etc/ssh/sshd_config.d/10-forgewright.conf")
         if vbox.lire_propriete(essai, "mdp"):
             echecs.append("mot de passe encore lisible dans les propriétés invitées")
             afficher("  [ÉCHEC] mot de passe encore lisible dans les propriétés invitées")
-        controle("accès Internet (NAT)", "/usr/bin/getent", "hosts", "deb.debian.org")
-        controle("SSH par clé uniquement", "/usr/bin/grep", "-q", "PasswordAuthentication no",
-                 "/etc/ssh/sshd_config.d/10-forgewright.conf")
     finally:
         afficher("Suppression du clone d'essai...")
         try:
@@ -237,3 +409,6 @@ def tester_debian(params: Parametres, vbox: VirtualBox, dossier: Path, journal, 
             afficher(f"  suppression impossible : {exc}")
     journal.info("Test du modèle VirtualBox %s : %s", modele, "réussi" if not echecs else f"échecs : {echecs}")
     return echecs
+
+
+tester_debian = tester  # nom de l'étape 1, gardé pour la commande modele-debian
