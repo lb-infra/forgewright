@@ -124,6 +124,8 @@ class Chantier:
                    "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none"]
         if windows:
             options += ["--mouse", "usbtablet", "--usb-ohci", "on"]
+        if nvme:
+            options += ["--chipset", "ich9"]  # NVMe : bus PCI Express, sans quoi Windows ne voit pas le disque
         self.vbox.regler(self.nom, *options)
         self.vbox.creer_disque(self.disque, disque_mo)
         self.vbox.ajouter_controleur(self.nom, cache_hote=not windows)
