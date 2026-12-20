@@ -236,7 +236,7 @@ class VirtualBox:
         """Lance un programme dans la VM et renvoie (code de sortie, sortie)."""
         commande = [self.vboxmanage, "-q", "guestcontrol", nom, "run", "--exe", programme,
                     "--username", utilisateur, "--password", mot_de_passe, "--timeout", str(delai * 1000),
-                    "--wait-stdout", "--wait-stderr", "--", programme, *arguments]
+                    "--wait-stdout", "--wait-stderr", "--", *arguments]  # après « -- » : les arguments seuls
         return self._executer(commande, delai + 30)
 
     # --- Instantanés et clones ---------------------------------------------------------------------------------
