@@ -3,6 +3,17 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## En cours (2.2.0)
+
+### VirtualBox (premier fournisseur, en construction)
+
+- `forgewright virtualbox verifier` : VBoxManage, version, virtualisation matérielle, CD des Guest Additions.
+- `forgewright virtualbox modele-debian` : modèle Debian 13 construit dans VirtualBox (préconfiguration servie au
+  NAT de VirtualBox, Guest Additions compilées depuis le CD fourni), instantané de base pour les clones liés, puis
+  test sur un clone d'essai configuré par les propriétés invitées /ForgeWright/*.
+- Sans Extension Pack : clavier virtuel et captures d'écran par VBoxManage controlvm, commandes dans les VM par
+  VBoxManage guestcontrol.
+
 ## 2.1.0 - 20/12/2026
 
 Fin du changement de nom : les noms techniques inscrits dans les machines passent eux aussi de VForge à

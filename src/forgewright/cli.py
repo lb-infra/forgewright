@@ -30,6 +30,9 @@ app.add_typer(entrainement_app, name="entrainement")
 proxmox_app = typer.Typer(help="Piloter l'hôte Proxmox VE d'un lab par son API (jeton du coffre).",
                           no_args_is_help=True)
 app.add_typer(proxmox_app, name="proxmox")
+virtualbox_app = typer.Typer(help="Oracle VirtualBox : vérifier l'installation, construire et tester les modèles.",
+                             no_args_is_help=True)
+app.add_typer(virtualbox_app, name="virtualbox")
 
 
 def _contexte():
@@ -1712,3 +1715,86 @@ def entrainement_terminer(
 
 if __name__ == "__main__":
     app()
+
+
+# --- VirtualBox -----------------------------------------------------------------------------------------------
+
+def _virtualbox():
+    from forgewright.virtualbox import ErreurVirtualBox, VirtualBox
+
+    try:
+        return VirtualBox()
+    except ErreurVirtualBox as exc:
+        _erreur(exc)
+
+
+@virtualbox_app.command("verifier")
+def virtualbox_verifier() -> None:
+    """VBoxManage, version, virtualisation matérielle, CD des Guest Additions et VM ForgeWright enregistrées."""
+    from pathlib import Path as _Path
+
+    from forgewright import constructeur_virtualbox as cv
+    from forgewright.virtualbox import iso_guest_additions
+
+    vbox = _virtualbox()
+    params, _ = _contexte()
+    hote = vbox.infos_hote()
+    additions = iso_guest_additions(_Path(vbox.vboxmanage))
+    lignes = [
+        ("VBoxManage", vbox.vboxmanage, True),
+        ("Version", vbox.version(), True),
+        ("Virtualisation matérielle", hote.get("Processor supports HW virtualization", "?"),
+         hote.get("Processor supports HW virtualization") == "yes"),
+        ("Mémoire du PC", hote.get("Memory size", "?"), True),
+        ("CD des Guest Additions", str(additions) if additions else "introuvable", bool(additions)),
+    ]
+    for libelle, valeur, ok in lignes:
+        typer.secho(f"  [{' ok ' if ok else 'ÉCHEC'}] {libelle:<27} {valeur}",
+                    fg=typer.colors.GREEN if ok else typer.colors.RED)
+    nos_vm = [v for v in vbox.vms() if v.startswith(("forgewright-", "essai-"))]
+    typer.echo(f"  VM ForgeWright enregistrées : {', '.join(nos_vm) or 'aucune'}")
+    version = cv.version_courante(params, "debian13")
+    typer.echo(f"  Modèle debian13 : {version.name if version else 'pas encore construit'}")
+
+
+@virtualbox_app.command("modele-debian")
+def virtualbox_modele_debian(
+    sans_test: bool = typer.Option(False, "--sans-test", help="Ne pas tester le modèle sur un clone d'essai"),
+    tester_seulement: bool = typer.Option(False, "--tester-seulement", help="Tester la dernière version, sans construire"),
+) -> None:
+    """Construit puis teste le modèle Debian 13 pour VirtualBox (environ 15 min)."""
+    from forgewright import constructeur_virtualbox as cv
+    from forgewright import enchainement
+    from forgewright.coffre import Coffre, ErreurCoffre
+    from forgewright.constructeur import ErreurConstruction
+    from forgewright.modeles import CATALOGUE, cle_publique_ssh, iso_ou_telechargement, verifier
+    from forgewright.coffre import generer_mot_de_passe
+    from forgewright.virtualbox import ErreurVirtualBox
+
+    params, journal = _contexte()
+    vbox = _virtualbox()
+    modele = CATALOGUE["debian13"]
+    try:
+        with enchainement.sans_veille():
+            if tester_seulement:
+                dossier = cv.version_courante(params, "debian13")
+                if not dossier:
+                    _erreur("Aucun modèle debian13 VirtualBox : forgewright virtualbox modele-debian")
+            else:
+                maitre = _maitre()
+                enchainement.verifier_maitre(params, maitre)
+                iso = iso_ou_telechargement(params, modele, typer.echo)
+                typer.echo(f"ISO : {iso.name} - vérification de l'empreinte...")
+                empreinte = verifier(params, modele, iso)
+                cle = cle_publique_ssh(params, Coffre(params.coffre), maitre)
+                dossier = cv.construire_debian(params, vbox, iso, empreinte, cle, generer_mot_de_passe(24),
+                                               journal, afficher=typer.echo)
+            if sans_test:
+                return
+            typer.echo(f"Test du modèle {dossier.name}")
+            echecs = cv.tester_debian(params, vbox, dossier, journal, afficher=typer.echo)
+    except (ErreurConstruction, ErreurVirtualBox, ErreurCoffre) as exc:
+        _erreur(exc)
+    if echecs:
+        _erreur(f"Modèle construit mais {len(echecs)} contrôle(s) en échec : {', '.join(echecs)}")
+    typer.secho("Modèle debian13 VirtualBox prêt et testé.", fg=typer.colors.GREEN)

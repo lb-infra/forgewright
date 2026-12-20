@@ -10,6 +10,28 @@ apt-get -y full-upgrade
 apt-get -y autoremove --purge
 apt-get clean
 
+if [ "${FORGEWRIGHT_HYPERVISEUR:-vmware}" = "virtualbox" ]; then
+    echo "==> Guest Additions de VirtualBox (configuration des clones, commandes ForgeWright)"
+    # Pas de paquet Debian : on compile les modules depuis le CD livré avec VirtualBox.
+    apt-get -y install build-essential dkms bzip2 linux-headers-amd64 "linux-headers-$(uname -r)" || \
+        apt-get -y install build-essential dkms bzip2 linux-headers-amd64
+    mkdir -p /mnt/additions
+    for lecteur in /dev/sr0 /dev/sr1 /dev/sr2; do
+        if mount -o ro "$lecteur" /mnt/additions 2>/dev/null; then
+            [ -f /mnt/additions/VBoxLinuxAdditions.run ] && break
+            umount /mnt/additions
+        fi
+    done
+    [ -f /mnt/additions/VBoxLinuxAdditions.run ] || { echo "CD des Guest Additions introuvable"; exit 1; }
+    # Code de sortie 2 : composants graphiques absents, normal sur un serveur sans interface.
+    sh /mnt/additions/VBoxLinuxAdditions.run --nox11 || [ $? -eq 2 ]
+    umount /mnt/additions
+    # Modules aussi pour un noyau installé par la mise à jour mais pas encore démarré.
+    /sbin/rcvboxadd quicksetup all || true
+    apt-get clean
+    VBoxControl --nologo --version
+fi
+
 echo "==> Clavier français (AZERTY) sur la console"
 # Le choix de l'installateur (xkb-keymap fr) ne s'applique qu'à l'interface graphique : sans
 # console-setup, la console VMware reste en QWERTY et les commandes sont pénibles à taper.
@@ -47,14 +69,23 @@ EOF
 systemctl enable forgewright-cles-ssh.service
 
 echo "==> Configuration du clone au premier démarrage (nom, adresse, mot de passe)"
-# ForgeWright transmet la configuration par les variables guestinfo des VMware Tools :
-# elle n'a pas besoin du réseau, donc elle marche aussi dans une zone isolée.
+# ForgeWright transmet la configuration par les variables guestinfo des VMware Tools, ou sous VirtualBox par les
+# propriétés invitées /ForgeWright/* des Guest Additions : elle n'a pas besoin du réseau, donc elle marche aussi dans
+# une zone isolée.
 mkdir -p /var/lib/forgewright
 cat > /usr/local/sbin/forgewright-premier-demarrage <<'EOF'
 #!/bin/sh
 set -u
 journal=/var/log/forgewright-premier-demarrage.log
-lire() { vmware-rpctool "info-get guestinfo.forgewright.$1" 2>/dev/null || true; }
+if [ "$(systemd-detect-virt 2>/dev/null)" = "oracle" ]; then
+    modprobe vboxguest 2>/dev/null || true  # le service tourne tôt, avant le chargement automatique des modules
+    lire() { VBoxControl --nologo guestproperty get "/ForgeWright/$1" 2>/dev/null | sed -n 's/^Value: //p'; }
+    ecrire() { if [ -n "$2" ]; then VBoxControl --nologo guestproperty set "/ForgeWright/$1" "$2"; \
+               else VBoxControl --nologo guestproperty delete "/ForgeWright/$1"; fi >/dev/null 2>&1 || true; }
+else
+    lire() { vmware-rpctool "info-get guestinfo.forgewright.$1" 2>/dev/null || true; }
+    ecrire() { vmware-rpctool "info-set guestinfo.forgewright.$1 $2" >/dev/null 2>&1 || true; }
+fi
 noter() { echo "$(date -Is) $*" >> "$journal"; }
 noter "premier démarrage"
 nom=$(lire nom)
@@ -87,11 +118,11 @@ mdp=$(lire mdp)
 if [ -n "$mdp" ]; then
     # Pour la console uniquement : SSH reste réservé à la clé.
     echo "forgewright:$mdp" | chpasswd
-    vmware-rpctool "info-set guestinfo.forgewright.mdp " >/dev/null 2>&1 || true
+    ecrire mdp ""
     noter "mot de passe du compte forgewright défini"
 fi
 touch /var/lib/forgewright/premier-demarrage.fait
-vmware-rpctool "info-set guestinfo.forgewright.etat pret" >/dev/null 2>&1 || true
+ecrire etat pret
 noter "terminé"
 EOF
 chmod 755 /usr/local/sbin/forgewright-premier-demarrage
