@@ -106,7 +106,10 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
         dossier = vbox.creer_vm(nom, "Debian12_64", parent)
         vbox.regler(nom, "--memory", "2048", "--cpus", "2", "--firmware", "efi", "--rtc-use-utc", "on",
                     "--graphicscontroller", "vmsvga", "--vram", "16", "--audio-enabled", "off",
-                    "--nic1", "nat", "--nic-type1", "virtio", "--nat-pf1", f"ssh,tcp,127.0.0.1,{port_ssh},,22",
+                    # localhostreachable : depuis VirtualBox 7, la VM ne joint plus le PC (10.0.2.2 -> 127.0.0.1)
+                    # sans cette option ; il lui faut la préconfiguration servie par le PC.
+                    "--nic1", "nat", "--nic-type1", "virtio", "--nat-localhostreachable1", "on",
+                    "--nat-pf1", f"ssh,tcp,127.0.0.1,{port_ssh},,22",
                     "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none")
         disque = dossier / "disk.vdi"
         vbox.creer_disque(disque, 20480)
@@ -152,7 +155,7 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
         suivre("==> Retrait des CD et de la redirection SSH, compactage du disque")
         vbox.attacher_dvd(nom, None, port=1)
         vbox.attacher_dvd(nom, None, port=2)
-        vbox.regler(nom, "--nat-pf1", "delete", "ssh")
+        vbox.regler(nom, "--nat-pf1", "delete", "ssh", "--nat-localhostreachable1", "off")
         vbox.compacter(disque)
         vbox.assurer_instantane_base(nom)
     except BaseException as exc:
