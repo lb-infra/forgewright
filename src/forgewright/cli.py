@@ -1757,7 +1757,11 @@ def virtualbox_verifier() -> None:
     typer.echo(f"  Modèle debian13 : {version.name if version else 'pas encore construit'}")
 
 
-MODELES_VIRTUALBOX = ("debian13", "winserver2025-core", "winserver2025-gui", "win11")
+MODELES_VIRTUALBOX = ("debian13", "winserver2025-core", "winserver2025-gui")
+# Windows 11 sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque invisible
+# pour l'installation sur NVMe et LSI Logic SAS. Mis de côté : les postes Windows 11 restent sur VMware et Proxmox.
+MODELES_VIRTUALBOX_EN_ATTENTE = {"win11": "Windows 11 n'est pas encore pris en charge sous VirtualBox "
+                                          "(installation bloquée par le disque virtuel) : utiliser VMware ou Proxmox."}
 
 
 @virtualbox_app.command("modele")
@@ -1775,6 +1779,10 @@ def virtualbox_modele(
                                      verifier)
     from forgewright.virtualbox import ErreurVirtualBox
 
+    for nom in noms:
+        if nom in MODELES_VIRTUALBOX_EN_ATTENTE:
+            typer.secho(MODELES_VIRTUALBOX_EN_ATTENTE[nom], fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
     inconnus = [n for n in noms if n not in MODELES_VIRTUALBOX]
     if inconnus:
         _erreur(f"Modèle(s) inconnu(s) pour VirtualBox : {', '.join(inconnus)} "
