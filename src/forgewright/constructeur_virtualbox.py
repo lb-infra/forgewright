@@ -345,7 +345,7 @@ def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, 
     journal.info("Modèle VirtualBox %s : construction de la version %s depuis %s", modele.nom, chantier.version,
                  iso.name)
     try:
-        chantier.creer(4096, 61440, "82540EM", windows=True, controleur="sas" if client_poste else "sata")
+        chantier.creer(4096, 61440, "82540EM", windows=True, controleur="sata")
         config = creer_iso(chantier.dossier / "config.iso", {
             "autounattend.xml": reponses.encode("utf-8"),
             "forgewright-ssh.ps1": (gabarits / "scripts" / "forgewright-ssh.ps1").read_bytes(),

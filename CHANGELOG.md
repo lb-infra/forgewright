@@ -12,12 +12,17 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
   NAT de VirtualBox, Guest Additions compilées depuis le CD fourni), instantané de base pour les clones liés, puis
   test sur un clone d'essai configuré par les propriétés invitées /ForgeWright/*.
 - `forgewright virtualbox modele <noms>` : construit et teste d'affilée les modèles VirtualBox, Debian 13 et Windows
-  (Server 2025 Core et GUI, Windows 11) : mêmes réponses automatiques que sous VMware, Guest Additions installées
+  (Server 2025 Core et GUI) : mêmes réponses automatiques que sous VMware, Guest Additions installées
   après l'installation (certificats d'Oracle approuvés), clones configurés par les propriétés invitées.
 - Disque des modèles en SATA (le contrôleur NVMe de VirtualBox pouvait se figer au redémarrage) ; disque de la
   préconfiguration Debian passé en variable (/dev/sda sous VirtualBox, /dev/nvme0n1 sous VMware).
 - Sans Extension Pack : clavier virtuel et captures d'écran par VBoxManage controlvm, commandes dans les VM par
   VBoxManage guestcontrol.
+- Windows : VBoxControl lu dans System32 (Guest Additions 7.x), vérification des propriétés invitées dès la
+  construction, 4 processeurs virtuels ; surveillance de l'installation (arrêt immédiat si le disque virtuel
+  se fige ou n'est jamais écrit, avec capture d'écran).
+- Windows 11 mis de côté sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque
+  invisible pour l'installation sur NVMe (même avec ICH9) et LSI Logic SAS. Postes Windows 11 : VMware ou Proxmox.
 
 ## 2.1.0 - 20/12/2026
 
