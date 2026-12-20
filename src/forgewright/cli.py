@@ -1757,7 +1757,7 @@ def virtualbox_verifier() -> None:
     typer.echo(f"  Modèle debian13 : {version.name if version else 'pas encore construit'}")
 
 
-MODELES_VIRTUALBOX = ("debian13", "winserver2025-core", "winserver2025-gui")
+from forgewright.constructeur_virtualbox import MODELES_PRIS_EN_CHARGE as MODELES_VIRTUALBOX  # noqa: E402
 # Windows 11 sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque invisible
 # pour l'installation sur NVMe et LSI Logic SAS. Mis de côté : les postes Windows 11 restent sur VMware et Proxmox.
 MODELES_VIRTUALBOX_EN_ATTENTE = {"win11": "Windows 11 n'est pas encore pris en charge sous VirtualBox "
@@ -1840,3 +1840,134 @@ def virtualbox_modele_debian(
 ) -> None:
     """Ancienne forme de « virtualbox modele debian13 »."""
     virtualbox_modele(["debian13"], sans_test=sans_test, tester_seulement=tester_seulement)
+
+
+# --- Labs sous VirtualBox -------------------------------------------------------------------------------------------
+
+def _plan_virtualbox(fichier: Path, params):
+    from forgewright import constructeur_virtualbox as cv
+    from forgewright import plan as plans
+
+    topo, erreurs = charger(fichier)
+    if erreurs:
+        typer.secho(f"{len(erreurs)} erreur(s) dans {fichier.name} :", fg=typer.colors.RED, bold=True)
+        for erreur in erreurs:
+            typer.echo(f"  - {erreur}")
+        raise typer.Exit(code=1)
+    construits = {m for m in cv.MODELES_PRIS_EN_CHARGE if cv.version_courante(params, m)}
+    return topo, plans.planifier(topo, construits)
+
+
+@virtualbox_app.command("deployer")
+def virtualbox_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True,
+                                                       help="Fichier de topologie YAML")) -> None:
+    """Déploie un lab sous VirtualBox : clones liés des modèles, un réseau interne par zone, puis contrôle."""
+    from forgewright import lab as labs
+    from forgewright import virtualbox_lab as vl
+    from forgewright.constructeur import ErreurConstruction
+    from forgewright.virtualbox import ErreurVirtualBox
+
+    params, journal = _contexte()
+    topo, plan = _plan_virtualbox(fichier, params)
+    messages = vl.refus(plan)
+    if messages:
+        _erreur(labs.ErreurLab("Lab pas encore déployable sous VirtualBox :\n  - " + "\n  - ".join(messages)))
+    maitre = _maitre()
+    typer.secho(f"Déploiement du lab {plan.lab} (VirtualBox)", bold=True)
+    suivre = _suivi(params, f"deploiement-virtualbox-{plan.lab}")
+    debut = horloge.secondes()
+    try:
+        vl.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
+        suivre("Contrôle du réseau (pings depuis chaque machine) :")
+        resultats = vl.verifier(params, plan.lab, maitre, afficher=suivre)
+        mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
+    except (labs.ErreurLab, ErreurVirtualBox, ErreurConstruction, ErreurCoffre) as exc:
+        suivre(f"ÉCHEC : {exc}")
+        _erreur(exc)
+    echecs = [r for r in resultats if not r["ok"]]
+    suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min, contrôle réseau : "
+           f"{len(resultats) - len(echecs)}/{len(resultats)}.")
+    if topo.mode == "examen":
+        typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
+    else:
+        typer.echo(f"Mot de passe des comptes administrateur : forgewright coffre lire {labs.secret_admin(plan.lab)}")
+    if echecs:
+        raise typer.Exit(code=1)
+
+
+@virtualbox_app.command("etat")
+def virtualbox_etat(lab: str = typer.Argument("", help="Nom du lab (vide : liste des labs VirtualBox)")) -> None:
+    """Machines d'un lab VirtualBox et leur état, ou la liste des labs déployés sous VirtualBox."""
+    from forgewright import virtualbox_lab as vl
+
+    params, _ = _contexte()
+    if not lab:
+        noms = vl.labs_deployes(params)
+        typer.echo("Labs VirtualBox : " + (", ".join(noms) if noms else "aucun"))
+        return
+    lignes = vl.etat_lab(params, lab)
+    if not lignes:
+        typer.echo(f"Aucune machine déployée sous VirtualBox pour le lab {lab}.")
+        return
+    typer.echo(f"{'Machine':<14}{'Modèle':<22}{'Adresse':<18}État")
+    for l in lignes:
+        etat = "absente" if not l["existe"] else ("allumée" if l["allumee"] else "éteinte")
+        if l["existe"] and l["allumee"] and not l["pret"]:
+            etat += ", premier démarrage non terminé"
+        typer.echo(f"{l['nom']:<14}{l['modele']:<22}{l['adresse']:<18}{etat}")
+
+
+@virtualbox_app.command("controler")
+def virtualbox_controler(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+    """Contrôle le réseau d'un lab VirtualBox : pings depuis chaque machine vers les autres."""
+    from forgewright import virtualbox_lab as vl
+
+    params, _ = _contexte()
+    resultats = vl.verifier(params, lab, _maitre(), afficher=typer.echo)
+    echecs = [r for r in resultats if not r["ok"]]
+    typer.secho(f"{len(resultats) - len(echecs)}/{len(resultats)} contrôles conformes.",
+                fg=typer.colors.RED if echecs else typer.colors.GREEN)
+    if echecs:
+        raise typer.Exit(code=1)
+
+
+@virtualbox_app.command("arreter")
+def virtualbox_arreter(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+    """Arrête proprement les machines d'un lab VirtualBox."""
+    from forgewright import virtualbox_lab as vl
+
+    params, _ = _contexte()
+    typer.echo(f"{vl.arreter(params, lab, afficher=typer.echo)} machine(s) arrêtée(s).")
+
+
+@virtualbox_app.command("demarrer")
+def virtualbox_demarrer(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+    """Rallume les machines d'un lab VirtualBox."""
+    from forgewright import virtualbox_lab as vl
+    from forgewright.constructeur import ErreurConstruction
+
+    params, _ = _contexte()
+    try:
+        typer.echo(f"{vl.demarrer(params, lab, afficher=typer.echo)} machine(s) démarrée(s).")
+    except ErreurConstruction as exc:
+        _erreur(exc)
+
+
+@virtualbox_app.command("detruire")
+def virtualbox_detruire(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+) -> None:
+    """Supprime toutes les machines d'un lab VirtualBox (les modèles ne sont pas touchés)."""
+    from forgewright import virtualbox_lab as vl
+
+    params, journal = _contexte()
+    machines = vl.lire_etat(params, lab)["machines"]
+    if not machines and not vl.dossier_lab(params, lab).exists():
+        typer.echo(f"Aucun lab VirtualBox {lab} à détruire.")
+        return
+    if not oui:
+        typer.echo(f"Machines supprimées définitivement : {', '.join(machines) or 'aucune'}")
+        typer.confirm(f"Détruire le lab VirtualBox {lab} ?", abort=True)
+    nombre = vl.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
+    typer.secho(f"Lab VirtualBox {lab} détruit ({nombre} machine(s)).", fg=typer.colors.GREEN)

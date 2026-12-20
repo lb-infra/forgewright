@@ -1,0 +1,295 @@
+"""Labs sous VirtualBox (étape 3) : clones liés des modèles VirtualBox, un réseau interne par zone.
+
+Même fichier de topologie et même plan que sous VMware. Chaque zone devient un réseau interne VirtualBox
+(« intnet », isolé de l'hôte et des autres zones) nommé forgewright-<lab>-<zone> ; chaque machine est un clone
+lié de la dernière version de son modèle, configurée au premier démarrage par les propriétés invitées
+/ForgeWright/* (nom, adresse, passerelle, DNS, mot de passe), lues dans la VM par les Guest Additions.
+
+Pas encore pris en charge sous VirtualBox : pare-feu OPNsense (modèle à venir), Windows 11, rôles et services
+(annuaire, GLPI, web...). Le pare-feu du plan est laissé de côté (zones isolées, sans Internet) ; les autres
+machines non prises en charge sont refusées avant toute création.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from datetime import datetime
+from logging import Logger
+from pathlib import Path
+
+from forgewright import horloge
+from forgewright.config import Parametres
+from forgewright.constructeur_virtualbox import (MODELES_PRIS_EN_CHARGE, dossier_modeles, version_courante,
+                                                 verifier_vmware_arrete)
+from forgewright.lab import DELAI_PRET, ErreurLab, adresse_mac, guestinfo_vm, mot_de_passe_lab
+from forgewright.plan import Plan, VMPlanifiee
+from forgewright.virtualbox import ErreurVirtualBox, VirtualBox
+
+CARTE_RESEAU = {"windows": "82540EM", "linux": "virtio"}
+DELAI_ARRET = 180
+
+
+def racine_labs(params: Parametres) -> Path:
+    return dossier_modeles(params).parent / "labs"
+
+
+def dossier_lab(params: Parametres, lab: str) -> Path:
+    return racine_labs(params) / lab
+
+
+def lire_etat(params: Parametres, lab: str) -> dict:
+    chemin = dossier_lab(params, lab) / "etat.json"
+    if not chemin.exists():
+        return {"lab": lab, "hyperviseur": "virtualbox", "machines": {}}
+    return json.loads(chemin.read_text(encoding="utf-8"))
+
+
+def ecrire_etat(params: Parametres, etat: dict) -> None:
+    chemin = dossier_lab(params, etat["lab"]) / "etat.json"
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text(json.dumps(etat, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def labs_deployes(params: Parametres) -> list[str]:
+    racine = racine_labs(params)
+    return sorted(p.name for p in racine.iterdir() if (p / "etat.json").exists()) if racine.is_dir() else []
+
+
+def nom_vm(lab: str, machine: str) -> str:
+    return f"{lab}-{machine}"
+
+
+def mac_virtualbox(lab: str, machine: str, numero: int) -> str:
+    """Même MAC fixe que sous VMware, au format de VBoxManage (12 chiffres hexadécimaux, sans séparateur)."""
+    return adresse_mac(lab, machine, numero).replace(":", "").upper()
+
+
+def systeme(modele: str) -> str:
+    return "linux" if modele == "debian13" else "windows"
+
+
+def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
+    """Mémoire, processeurs et une carte par réseau du plan (réseau interne de la zone ou NAT)."""
+    options = ["--memory", str(vm.memoire), "--cpus", str(vm.processeurs), "--groups", f"/ForgeWright/{lab}"]
+    for numero, carte in enumerate(vm.cartes, start=1):
+        options += [f"--nic-type{numero}", CARTE_RESEAU[systeme(vm.modele)],
+                    f"--macaddress{numero}", mac_virtualbox(lab, vm.nom, numero - 1)]
+        if carte.reseau == "nat":
+            options += [f"--nic{numero}", "nat"]
+        else:
+            options += [f"--nic{numero}", "intnet", f"--intnet{numero}", carte.reseau]  # forgewright-<lab>-<zone>
+    return options
+
+
+def proprietes(vm: VMPlanifiee, mot_de_passe: str, plan: Plan) -> dict[str, str]:
+    """Les mêmes valeurs que les variables guestinfo de VMware, en propriétés invitées /ForgeWright/<clé>."""
+    return {cle.removeprefix("forgewright."): valeur
+            for cle, valeur in guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan).items()}
+
+
+def machines(plan: Plan) -> list[VMPlanifiee]:
+    """Machines déployées sous VirtualBox : toutes sauf le pare-feu (modèle OPNsense pas encore disponible)."""
+    return [vm for vm in plan.vms if vm.modele != "opnsense"]
+
+
+def refus(plan: Plan) -> list[str]:
+    """Ce que VirtualBox ne sait pas encore déployer : refusé avant de créer quoi que ce soit."""
+    messages = []
+    for vm in machines(plan):
+        if vm.modele not in MODELES_PRIS_EN_CHARGE:
+            messages.append(f"{vm.nom} : modèle {vm.modele} pas encore pris en charge sous VirtualBox")
+        elif vm.roles or vm.services or vm.domaine:
+            messages.append(f"{vm.nom} : rôles et services pas encore appliqués sous VirtualBox")
+    return messages
+
+
+def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, maitre: str, examen: bool,
+             vbox: VirtualBox | None = None, afficher=print) -> dict:
+    messages = refus(plan)
+    if messages:
+        raise ErreurLab("Lab pas encore déployable sous VirtualBox :\n  - " + "\n  - ".join(messages))
+    verifier_vmware_arrete()
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, plan.lab)
+    etat.update({"lab": plan.lab, "hyperviseur": "virtualbox", "fichier": str(fichier.resolve()),
+                 "profil": plan.profil, "segments": plan.segments})
+    mot_de_passe = mot_de_passe_lab(params, maitre, plan.lab, examen)
+    existantes = set(vbox.vms())
+    en_marche = set(vbox.en_marche())
+    a_demarrer = []
+    if any(vm.modele == "opnsense" for vm in plan.vms):
+        afficher("  ! pare-feu pas encore disponible sous VirtualBox : zones isolées les unes des autres, sans Internet")
+    for vm in machines(plan):
+        nom = nom_vm(plan.lab, vm.nom)
+        if vm.nom in etat["machines"] and nom in existantes:
+            if nom in en_marche:
+                afficher(f"  = {vm.nom} : déjà déployée")
+            else:
+                vbox.demarrer(nom)
+                afficher(f"  = {vm.nom} : déjà déployée, rallumée")
+            continue
+        version = version_courante(params, vm.modele)
+        if version is None:
+            raise ErreurLab(f"Modèle VirtualBox {vm.modele} pas encore construit : "
+                            f"forgewright virtualbox modele {vm.modele}")
+        modele = version.name  # dossier de la version = nom de la VM modèle (forgewright-<modèle>-<version>)
+        if nom in existantes:  # reste d'un déploiement interrompu
+            vbox.supprimer(nom)
+        debut = horloge.secondes()
+        vbox.assurer_instantane_base(modele)
+        vbox.cloner(modele, nom, dossier_lab(params, plan.lab))
+        vbox.regler(nom, *options_vm(vm, plan.lab))
+        vbox.definir_proprietes(nom, proprietes(vm, mot_de_passe, plan))
+        etat["machines"][vm.nom] = {
+            "vm": nom, "modele": vm.modele, "version": version.name, "systeme": systeme(vm.modele),
+            "utilisateur": json.loads((version / "modele.json").read_text(encoding="utf-8")).get(
+                "utilisateur", "forgewright" if systeme(vm.modele) == "linux" else "Administrateur"),
+            "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau,
+            "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": False}
+        ecrire_etat(params, etat)
+        journal.info("Lab VirtualBox %s : %s créée depuis %s", plan.lab, vm.nom, version.name)
+        afficher(f"  + {vm.nom} : clone de {vm.modele} {version.name} ({horloge.secondes() - debut:.1f} s)")
+        a_demarrer.append(vm.nom)
+
+    for machine in a_demarrer:
+        vbox.demarrer(etat["machines"][machine]["vm"])
+        afficher(f"  > {machine} : démarrée")
+    attendre_prets(vbox, etat, a_demarrer, afficher)
+    from forgewright.modifications import resume_plan
+    etat["plan"] = resume_plan(plan)
+    ecrire_etat(params, etat)
+    return etat
+
+
+def attendre_prets(vbox: VirtualBox, etat: dict, noms: list[str], afficher=print, delai: int = DELAI_PRET) -> None:
+    """Attend que chaque machine signale la fin de son premier démarrage (propriété /ForgeWright/etat)."""
+    if not noms:
+        return
+    afficher("Premier démarrage des machines (Windows : quelques minutes) :")
+    restantes = set(noms)
+    debut = horloge.secondes()
+    prochain = debut + 60
+    while restantes:
+        for nom in sorted(restantes):
+            signal = vbox.lire_propriete(etat["machines"][nom]["vm"], "etat")
+            if signal.startswith("erreur"):
+                raise ErreurLab(f"{nom} signale une erreur au premier démarrage : {signal[6:].strip(' :')}")
+            if signal == "pret":
+                etat["machines"][nom]["pret"] = True
+                restantes.discard(nom)
+                afficher(f"  ok {nom} prête ({horloge.secondes() - debut:.0f} s)")
+        if not restantes:
+            break
+        if horloge.secondes() - debut > delai:
+            raise ErreurLab(f"Machines pas prêtes après {delai // 60} min : {', '.join(sorted(restantes))}")
+        if horloge.secondes() >= prochain:
+            afficher(f"  ... en attente : {', '.join(sorted(restantes))} ({horloge.secondes() - debut:.0f} s)")
+            prochain += 60
+        time.sleep(10)
+
+
+def utilisateur(machine: dict) -> str:
+    return machine.get("utilisateur") or ("forgewright" if machine.get("systeme") == "linux" else "Administrateur")
+
+
+def ping(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str) -> bool:
+    if machine.get("systeme") == "linux":
+        programme, arguments = "/usr/bin/ping", ("-c", "2", "-W", "2", cible)
+    else:
+        programme, arguments = r"C:\Windows\System32\PING.EXE", ("-n", "2", "-w", "2000", cible)
+    try:
+        code, _ = vbox.executer(machine["vm"], utilisateur(machine), mot_de_passe, programme, *arguments, delai=60)
+    except ErreurVirtualBox:
+        return False
+    return code == 0
+
+
+def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None = None,
+             afficher=print) -> list[dict]:
+    """Pings depuis chaque machine vers les autres : même zone joignable, autre zone isolée (pas de pare-feu)."""
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    mot_de_passe = mot_de_passe_lab(params, maitre, lab, examen=False)
+    resultats = []
+    machines = etat["machines"]
+    for source, depuis in machines.items():
+        for cible, vers in machines.items():
+            if cible == source or vers["adresse"] in ("dhcp", "-"):
+                continue
+            attendu = depuis["segment"] == vers["segment"]
+            obtenu = ping(vbox, depuis, mot_de_passe, vers["adresse"].split("/")[0])
+            ligne = {"source": source, "cible": cible, "attendu": attendu, "obtenu": obtenu, "ok": attendu == obtenu}
+            resultats.append(ligne)
+            afficher(f"  [{' ok ' if ligne['ok'] else 'ÉCHEC'}] {source} -> {cible} "
+                     f"({vers['adresse']}) : {'joignable' if obtenu else 'injoignable'}"
+                     f"{'' if attendu else ' (zones différentes : isolées)'}")
+    return resultats
+
+
+def etat_lab(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> list[dict]:
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    if not etat["machines"]:
+        return []
+    existantes, en_marche = set(vbox.vms()), set(vbox.en_marche())
+    return [{"nom": nom, "modele": m["modele"], "adresse": m["adresse"], "existe": m["vm"] in existantes,
+             "allumee": m["vm"] in en_marche, "pret": m.get("pret", False)} for nom, m in etat["machines"].items()]
+
+
+def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, afficher=print) -> int:
+    """Arrêt propre (bouton d'alimentation ACPI), forcé après DELAI_ARRET secondes."""
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    en_marche = set(vbox.en_marche())
+    noms = [(nom, m["vm"]) for nom, m in etat["machines"].items() if m["vm"] in en_marche]
+    for _, vm in noms:
+        vbox.arreter(vm)
+    for nom, vm in noms:
+        vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True)
+        afficher(f"  - {nom} : arrêtée")
+    return len(noms)
+
+
+def demarrer(params: Parametres, lab: str, vbox: VirtualBox | None = None, afficher=print) -> int:
+    verifier_vmware_arrete()
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    en_marche = set(vbox.en_marche())
+    nombre = 0
+    for nom, m in etat["machines"].items():
+        if m["vm"] not in en_marche:
+            vbox.demarrer(m["vm"])
+            afficher(f"  > {nom} : démarrée")
+            nombre += 1
+    return nombre
+
+
+def detruire(params: Parametres, journal: Logger, lab: str, maitre: str | None = None,
+             vbox: VirtualBox | None = None, afficher=print) -> int:
+    from forgewright.coffre import Coffre, ErreurCoffre
+
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    nombre = 0
+    for nom, m in list(etat["machines"].items()):
+        vbox.supprimer(m["vm"])
+        nombre += 1
+        afficher(f"  - {nom} : supprimée")
+        del etat["machines"][nom]
+        ecrire_etat(params, etat)
+    dossier = dossier_lab(params, lab)
+    if dossier.exists():
+        shutil.rmtree(dossier)
+    # Mêmes secrets que le lab VMware du même nom : gardés si ce lab existe aussi sous VMware.
+    from forgewright import lab as labs_vmware
+    if maitre and not labs_vmware.lire_etat(params, lab)["machines"]:
+        coffre = Coffre(params.coffre)
+        for cle in [c for c in coffre.ouvrir(maitre) if c.startswith(f"labs/{lab}/")]:
+            try:
+                coffre.supprimer(maitre, cle)
+            except ErreurCoffre:
+                pass
+    journal.info("Lab VirtualBox %s détruit (%d machine(s))", lab, nombre)
+    return nombre
