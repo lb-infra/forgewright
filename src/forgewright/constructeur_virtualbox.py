@@ -126,7 +126,7 @@ class Chantier:
             options += ["--mouse", "usbtablet", "--usb-ohci", "on"]
         self.vbox.regler(self.nom, *options)
         self.vbox.creer_disque(self.disque, disque_mo)
-        self.vbox.ajouter_controleur(self.nom)
+        self.vbox.ajouter_controleur(self.nom, cache_hote=not windows)
         self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE, discard=not windows)
 
     def capturer(self, suffixe: str = "") -> None:

@@ -137,9 +137,11 @@ class VirtualBox:
     def creer_disque(self, chemin: Path, taille_mo: int) -> None:
         self.vbox("createmedium", "disk", "--filename", str(chemin), "--size", str(taille_mo), "--format", "VDI")
 
-    def ajouter_controleur(self, nom: str, controleur: str = "SATA", ports: int = 4) -> None:
+    def ajouter_controleur(self, nom: str, controleur: str = "SATA", ports: int = 4, cache_hote: bool = True) -> None:
+        # Sans cache de l'hôte pour Windows (réglage par défaut de VirtualBox, E/S asynchrones) : avec le cache,
+        # l'installation de Windows 11 se fige sur « AHCI#0: Port 0 reset » (disque sans réponse pour la VM).
         self.vbox("storagectl", nom, "--name", controleur, "--add", "sata", "--controller", "IntelAhci",
-                  "--portcount", str(ports), "--hostiocache", "on")
+                  "--portcount", str(ports), "--hostiocache", "on" if cache_hote else "off")
 
     def ajouter_controleur_nvme(self, nom: str, controleur: str = "NVMe") -> None:
         """Contrôleur NVMe (non utilisé pour les modèles : il peut se figer au redémarrage d'une VM)."""
