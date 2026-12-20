@@ -58,6 +58,10 @@ def port_local_libre() -> int:
         return s.getsockname()[1]
 
 
+# Modèles construits et déployables sous VirtualBox (Windows 11 mis de côté : voir cli.MODELES_VIRTUALBOX_EN_ATTENTE).
+MODELES_PRIS_EN_CHARGE = ("debian13", "winserver2025-core", "winserver2025-gui")
+
+
 def verifier_vmware_arrete() -> None:
     """VT-x ne sert qu'à un hyperviseur à la fois : VirtualBox refuse de démarrer si une VM VMware tourne."""
     try:

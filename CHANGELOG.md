@@ -21,6 +21,9 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - Windows : VBoxControl lu dans System32 (Guest Additions 7.x), vérification des propriétés invitées dès la
   construction, 4 processeurs virtuels ; surveillance de l'installation (arrêt immédiat si le disque virtuel
   se fige ou n'est jamais écrit, avec capture d'écran).
+- Labs sous VirtualBox : `forgewright virtualbox deployer <fichier>` (clones liés des modèles, un réseau interne
+  par zone, configuration par les propriétés invitées, contrôle par pings depuis chaque machine), `etat`,
+  `controler`, `arreter`, `demarrer`, `detruire`. Pare-feu, rôles et services pas encore pris en charge.
 - Windows 11 mis de côté sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque
   invisible pour l'installation sur NVMe (même avec ICH9) et LSI Logic SAS. Postes Windows 11 : VMware ou Proxmox.
 
