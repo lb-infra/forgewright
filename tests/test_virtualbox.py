@@ -58,10 +58,11 @@ def test_clavier_et_commandes_dans_la_vm():
     tape = "".join(a[3] for a in sim.appels if a[2:3] == ["keyboardputstring"])
     assert tape == "linux /install.amd/vmlinuz"
     assert ["controlvm", "vm", "keyboardputscancode", "1c", "9c"] in sim.appels
-    v.executer("vm", "forgewright", "secret", "/usr/bin/hostname", delai=60)
+    v.executer("vm", "forgewright", "secret", "/usr/bin/systemctl", "is-active", "vboxadd-service", delai=60)
     run = sim.appels[-1]
-    assert run[:5] == ["guestcontrol", "vm", "run", "--exe", "/usr/bin/hostname"]
-    assert run[run.index("--") + 1:] == ["/usr/bin/hostname"]
+    assert run[:5] == ["guestcontrol", "vm", "run", "--exe", "/usr/bin/systemctl"]
+    # VirtualBox 7.2 passe au programme ce qui suit « -- » comme arguments : ne pas y répéter le programme
+    assert run[run.index("--") + 1:] == ["is-active", "vboxadd-service"]
 
 
 def test_erreur_vboxmanage_remontee():
