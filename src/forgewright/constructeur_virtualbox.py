@@ -113,7 +113,7 @@ class Chantier:
         with self.fichier_journal.open("a", encoding="utf-8") as fichier:
             fichier.write(horodatee + "\n")
 
-    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool, nvme: bool = False) -> None:
+    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool, controleur: str = "sata") -> None:
         self.suivre("==> Création de la VM et du disque virtuel")
         self.vbox.creer_vm(self.nom, TYPES_OS[self.modele], self.parent)
         options = ["--memory", str(memoire), "--cpus", "4" if windows else "2", "--firmware", "efi",
@@ -124,14 +124,18 @@ class Chantier:
                    "--boot1", "disk", "--boot2", "dvd", "--boot3", "none", "--boot4", "none"]
         if windows:
             options += ["--mouse", "usbtablet", "--usb-ohci", "on"]
-        if nvme:
+        if controleur == "nvme":
             options += ["--chipset", "ich9"]  # NVMe : bus PCI Express, sans quoi Windows ne voit pas le disque
         self.vbox.regler(self.nom, *options)
         self.vbox.creer_disque(self.disque, disque_mo)
         self.vbox.ajouter_controleur(self.nom, cache_hote=not windows)
-        if nvme:
+        if controleur == "sas":
             # Windows 11 sur SATA (AHCI) se fige pendant l'installation (« AHCI#0: Port 0 reset », problème
-            # connu de VirtualBox avec Windows 11) : disque sur NVMe, lecteurs CD restés sur SATA.
+            # connu de VirtualBox avec Windows 11 ; sur NVMe l'installation ne voit pas le disque) :
+            # disque sur LSI Logic SAS, lecteurs CD restés sur SATA.
+            self.vbox.ajouter_controleur_sas(self.nom)
+            self.vbox.attacher_disque(self.nom, self.disque, port=0, controleur="SAS", discard=False)
+        elif controleur == "nvme":
             self.vbox.ajouter_controleur_nvme(self.nom)
             self.vbox.attacher_disque(self.nom, self.disque, port=0, controleur="NVMe", discard=False)
         else:
@@ -253,6 +257,35 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
 
 # --- Windows ------------------------------------------------------------------------------------------------------
 
+DISQUE_FIGE_APRES = 180      # s sans écriture du journal de la VM après « Port 0 reset »
+DISQUE_VIDE_APRES = 600      # s d'installation sans que le disque dépasse 100 Mo : Windows ne le voit pas
+
+
+def surveiller_installation(chantier: "Chantier", suivre):
+    """Enveloppe de suivre(), appelée à chaque essai SSH : arrête tout de suite une installation perdue
+    (disque virtuel figé, ou disque jamais écrit) au lieu d'attendre la fin du délai."""
+    debut = horloge.secondes()
+    journal_vm = chantier.dossier / "Logs" / "VBox.log"
+
+    def afficher(ligne: str) -> None:
+        suivre(ligne)
+        try:
+            if horloge.secondes() - debut > DISQUE_VIDE_APRES and chantier.disque.stat().st_size < 100 * 1024 * 1024:
+                chantier.capturer("-disque")
+                raise ErreurConstruction("Windows n'écrit rien sur le disque virtuel après "
+                                         f"{DISQUE_VIDE_APRES // 60} min : l'installation ne voit pas le disque.")
+            fin = journal_vm.read_bytes()[-600:].decode("utf-8", errors="replace").strip().splitlines()
+            silence = time.time() - journal_vm.stat().st_mtime
+        except OSError:
+            return
+        recent = " ".join(fin[-3:])
+        if ("Port 0 reset" in recent or "Cancelling all active requests" in recent) and silence > DISQUE_FIGE_APRES:
+            chantier.capturer("-disque")
+            raise ErreurConstruction(f"Disque virtuel figé depuis {silence / 60:.0f} min (« AHCI Port 0 reset » "
+                                     "dans le journal de la VM) : construction arrêtée.")
+    return afficher
+
+
 def attendre_windows_pret(port: int, admin: str, cle_privee: str, delai: int, afficher):
     """Comme constructeur.attendre_windows_pret, par la redirection SSH du NAT de VirtualBox."""
     limite = horloge.secondes() + delai
@@ -312,7 +345,7 @@ def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, 
     journal.info("Modèle VirtualBox %s : construction de la version %s depuis %s", modele.nom, chantier.version,
                  iso.name)
     try:
-        chantier.creer(4096, 61440, "82540EM", windows=True, nvme=client_poste)
+        chantier.creer(4096, 61440, "82540EM", windows=True, controleur="sas" if client_poste else "sata")
         config = creer_iso(chantier.dossier / "config.iso", {
             "autounattend.xml": reponses.encode("utf-8"),
             "forgewright-ssh.ps1": (gabarits / "scripts" / "forgewright-ssh.ps1").read_bytes(),
@@ -331,7 +364,8 @@ def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, 
         chantier.capturer("-demarrage")
         suivre("==> Installation de Windows (10 à 20 minutes)")
         try:
-            client = attendre_windows_pret(chantier.port_ssh, admin, cle_privee, 5400, suivre)
+            client = attendre_windows_pret(chantier.port_ssh, admin, cle_privee, 5400,
+                                            surveiller_installation(chantier, suivre))
         except Exception:
             chantier.capturer("-installation")
             raise

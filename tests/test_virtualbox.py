@@ -76,3 +76,29 @@ def test_instantane_de_base_cree_une_seule_fois():
     v.assurer_instantane_base("m")
     assert not any(a[:3] == ["snapshot", "m", "take"] for a in sim.appels)
     assert lire_machine('SnapshotName-1="x"')["SnapshotName-1"] == "x"
+
+
+def test_surveillance_installation_disque_fige(tmp_path, monkeypatch):
+    import os
+    import types
+
+    import pytest
+
+    from forgewright import constructeur_virtualbox as cv
+    from forgewright.constructeur import ErreurConstruction
+
+    (tmp_path / "Logs").mkdir()
+    journal = tmp_path / "Logs" / "VBox.log"
+    journal.write_text("00:26:24.904805 AHCI#0: Port 0 reset\n00:26:24.905961 VD#0: Cancelling all active requests\n")
+    disque = tmp_path / "disk.vdi"
+    disque.write_bytes(b"x" * 10)
+    captures = []
+    chantier = types.SimpleNamespace(dossier=tmp_path, disque=disque, capturer=captures.append)
+    lignes = []
+    afficher = cv.surveiller_installation(chantier, lignes.append)
+    afficher("SSH pas encore prêt")  # journal récent : rien à signaler
+    ancien = journal.stat().st_mtime - 600
+    os.utime(journal, (ancien, ancien))
+    with pytest.raises(ErreurConstruction, match="figé"):
+        afficher("SSH pas encore prêt")
+    assert captures == ["-disque"] and len(lignes) == 2
