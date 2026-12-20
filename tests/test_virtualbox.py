@@ -1,0 +1,77 @@
+"""Pilote VirtualBox : commandes VBoxManage produites et lecture de leurs réponses (VBoxManage simulé)."""
+from pathlib import Path
+
+import pytest
+
+from forgewright.virtualbox import INSTANTANE_BASE, ErreurVirtualBox, VirtualBox, lire_machine
+
+
+class Simulateur:
+    def __init__(self, reponses=None):
+        self.appels, self.reponses = [], reponses or {}
+
+    def __call__(self, commande, delai):
+        self.appels.append(commande[2:])  # sans le chemin de VBoxManage ni -q
+        for debut, reponse in self.reponses.items():
+            if " ".join(commande[2:]).startswith(debut):
+                return reponse
+        return 0, ""
+
+
+def vbox(reponses=None):
+    sim = Simulateur(reponses)
+    return VirtualBox(Path("VBoxManage.exe"), executer=sim), sim
+
+
+def test_vms_et_etat():
+    v, _ = vbox({"list vms": (0, '"forgewright-debian13-20261220-1800" {1234}\n"autre" {5678}'),
+                 "showvminfo essai": (0, 'name="essai"\nVMState="running"\nmemory=2048')})
+    assert v.vms() == ["forgewright-debian13-20261220-1800", "autre"]
+    assert v.etat("essai") == "running"
+
+
+def test_proprietes_invitees():
+    v, sim = vbox({"guestproperty get essai /ForgeWright/etat": (0, "Value: pret"),
+                   "guestproperty get essai /ForgeWright/mdp": (1, "No value set!")})
+    assert v.lire_propriete("essai", "etat") == "pret"
+    assert v.lire_propriete("essai", "mdp") == ""
+    v.definir_proprietes("essai", {"nom": "SRV-WEB", "ip": "10.5.10.10/24"})
+    assert ["guestproperty", "set", "essai", "/ForgeWright/nom", "SRV-WEB"] in sim.appels
+
+
+def test_clone_lie_depuis_l_instantane_de_base(tmp_path):
+    v, sim = vbox({"list vms": (0, "")})
+    v.cloner("forgewright-debian13-x", "essai-1", tmp_path)
+    assert ["clonevm", "forgewright-debian13-x", "--snapshot", INSTANTANE_BASE, "--options", "link",
+            "--name", "essai-1", "--basefolder", str(tmp_path), "--register"] in sim.appels
+
+
+def test_clone_refuse_si_le_nom_existe(tmp_path):
+    v, _ = vbox({"list vms": (0, '"essai-1" {1}')})
+    with pytest.raises(ErreurVirtualBox):
+        v.cloner("modele", "essai-1", tmp_path)
+
+
+def test_clavier_et_commandes_dans_la_vm():
+    v, sim = vbox()
+    v.jouer("vm", [("texte", "linux /install.amd/vmlinuz"), ("touche", "entree")])
+    tape = "".join(a[3] for a in sim.appels if a[2:3] == ["keyboardputstring"])
+    assert tape == "linux /install.amd/vmlinuz"
+    assert ["controlvm", "vm", "keyboardputscancode", "1c", "9c"] in sim.appels
+    v.executer("vm", "forgewright", "secret", "/usr/bin/hostname", delai=60)
+    run = sim.appels[-1]
+    assert run[:5] == ["guestcontrol", "vm", "run", "--exe", "/usr/bin/hostname"]
+    assert run[run.index("--") + 1:] == ["/usr/bin/hostname"]
+
+
+def test_erreur_vboxmanage_remontee():
+    v, _ = vbox({"startvm": (1, "VBoxManage: error: VT-x is being used by another hypervisor")})
+    with pytest.raises(ErreurVirtualBox, match="VT-x"):
+        v.demarrer("vm")
+
+
+def test_instantane_de_base_cree_une_seule_fois():
+    v, sim = vbox({"snapshot m list": (0, 'SnapshotName="forgewright-base"\nSnapshotUUID="1"')})
+    v.assurer_instantane_base("m")
+    assert not any(a[:3] == ["snapshot", "m", "take"] for a in sim.appels)
+    assert lire_machine('SnapshotName-1="x"')["SnapshotName-1"] == "x"

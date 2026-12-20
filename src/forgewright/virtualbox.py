@@ -1,0 +1,264 @@
+"""Pilote Oracle VirtualBox, par l'outil officiel VBoxManage (signé par Oracle).
+
+Mêmes principes que sous VMware : les VM d'un lab sont des clones liés d'un modèle (un instantané
+« forgewright-base » du modèle, dont chaque clone ne stocke que les différences). La VM reçoit sa
+configuration par des propriétés invitées (/ForgeWright/nom, /ForgeWright/ip...), l'équivalent des
+variables guestinfo de VMware, lues dans la VM par les Guest Additions (VBoxControl), sans réseau.
+
+L'Extension Pack de VirtualBox (licence distincte) n'est pas nécessaire : clavier virtuel et captures
+d'écran passent par VBoxManage controlvm, les commandes dans la VM par VBoxManage guestcontrol.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from forgewright import horloge
+
+INSTANTANE_BASE = "forgewright-base"
+PREFIXE_PROPRIETES = "/ForgeWright/"
+# Codes clavier (jeu 1) appui puis relâchement, pour les touches que keyboardputstring ne sait pas taper.
+CODES_TOUCHES = {"entree": ["1c", "9c"], "echap": ["01", "81"], "tab": ["0f", "8f"], "espace": ["39", "b9"],
+                 "bas": ["e0", "50", "e0", "d0"], "haut": ["e0", "48", "e0", "c8"],
+                 "gauche": ["e0", "4b", "e0", "cb"], "droite": ["e0", "4d", "e0", "cd"]}
+
+
+class ErreurVirtualBox(Exception):
+    """Erreur renvoyée par VBoxManage, ou délai dépassé."""
+
+
+def trouver_vboxmanage() -> Path | None:
+    """VBoxManage : dossier d'installation (variable posée par l'installateur Windows), sinon le PATH."""
+    candidats = []
+    if os.name == "nt":
+        dossier = os.environ.get("VBOX_MSI_INSTALL_PATH") or os.environ.get("VBOX_INSTALL_PATH")
+        if dossier:
+            candidats.append(Path(dossier) / "VBoxManage.exe")
+        candidats.append(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Oracle" / "VirtualBox"
+                         / "VBoxManage.exe")
+    for candidat in candidats:
+        if candidat.exists():
+            return candidat
+    trouve = shutil.which("VBoxManage") or shutil.which("vboxmanage")
+    return Path(trouve) if trouve else None
+
+
+def iso_guest_additions(vboxmanage: Path) -> Path | None:
+    """ISO des Guest Additions livré avec VirtualBox (Windows : à côté de VBoxManage ; Linux : additions/)."""
+    for candidat in (vboxmanage.parent / "VBoxGuestAdditions.iso",
+                     Path("/usr/lib/virtualbox/additions/VBoxGuestAdditions.iso"),
+                     Path("/usr/share/virtualbox/VBoxGuestAdditions.iso")):
+        if candidat.exists():
+            return candidat
+    return None
+
+
+def lire_machine(texte: str) -> dict[str, str]:
+    """Sortie de « showvminfo --machinereadable » : cle="valeur" par ligne."""
+    valeurs = {}
+    for ligne in texte.splitlines():
+        if "=" in ligne:
+            cle, valeur = ligne.split("=", 1)
+            valeurs[cle.strip().strip('"')] = valeur.strip().strip('"')
+    return valeurs
+
+
+class VirtualBox:
+    def __init__(self, vboxmanage: Path | None = None, executer=None) -> None:
+        chemin = vboxmanage or trouver_vboxmanage()
+        if not chemin:
+            raise ErreurVirtualBox("VBoxManage introuvable : VirtualBox est-il installé ? "
+                                   "(https://www.virtualbox.org/wiki/Downloads)")
+        self.vboxmanage = str(chemin)
+        self._executer = executer or self._lancer
+
+    # --- Appel de VBoxManage -------------------------------------------------------------------------
+
+    def _lancer(self, commande: list[str], delai: int) -> tuple[int, str]:
+        # Sortie dans un fichier et non un tube : startvm lance un processus qui hériterait du tube (voir vmware.py).
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sortie:
+            try:
+                resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, stdout=sortie,
+                                          stderr=subprocess.STDOUT, timeout=delai)
+            except subprocess.TimeoutExpired:
+                return -1, f"pas de réponse après {delai} s"
+            sortie.seek(0)
+            return resultat.returncode, sortie.read().strip()
+
+    def vbox(self, *arguments: str, delai: int = 120, accepter_echec: bool = False) -> str:
+        code, sortie = self._executer([self.vboxmanage, "-q", *arguments], delai)
+        if code != 0 and not accepter_echec:
+            raise ErreurVirtualBox(f"VBoxManage {arguments[0]} : {sortie[-400:] or 'échec'}")
+        return sortie
+
+    # --- Informations ----------------------------------------------------------------------------------
+
+    def version(self) -> str:
+        return self.vbox("--version").splitlines()[-1].strip()
+
+    def infos_hote(self) -> dict[str, str]:
+        valeurs = {}
+        for ligne in self.vbox("list", "hostinfo").splitlines():
+            if ":" in ligne:
+                cle, valeur = ligne.split(":", 1)
+                valeurs[cle.strip()] = valeur.strip()
+        return valeurs
+
+    def vms(self) -> list[str]:
+        """Noms des VM enregistrées."""
+        return [l.split('"')[1] for l in self.vbox("list", "vms").splitlines() if l.startswith('"')]
+
+    def en_marche(self) -> list[str]:
+        return [l.split('"')[1] for l in self.vbox("list", "runningvms").splitlines() if l.startswith('"')]
+
+    def machine(self, nom: str) -> dict[str, str]:
+        return lire_machine(self.vbox("showvminfo", nom, "--machinereadable"))
+
+    def etat(self, nom: str) -> str:
+        """running, poweroff, saved, paused, aborted..."""
+        return self.machine(nom).get("VMState", "")
+
+    # --- Création ----------------------------------------------------------------------------------------
+
+    def creer_vm(self, nom: str, type_os: str, dossier_parent: Path) -> Path:
+        """Crée et enregistre une VM ; renvoie son dossier (dossier_parent / nom)."""
+        dossier_parent.mkdir(parents=True, exist_ok=True)
+        self.vbox("createvm", "--name", nom, "--ostype", type_os, "--basefolder", str(dossier_parent), "--register")
+        return dossier_parent / nom
+
+    def regler(self, nom: str, *options: str) -> None:
+        self.vbox("modifyvm", nom, *options)
+
+    def creer_disque(self, chemin: Path, taille_mo: int) -> None:
+        self.vbox("createmedium", "disk", "--filename", str(chemin), "--size", str(taille_mo), "--format", "VDI")
+
+    def ajouter_controleur(self, nom: str, controleur: str = "SATA", ports: int = 4) -> None:
+        self.vbox("storagectl", nom, "--name", controleur, "--add", "sata", "--controller", "IntelAhci",
+                  "--portcount", str(ports), "--hostiocache", "on")
+
+    def ajouter_controleur_nvme(self, nom: str, controleur: str = "NVMe") -> None:
+        """Disque système en NVMe, comme sous VMware : les modèles y attendent /dev/nvme0n1."""
+        self.vbox("storagectl", nom, "--name", controleur, "--add", "pcie", "--controller", "NVMe",
+                  "--portcount", "1", "--hostiocache", "on")
+
+    def attacher_disque(self, nom: str, disque: Path, port: int = 0, controleur: str = "SATA") -> None:
+        # discard + nonrotational : la VM signale les blocs libérés (TRIM), le compactage les récupère.
+        self.vbox("storageattach", nom, "--storagectl", controleur, "--port", str(port), "--device", "0",
+                  "--type", "hdd", "--medium", str(disque), "--discard", "on", "--nonrotational", "on")
+
+    def attacher_dvd(self, nom: str, iso: Path | None, port: int, controleur: str = "SATA") -> None:
+        """Insère un ISO dans le lecteur du port indiqué ; iso=None retire le lecteur."""
+        self.vbox("storageattach", nom, "--storagectl", controleur, "--port", str(port), "--device", "0",
+                  "--type", "dvddrive", "--medium", str(iso) if iso else "none")
+
+    def compacter(self, disque: Path) -> None:
+        self.vbox("modifymedium", "disk", str(disque), "--compact", delai=3600)
+
+    # --- Marche et arrêt ---------------------------------------------------------------------------------
+
+    def demarrer(self, nom: str) -> None:
+        self.vbox("startvm", nom, "--type", "headless", delai=180)
+
+    def arreter(self, nom: str, force: bool = False) -> None:
+        if self.etat(nom) not in ("running", "paused", "stuck"):
+            return
+        self.vbox("controlvm", nom, "poweroff" if force else "acpipowerbutton", delai=120)
+
+    def attendre_arret(self, nom: str, delai: int, eteindre_ensuite: bool = False) -> None:
+        limite = horloge.secondes() + delai
+        while horloge.secondes() < limite:
+            if self.etat(nom) in ("poweroff", "aborted"):
+                return
+            time.sleep(5)
+        if eteindre_ensuite:
+            self.arreter(nom, force=True)
+            return
+        raise ErreurVirtualBox(f"{nom} ne s'est pas éteinte en {delai // 60} min")
+
+    # --- Clavier et écran (sans Extension Pack) ------------------------------------------------------------
+
+    def taper(self, nom: str, texte: str, morceau: int = 12) -> None:
+        """Tape du texte (clavier QWERTY, comme GRUB et l'installateur) par petits morceaux : envoyé d'un bloc,
+        un long texte peut perdre des caractères si la VM lit son clavier moins vite qu'on ne le remplit."""
+        for debut in range(0, len(texte), morceau):
+            self.vbox("controlvm", nom, "keyboardputstring", texte[debut:debut + morceau])
+            time.sleep(0.15)
+
+    def touche(self, nom: str, touche: str) -> None:
+        self.vbox("controlvm", nom, "keyboardputscancode", *CODES_TOUCHES[touche])
+
+    def jouer(self, nom: str, actions: list[tuple]) -> None:
+        """Même format que vnc.ClientVNC.jouer : ("texte", "..."), ("touche", "entree"), ("attente", 3)."""
+        for action, valeur in actions:
+            if action == "texte":
+                self.taper(nom, valeur)
+            elif action == "touche":
+                self.touche(nom, valeur)
+            elif action == "attente":
+                time.sleep(valeur)
+
+    def capturer(self, nom: str, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        self.vbox("controlvm", nom, "screenshotpng", str(destination))
+
+    # --- Propriétés invitées (configuration des clones) ------------------------------------------------------
+
+    def definir_proprietes(self, nom: str, valeurs: dict[str, str]) -> None:
+        for cle, valeur in valeurs.items():
+            self.vbox("guestproperty", "set", nom, PREFIXE_PROPRIETES + cle, valeur)
+
+    def lire_propriete(self, nom: str, cle: str) -> str:
+        """Valeur d'une propriété invitée, "" si elle n'existe pas."""
+        sortie = self.vbox("guestproperty", "get", nom, PREFIXE_PROPRIETES + cle, accepter_echec=True)
+        return sortie.split("Value:", 1)[1].strip() if sortie.startswith("Value:") else ""
+
+    def attendre_propriete(self, nom: str, cle: str, attendue: str, delai: int) -> None:
+        limite = horloge.secondes() + delai
+        while horloge.secondes() < limite:
+            if self.lire_propriete(nom, cle) == attendue:
+                return
+            if self.etat(nom) in ("poweroff", "aborted"):
+                raise ErreurVirtualBox(f"{nom} s'est arrêtée avant d'être prête")
+            time.sleep(5)
+        raise ErreurVirtualBox(f"{nom} : pas prête après {delai // 60} min (propriété {cle})")
+
+    # --- Commandes dans la VM (Guest Additions) --------------------------------------------------------------
+
+    def executer(self, nom: str, utilisateur: str, mot_de_passe: str, programme: str, *arguments: str,
+                 delai: int = 300) -> tuple[int, str]:
+        """Lance un programme dans la VM et renvoie (code de sortie, sortie)."""
+        commande = [self.vboxmanage, "-q", "guestcontrol", nom, "run", "--exe", programme,
+                    "--username", utilisateur, "--password", mot_de_passe, "--timeout", str(delai * 1000),
+                    "--wait-stdout", "--wait-stderr", "--", programme, *arguments]
+        return self._executer(commande, delai + 30)
+
+    # --- Instantanés et clones ---------------------------------------------------------------------------------
+
+    def instantanes(self, nom: str) -> list[str]:
+        sortie = self.vbox("snapshot", nom, "list", "--machinereadable", accepter_echec=True)
+        return [v for c, v in lire_machine(sortie).items() if c.startswith("SnapshotName")]
+
+    def assurer_instantane_base(self, nom: str) -> None:
+        if INSTANTANE_BASE not in self.instantanes(nom):
+            self.vbox("snapshot", nom, "take", INSTANTANE_BASE, delai=600)
+
+    def cloner(self, modele: str, nom: str, dossier_parent: Path) -> None:
+        """Clone lié depuis l'instantané de base du modèle, enregistré sous dossier_parent / nom."""
+        if nom in self.vms():
+            raise ErreurVirtualBox(f"Une VM VirtualBox porte déjà ce nom : {nom}")
+        dossier_parent.mkdir(parents=True, exist_ok=True)
+        self.vbox("clonevm", modele, "--snapshot", INSTANTANE_BASE, "--options", "link", "--name", nom,
+                  "--basefolder", str(dossier_parent), "--register", delai=600)
+
+    def supprimer(self, nom: str) -> None:
+        """Arrête puis supprime la VM et ses disques propres (un modèle garde les siens tant qu'un clone en dépend)."""
+        if nom not in self.vms():
+            return
+        self.arreter(nom, force=True)
+        self.attendre_arret(nom, 60, eteindre_ensuite=True)
+        self.vbox("unregistervm", nom, "--delete", delai=600)

@@ -212,7 +212,7 @@ DELAI_REFUS_SSH = 300  # durée pendant laquelle un refus d'identifiants est con
 
 
 def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = None,
-              mot_de_passe: str | None = None, afficher=lambda _: None) -> paramiko.SSHClient:
+              mot_de_passe: str | None = None, afficher=lambda _: None, port: int = 22) -> paramiko.SSHClient:
     import io
 
     cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee)) if cle_privee else None
@@ -224,7 +224,7 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
-            client.connect(ip, username=utilisateur, pkey=cle, password=mot_de_passe, timeout=15,
+            client.connect(ip, port=port, username=utilisateur, pkey=cle, password=mot_de_passe, timeout=15,
                            banner_timeout=15, auth_timeout=15, channel_timeout=15,
                            look_for_keys=False, allow_agent=False)
             return client
