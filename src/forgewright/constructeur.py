@@ -19,6 +19,7 @@ Déroulé d'une construction :
 from __future__ import annotations
 
 import base64
+import logging
 import functools
 import http.server
 import os
@@ -216,6 +217,9 @@ def connecter(ip: str, utilisateur: str, delai: int, cle_privee: str | None = No
     import io
 
     cle = paramiko.Ed25519Key.from_private_key(io.StringIO(cle_privee)) if cle_privee else None
+    # Les tentatives ratées sont normales pendant l'installation (et sous VirtualBox, la redirection de port
+    # accepte puis coupe la connexion) : paramiko les journaliserait avec leur trace complète à chaque essai.
+    logging.getLogger("paramiko").setLevel(logging.CRITICAL)
     debut = horloge.secondes()
     limite = debut + delai
     prochain = debut + 60
