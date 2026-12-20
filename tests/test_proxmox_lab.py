@@ -37,7 +37,7 @@ def test_pare_feu_recoit_les_memes_valeurs_que_sous_vmware():
     fw = next(vm for vm in plan.vms if vm.modele == "opnsense")
     config = pl.config_pare_feu(fw, "Lab!", plan)
     vmware = guestinfo_vm(fw, "Lab!", plan.lab, plan.domaine, plan.relais, plan)
-    assert {f"vforge.{k}": v for k, v in config.items() if k != "generation"} == vmware
+    assert {f"forgewright.{k}": v for k, v in config.items() if k != "generation"} == vmware
     assert config["generation"] == "1"
 
 
@@ -104,7 +104,7 @@ def test_lab_ad_proxmox_modeles_windows_disponibles():
     assert pl.est_windows(dc) and pl.MODELES[dc.modele] == 9020
     assert {"ad-foret", "dns", "dhcp"} <= set(dc.roles)
     # même configuration que guestinfo sous VMware, sans le préfixe
-    assert {f"vforge.{k}": v for k, v in pl.config_windows(dc, "Lab!").items()} == guestinfo_vm(dc, "Lab!")
+    assert {f"forgewright.{k}": v for k, v in pl.config_windows(dc, "Lab!").items()} == guestinfo_vm(dc, "Lab!")
     assert sum(vm.memoire for vm in plan.vms) <= 4352   # tient dans l'hôte Proxmox imbriqué
 
 
@@ -126,11 +126,11 @@ def _executant_windows(tmp_path, monkeypatch, utilisateur, code=0):
 def test_role_windows_compte_du_domaine_par_le_lanceur(tmp_path, monkeypatch):
     ex, ecrits, commandes, json = _executant_windows(tmp_path, monkeypatch, "PVEAD\\Administrateur")
     ex.script("dhcp", "-Domaine", "pve-ad.internal", "-Etendues", "clients|10.11.20.0|a|b|c")
-    donnees = json.loads(ecrits["C:\\VForge\\role-dhcp.json"])
+    donnees = json.loads(ecrits["C:\\ForgeWright\\role-dhcp.json"])
     assert donnees == {"parametres": {"Domaine": "pve-ad.internal", "Etendues": "clients|10.11.20.0|a|b|c"},
                        "compte": "PVEAD\\Administrateur", "mdp_compte": "Essai-1234!"}
-    assert "C:\\VForge\\role-dhcp.ps1" in ecrits and "C:\\VForge\\executer-role.ps1" in ecrits
-    assert commandes[0][-3:] == ["C:\\VForge\\executer-role.ps1", "-Nom", "dhcp"]
+    assert "C:\\ForgeWright\\role-dhcp.ps1" in ecrits and "C:\\ForgeWright\\executer-role.ps1" in ecrits
+    assert commandes[0][-3:] == ["C:\\ForgeWright\\executer-role.ps1", "-Nom", "dhcp"]
     assert not any("Essai-1234!" in partie for partie in commandes[0])   # aucun mot de passe sur la ligne de commande
     assert (tmp_path / "j" / "role-dhcp.log").read_text(encoding="utf-8").startswith("==> Installation")
 
@@ -143,7 +143,7 @@ def test_role_windows_compte_local_et_echec_remonte(tmp_path, monkeypatch):
     with pytest.raises(ErreurRole, match="ERREUR : refus"):
         ex.script("ad-foret", "-Domaine", "pve-ad.internal", "-Mdp", "Essai-1234!")
     # compte local : SYSTEM (sur Windows 11, une tâche sous l'administrateur local reste en file d'attente)
-    assert json.loads(ecrits["C:\\VForge\\role-ad-foret.json"])["compte"] == ""
+    assert json.loads(ecrits["C:\\ForgeWright\\role-ad-foret.json"])["compte"] == ""
 
 
 def test_premier_demarrage_windows_configuration_puis_pret(monkeypatch):
@@ -166,7 +166,7 @@ def test_premier_demarrage_windows_configuration_puis_pret(monkeypatch):
     monkeypatch.setattr(pxm, "lire_fichier", lire)
     monkeypatch.setattr(pl.time, "sleep", lambda _: None)
     pl.configurer_windows(None, "n", 11102, dc, "Lab!", afficher=lambda _: None)
-    config = json.loads(ecrits["C:\\VForge\\config.json"])
+    config = json.loads(ecrits["C:\\ForgeWright\\config.json"])
     assert config["nom"] == "SRV-DC01" and config["mdp"] == "Lab!" and config["ip"].endswith("/24")
 
 

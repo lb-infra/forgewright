@@ -137,7 +137,7 @@ def calculer_flux(topo: Topologie) -> list[tuple[str, str, str, str, str]]:
 
 
 def nom_segment(lab: str, zone: str) -> str:
-    return f"vforge-{lab}-{zone}"
+    return f"forgewright-{lab}-{zone}"
 
 
 def _services(machine: Machine) -> list[str]:

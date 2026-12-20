@@ -32,8 +32,8 @@ from forgewright.coffre import Coffre, generer_mot_de_passe
 from forgewright.config import Parametres
 
 DOSSIER_GABARITS = Path(__file__).parent / "gabarits"
-SECRET_CLE_SSH = "ssh/vforge"
-FICHIER_CLE_PUBLIQUE = "vforge_ed25519.pub"
+SECRET_CLE_SSH = "ssh/forgewright"
+FICHIER_CLE_PUBLIQUE = "forgewright_ed25519.pub"
 
 
 class ErreurModele(Exception):
@@ -46,7 +46,7 @@ class Modele:
     description: str
     motifs_iso: tuple[str, ...]
     systeme: str = "linux"
-    utilisateur: str = "vforge"
+    utilisateur: str = "forgewright"
     gabarit: str = ""
     variables: tuple[tuple[str, str], ...] = ()
 
@@ -183,7 +183,7 @@ def cle_publique_ssh(params: Parametres, coffre: Coffre, maitre: str) -> str:
     ).decode("ascii")
     texte_public = privee.public_key().public_bytes(
         serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
-    ).decode("ascii") + " vforge"
+    ).decode("ascii") + " forgewright"
     coffre.definir(maitre, SECRET_CLE_SSH, texte_prive)
     publique.write_text(texte_public + "\n", encoding="utf-8")
     return texte_public
@@ -207,6 +207,24 @@ def versions(params: Parametres, modele: Modele) -> list[Path]:
     if not dossier.exists():
         return []
     return sorted(p for p in dossier.iterdir() if (p / "modele.json").exists())
+
+
+IDENTIFIANTS = "forgewright"  # noms techniques gravés dans la VM (compte, dossiers, variables) depuis la 2.1.0
+
+
+def identifiants_a_jour(version: Path) -> bool:
+    """Faux pour un modèle construit avant la 2.1.0 : ses VM portent encore les noms VForge (compte vforge,
+    C:\\VForge, guestinfo.vforge.*) que ForgeWright ne sait plus piloter."""
+    try:
+        infos = json.loads((version / "modele.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return infos.get("identifiants") == IDENTIFIANTS
+
+
+def message_ancien_modele(nom: str) -> str:
+    return (f"Modèle {nom} construit avant ForgeWright 2.1.0 (noms techniques VForge dans la VM) : "
+            f"le reconstruire avec « forgewright modele preparer {nom} ».")
 
 
 def disponible(params: Parametres, modele: Modele) -> bool:
@@ -293,6 +311,7 @@ def construire(params: Parametres, journal: Logger, modele: Modele, maitre: str,
         "utilisateur": modele.utilisateur,
         "constructeur": "forgewright",
         "forgewright": __version__,
+        "identifiants": IDENTIFIANTS,
     }
     (sortie / "modele.json").write_text(json.dumps(infos, indent=2, ensure_ascii=False), encoding="utf-8")
     journal.info("Modèle %s : version %s construite en %.0f min dans %s", modele.nom, version,

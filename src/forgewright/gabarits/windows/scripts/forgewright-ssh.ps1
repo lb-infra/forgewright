@@ -4,13 +4,13 @@
 # ensuite à toute la construction. Aucun WinRM, aucun mot de passe réseau.
 $ErrorActionPreference = "Stop"
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
-New-Item -ItemType Directory -Force C:\VForge | Out-Null
-Start-Transcript -Path C:\VForge\vforge-ssh.log -Append | Out-Null
+New-Item -ItemType Directory -Force C:\ForgeWright | Out-Null
+Start-Transcript -Path C:\ForgeWright\forgewright-ssh.log -Append | Out-Null
 
 # Proxmox : outils invités virtio (agent invité QEMU) d'abord, dans un processus à part pour qu'un
 # échec n'empêche pas la suite. Absent du CD de configuration VMware.
-if (Test-Path "$ici\vforge-agent.ps1") {
-    powershell -NoProfile -ExecutionPolicy Bypass -File "$ici\vforge-agent.ps1"
+if (Test-Path "$ici\forgewright-agent.ps1") {
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$ici\forgewright-agent.ps1"
 }
 
 # Peut échouer pendant l'installation (réseau pas encore identifié) : sans gravité,
@@ -33,7 +33,7 @@ New-Item -ItemType Directory -Force C:\ProgramData\ssh | Out-Null
 $cles = "C:\ProgramData\ssh\administrators_authorized_keys"
 # Contenu recopié plutôt que le fichier : un fichier copié depuis un CD garde
 # l'attribut lecture seule, ce qui bloquerait sa mise à jour ensuite.
-Set-Content -Path $cles -Value (Get-Content "$ici\vforge.pub" -Raw).Trim() -Encoding ascii
+Set-Content -Path $cles -Value (Get-Content "$ici\forgewright.pub" -Raw).Trim() -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -PropertyType String -Force `
     -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null

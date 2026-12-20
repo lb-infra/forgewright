@@ -19,7 +19,7 @@ IMAGE_DEBIAN = "debian-13-genericcloud-amd64.qcow2"
 URL_DEBIAN = "https://cloud.debian.org/images/cloud/trixie/latest/"
 ID_MODELE_DEBIAN = 9001  # 9000 : premier essai sans agent, gardé tant que son clone existe
 NOM_MODELE_DEBIAN = "modele-debian13-agent"
-STOCKAGE_VM = "vforge"
+STOCKAGE_VM = "forgewright"
 
 
 class ErreurProxmox(Exception):
@@ -202,7 +202,7 @@ def sommes_debian(ouvrir) -> str:
     raise ErreurProxmox(f"{IMAGE_DEBIAN} absent de SHA512SUMS sur {URL_DEBIAN}")
 
 
-SNIPPET_MODELE = "vforge-modele-debian.yaml"
+SNIPPET_MODELE = "forgewright-modele-debian.yaml"
 # Préparation unique du modèle, avec Internet (pont vmbr0) : agent invité installé, puis cloud-init remis à zéro
 # pour que chaque clone se configure à son premier démarrage, et arrêt de la VM.
 CLOUD_INIT_MODELE = """#cloud-config
@@ -270,7 +270,7 @@ class HoteSSH:
 
     def capturer_ecran(self, vmid: int, destination) -> None:
         """Capture PNG de l'écran d'une VM (moniteur QEMU par la bibliothèque de Proxmox), rapatriée par SFTP."""
-        distant = f"/tmp/vforge-ecran-{vmid}.png"
+        distant = f"/tmp/forgewright-ecran-{vmid}.png"
         client = self._connecter()
         try:
             self._commande(client, "sudo perl -MPVE::QemuServer::Monitor=mon_cmd -e "
@@ -370,7 +370,7 @@ def essai_vm(px: Proxmox, mot_de_passe: str, garder: bool = False, afficher=prin
                                             {"newid": vmid, "name": nom, "full": 0}))
         px.requete("PUT", f"/nodes/{noeud}/qemu/{vmid}/config", {
             "net0": f"virtio,bridge={PONT_LAB},tag={vlan}", "ipconfig0": f"ip={adresse}/24",
-            "ciuser": "vforge", "cipassword": mot_de_passe})
+            "ciuser": "forgewright", "cipassword": mot_de_passe})
         px.attendre_tache(noeud, px.requete("POST", f"/nodes/{noeud}/qemu/{vmid}/status/start"))
     afficher("  Attente de l'agent invité des deux VM")
     for vmid in machines:

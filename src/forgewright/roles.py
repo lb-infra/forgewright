@@ -27,7 +27,7 @@ DOSSIER_ROLES = Path(__file__).parent / "gabarits" / "roles"
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 # Dossier présent dans tous les modèles Windows (créé à leur construction) : la copie
 # d'un fichier par les VMware Tools échoue si le dossier cible n'existe pas.
-DOSSIER_INVITE = r"C:\VForge"
+DOSSIER_INVITE = r"C:\ForgeWright"
 
 
 class ErreurRole(Exception):
@@ -143,7 +143,7 @@ def _executant(vmware, etat, vm: VMPlanifiee, utilisateur: str, mot_de_passe: st
     if fabrique:
         return fabrique(vm, utilisateur)
     linux = CATALOGUE[vm.modele].systeme == "linux"
-    return Executant(vmware, Path(etat["machines"][vm.nom]["vmx"]), "vforge" if linux else utilisateur,
+    return Executant(vmware, Path(etat["machines"][vm.nom]["vmx"]), "forgewright" if linux else utilisateur,
                      mot_de_passe, dossier / vm.nom, afficher, linux=linux)
 
 
@@ -204,7 +204,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             raise ErreurRole(f"{vm.nom} : jonction demandée mais aucun contrôleur de domaine dans le lab.")
         if CATALOGUE[vm.modele].systeme == "linux":
             afficher(f"  {vm.nom} : jonction au domaine {plan.domaine} (realmd, SSSD)")
-            linux = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+            linux = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
             parametres = dossier / vm.nom / "role-jonction-linux.env"
             parametres.parent.mkdir(parents=True, exist_ok=True)
             parametres.write_text(f"DOMAINE={shlex.quote(plan.domaine)}\nMDP={shlex.quote(mot_de_passe)}\n",
@@ -290,7 +290,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                         for service in vm.services if service in APPLICATIONS_BDD]
         afficher(f"  {serveur_bdd.nom} : serveur MariaDB ({', '.join(b for b, _ in applications) or 'aucune base'})")
         bases = ";".join(f"{base}|{client}|{secret('bdd-' + base)}" for base, client in applications)
-        executant = _executant(vmware, etat, serveur_bdd, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, serveur_bdd, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         parametres = dossier / serveur_bdd.nom / "role-mariadb.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
         parametres.write_text(f"ADRESSE={shlex.quote(plan.bdd[1])}\nBASES={shlex.quote(bases)}\n",
@@ -315,7 +315,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             sur_controleur("compte-service", "-Nom", compte, "-Mdp", mdp_ldap,
                            "-Description", "ForgeWright : lecture de l'annuaire par GLPI")
         afficher(f"  {vm.nom} : GLPI {archive.stem.removeprefix('glpi-')} (5 à 10 minutes)")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         executant.deposer(archive, f"/tmp/{archive.name}")
         parametres = dossier / vm.nom / "role-glpi.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
@@ -332,9 +332,9 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         finally:
             parametres.unlink()  # contient des mots de passe : jamais laissé sur le disque de l'hôte
         if controleur:  # AC du lab, pour vérifier le certificat LDAPS du contrôleur
-            fichier_ac = dossier / vm.nom / "vforge-ac.crt"
+            fichier_ac = dossier / vm.nom / "forgewright-ac.crt"
             fichier_ac.write_text(ac()[1], encoding="ascii", newline="\n")
-            executant.deposer(fichier_ac, "/tmp/vforge-ac.crt")
+            executant.deposer(fichier_ac, "/tmp/forgewright-ac.crt")
             fichier_ac.unlink()
         executant.script_linux("glpi")
         noter(vm, "glpi")
@@ -353,7 +353,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
                            "-Description", "ForgeWright : lecture de l'annuaire par Nextcloud")
         version = archive.name.removeprefix("nextcloud-").removesuffix(".tar.bz2")
         afficher(f"  {vm.nom} : Nextcloud {version} (5 à 10 minutes)")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         executant.deposer(archive, f"/tmp/{archive.name}")
         parametres = dossier / vm.nom / "role-nextcloud.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
@@ -370,9 +370,9 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         finally:
             parametres.unlink()  # contient des mots de passe : jamais laissé sur le disque de l'hôte
         if controleur:  # AC du lab, pour vérifier le certificat LDAPS du contrôleur
-            fichier_ac = dossier / vm.nom / "vforge-ac.crt"
+            fichier_ac = dossier / vm.nom / "forgewright-ac.crt"
             fichier_ac.write_text(ac()[1], encoding="ascii", newline="\n")
-            executant.deposer(fichier_ac, "/tmp/vforge-ac.crt")
+            executant.deposer(fichier_ac, "/tmp/forgewright-ac.crt")
             fichier_ac.unlink()
         executant.script_linux("nextcloud")
         noter(vm, "nextcloud")
@@ -389,9 +389,9 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         afficher(f"  {vm.nom} : reverse proxy HTTPS ({', '.join(noms)})")
         cle_ac, certificat_ac = ac()
         cle, certificat = pki.emettre(cle_ac, certificat_ac, noms)
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         sites = ";".join(f"{service}.{plan.domaine}|{ip}:{port}" for service, ip, port in plan.publies)
-        temporaires = {"vforge-web.crt": certificat + certificat_ac, "vforge-web.key": cle,
+        temporaires = {"forgewright-web.crt": certificat + certificat_ac, "forgewright-web.key": cle,
                        "role-reverse-proxy.env": f"SITES={shlex.quote(sites)}\n"}
         for nom, contenu in temporaires.items():
             fichier = dossier / vm.nom / nom
@@ -409,7 +409,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             continue
         if vm.modele != "debian13":
             raise ErreurRole(f"{vm.nom} : Proxmox VE s'installe sur le modèle debian13 (méthode officielle).")
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         if not fait(vm, "proxmox-noyau"):
             afficher(f"  {vm.nom} : Proxmox VE, phase 1 (dépôt, noyau Proxmox), puis redémarrage")
             executant.script_linux("proxmox-noyau")
@@ -433,7 +433,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "proxmox" not in vm.services or fait(vm, "proxmox-reseau"):
             continue
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         afficher(f"  {vm.nom} : pont réseau vmbr0 pour les VM de Proxmox, puis redémarrage")
         executant.script_linux("proxmox-reseau")
         redemarrer_linux(executant)
@@ -442,20 +442,20 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         noter(vm, "proxmox-reseau")
 
     for vm in services:
-        if "proxmox" not in vm.services or fait(vm, "proxmox-vforge"):
+        if "proxmox" not in vm.services or fait(vm, "proxmox-forgewright"):
             continue
-        executant = _executant(vmware, etat, vm, "vforge", mot_de_passe, dossier, afficher, fabrique)
+        executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
         vmx = Path(etat["machines"][vm.nom]["vmx"])
         if ajouter_disque_proxmox(vmware, vmx, afficher):
             executant.attendre(controle=("/bin/true",), delai=900)
         afficher(f"  {vm.nom} : stockage des VM, jeton d'API de ForgeWright, realm Proxmox VE par défaut")
-        executant.script_linux("proxmox-vforge")
+        executant.script_linux("proxmox-forgewright")
         jeton = dossier / vm.nom / "proxmox-jeton.txt"
         try:
-            if not vmware.copier_depuis_invite(vmx, "vforge", mot_de_passe, "/tmp/vforge-jeton", jeton):
+            if not vmware.copier_depuis_invite(vmx, "forgewright", mot_de_passe, "/tmp/forgewright-jeton", jeton):
                 raise ErreurRole(f"{vm.nom} : jeton d'API introuvable dans la machine.")
             garder_secret("proxmox-jeton", jeton.read_text(encoding="utf-8").strip())
         finally:
             jeton.unlink(missing_ok=True)  # secret : rangé dans le coffre, jamais laissé sur le disque
-            executant.commande("/bin/sh", "-c", "rm -f /tmp/vforge-jeton", delai=30)
-        noter(vm, "proxmox-vforge")
+            executant.commande("/bin/sh", "-c", "rm -f /tmp/forgewright-jeton", delai=30)
+        noter(vm, "proxmox-forgewright")

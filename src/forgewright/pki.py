@@ -82,7 +82,7 @@ def pfx(cle_pem: str, certificat_pem: str, certificat_ac_pem: str, mot_de_passe:
     """Clé et certificat au format PKCS#12 (.pfx) chiffré, pour l'import dans le magasin de Windows."""
     from cryptography.hazmat.primitives.serialization import pkcs12
     return pkcs12.serialize_key_and_certificates(
-        b"vforge", serialization.load_pem_private_key(cle_pem.encode("ascii"), password=None),
+        b"forgewright", serialization.load_pem_private_key(cle_pem.encode("ascii"), password=None),
         x509.load_pem_x509_certificate(certificat_pem.encode("ascii")),
         [x509.load_pem_x509_certificate(certificat_ac_pem.encode("ascii"))],
         serialization.BestAvailableEncryption(mot_de_passe.encode("utf-8")))

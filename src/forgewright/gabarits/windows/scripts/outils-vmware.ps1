@@ -1,4 +1,4 @@
-﻿# Installe les VMware Tools depuis le CD joint par VForge.
+﻿# Installe les VMware Tools depuis le CD joint par ForgeWright.
 # Le CD des outils est repéré parmi tous les lecteurs CD par l'éditeur de son
 # installeur (VMware), pour ne pas le confondre avec le DVD de Windows.
 $ErrorActionPreference = "Stop"

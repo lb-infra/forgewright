@@ -3,7 +3,7 @@
 # alias : « alias=cible;... ».
 param([string]$Domaine, [string]$Enregistrements, [string]$Alias)
 $ErrorActionPreference = "Stop"
-Start-Transcript -Path C:\VForge\role-dns.log -Force | Out-Null
+Start-Transcript -Path C:\ForgeWright\role-dns.log -Force | Out-Null
 try {
     foreach ($e in ($Enregistrements.Split(";") | Where-Object { $_ })) {
         $nom, $adresse = $e.Split("=")

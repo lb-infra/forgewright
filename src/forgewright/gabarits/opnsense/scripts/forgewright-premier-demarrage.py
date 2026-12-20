@@ -1,13 +1,13 @@
 #!/usr/local/bin/python3
-"""Premier démarrage d'un clone OPNsense VForge (crochet « early », avant la configuration).
+"""Premier démarrage d'un clone OPNsense ForgeWright (crochet « early », avant la configuration).
 
-VForge transmet par guestinfo (VMware) ou par /conf/vforge/config.json déposé par l'agent invité (Proxmox) :
-  vforge.cartes  « MAC=zone=adresse/masque;... » (zone « wan » en DHCP)
-  vforge.lan     nom de la zone d'administration (interface LAN d'OPNsense)
-  vforge.nom     nom d'hôte, vforge.domaine, vforge.mdp (mot de passe root)
-  vforge.regles  politique de filtrage (« base » pour l'instant)
-  vforge.relais  « zone=serveur;... » : zones dont le serveur DHCP est dans une autre zone
-  vforge.publication « proxy|cible:port,... » : HTTP/HTTPS du WAN vers le reverse proxy
+ForgeWright transmet par guestinfo (VMware) ou par /conf/forgewright/config.json déposé par l'agent invité (Proxmox) :
+  forgewright.cartes  « MAC=zone=adresse/masque;... » (zone « wan » en DHCP)
+  forgewright.lan     nom de la zone d'administration (interface LAN d'OPNsense)
+  forgewright.nom     nom d'hôte, forgewright.domaine, forgewright.mdp (mot de passe root)
+  forgewright.regles  politique de filtrage (« base » pour l'instant)
+  forgewright.relais  « zone=serveur;... » : zones dont le serveur DHCP est dans une autre zone
+  forgewright.publication « proxy|cible:port,... » : HTTP/HTTPS du WAN vers le reverse proxy
 Rien n'est transmis (test du modèle) : la configuration d'usine est gardée.
 """
 import signal
@@ -19,15 +19,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CONFIG = Path("/conf/config.xml")
-FAIT = Path("/var/db/vforge/premier-demarrage.fait")  # contient la génération de configuration appliquée
-JOURNAL = Path("/var/log/vforge-premier-demarrage.log")
+FAIT = Path("/var/db/forgewright/premier-demarrage.fait")  # contient la génération de configuration appliquée
+JOURNAL = Path("/var/log/forgewright-premier-demarrage.log")
 
 
 RPCTOOL = Path("/usr/local/bin/vmware-rpctool")
 # Proxmox (et tout hyperviseur sans guestinfo) : ForgeWright dépose les mêmes valeurs dans un fichier JSON par
 # l'agent invité QEMU, et relit l'état par le même chemin.
-CONFIG_AGENT = Path("/conf/vforge/config.json")
-ETAT_AGENT = Path("/var/db/vforge/etat")
+CONFIG_AGENT = Path("/conf/forgewright/config.json")
+ETAT_AGENT = Path("/var/db/forgewright/etat")
 
 
 def _valeurs_agent():
@@ -43,26 +43,26 @@ def lire(nom):
         return str(_valeurs_agent().get(nom, "")).strip()
     if not RPCTOOL.exists():
         return ""
-    resultat = subprocess.run([str(RPCTOOL), f"info-get guestinfo.vforge.{nom}"], capture_output=True, text=True)
+    resultat = subprocess.run([str(RPCTOOL), f"info-get guestinfo.forgewright.{nom}"], capture_output=True, text=True)
     return resultat.stdout.strip() if resultat.returncode == 0 else ""
 
 
 def effacer_mdp():
-    """Le mot de passe ne reste pas là où VForge l'a déposé (guestinfo ou fichier de l'agent)."""
+    """Le mot de passe ne reste pas là où ForgeWright l'a déposé (guestinfo ou fichier de l'agent)."""
     if CONFIG_AGENT.exists():
         import json
         valeurs = _valeurs_agent()
         valeurs.pop("mdp", None)
         CONFIG_AGENT.write_text(json.dumps(valeurs), encoding="utf-8")
     elif RPCTOOL.exists():
-        subprocess.run([str(RPCTOOL), "info-set guestinfo.vforge.mdp "])
+        subprocess.run([str(RPCTOOL), "info-set guestinfo.forgewright.mdp "])
 
 
 def signaler(texte):
     ETAT_AGENT.parent.mkdir(parents=True, exist_ok=True)
     ETAT_AGENT.write_text(texte, encoding="utf-8")
     if RPCTOOL.exists():
-        subprocess.run([str(RPCTOOL), f"info-set guestinfo.vforge.etat {texte}"])
+        subprocess.run([str(RPCTOOL), f"info-set guestinfo.forgewright.etat {texte}"])
 
 
 def cartes_par_mac():
@@ -183,15 +183,15 @@ def main():
     for zone, interne in noms_internes.items():
         if interne == "wan":
             continue
-        regle(filtre, interne, f"VForge : {zone}, ping de la passerelle", destination=f"{interne}ip", protocole="icmp")
-        regle(filtre, interne, f"VForge : {zone}, DNS de la passerelle", destination=f"{interne}ip",
+        regle(filtre, interne, f"ForgeWright : {zone}, ping de la passerelle", destination=f"{interne}ip", protocole="icmp")
+        regle(filtre, interne, f"ForgeWright : {zone}, DNS de la passerelle", destination=f"{interne}ip",
               protocole="tcp/udp", port="53")
         if interne == "lan":
-            regle(filtre, interne, "VForge : administration vers toutes les zones")
+            regle(filtre, interne, "ForgeWright : administration vers toutes les zones")
             continue
-        regle(filtre, interne, f"VForge : {zone} vers Internet", sauf="10.0.0.0/8")
+        regle(filtre, interne, f"ForgeWright : {zone} vers Internet", sauf="10.0.0.0/8")
         if zone == "clients" and "serveurs" in noms_internes:
-            regle(filtre, interne, "VForge : clients vers serveurs", destination=noms_internes["serveurs"])
+            regle(filtre, interne, "ForgeWright : clients vers serveurs", destination=noms_internes["serveurs"])
 
     # Relais DHCP (modèle OPNsense/DHCRelay) : la zone n'a pas de serveur DHCP chez elle,
     # le pare-feu transmet les demandes au serveur, qui répond à l'adresse du pare-feu
@@ -221,7 +221,7 @@ def main():
             element(r, "interface", noms_internes[zone_serveur])
             element(r, "ipprotocol", "inet")
             element(r, "protocol", "udp")
-            element(r, "descr", f"VForge : réponses du serveur DHCP {serveur} au relais")
+            element(r, "descr", f"ForgeWright : réponses du serveur DHCP {serveur} au relais")
             element(element(r, "source"), "address", serveur)
             cible = element(r, "destination")
             element(cible, "network", "(self)")
@@ -249,7 +249,7 @@ def main():
             element(r, "target", proxy)
             element(r, "local-port", port)
             element(r, "pass", "pass")
-            element(r, "descr", f"VForge : publication web, port {port} vers le reverse proxy")
+            element(r, "descr", f"ForgeWright : publication web, port {port} vers le reverse proxy")
         zone_proxy = zone_de(proxy, noms_internes, adresses)
         for cible_port in [c for c in cibles.split(",") if c]:
             adresse_cible, port = cible_port.split(":")
@@ -258,7 +258,7 @@ def main():
             element(r, "interface", noms_internes[zone_proxy])
             element(r, "ipprotocol", "inet")
             element(r, "protocol", "tcp")
-            element(r, "descr", f"VForge : reverse proxy vers {adresse_cible} (port {port})")
+            element(r, "descr", f"ForgeWright : reverse proxy vers {adresse_cible} (port {port})")
             element(element(r, "source"), "address", proxy)
             destination = element(r, "destination")
             element(destination, "address", adresse_cible)
@@ -274,7 +274,7 @@ def main():
         element(r, "ipprotocol", "inet")
         element(r, "statetype", "keep state")
         element(r, "protocol", protocole)
-        element(r, "descr", f"VForge : {motif}"[:255])
+        element(r, "descr", f"ForgeWright : {motif}"[:255])
         element(element(r, "source"), "address", source)
         cible = element(r, "destination")
         element(cible, "address", destination)
@@ -297,8 +297,8 @@ def main():
 
 
 def secours(erreur):
-    """Échec : trace écrite dans le journal, erreur signalée à VForge (qui arrête d'attendre), et seul
-    le mot de passe root du lab appliqué, pour permettre « vforge lab diagnostic » par les VMware Tools."""
+    """Échec : trace écrite dans le journal, erreur signalée à ForgeWright (qui arrête d'attendre), et seul
+    le mot de passe root du lab appliqué, pour permettre « forgewright lab diagnostic » par les VMware Tools."""
     with JOURNAL.open("a", encoding="utf-8") as journal:
         journal.write(traceback.format_exc())
     try:

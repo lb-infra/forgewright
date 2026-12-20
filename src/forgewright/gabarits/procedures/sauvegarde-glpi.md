@@ -30,11 +30,11 @@ Sauvegarder chaque nuit la base glpi sur %serveur_bdd%, garder 7 jours, et prouv
 
 ## Mode opératoire
 
-Console de %serveur_bdd% (`vforge lab console <lab> %serveur_bdd%`), compte `vforge`.
+Console de %serveur_bdd% (`forgewright lab console <lab> %serveur_bdd%`), compte `forgewright`.
 
 ### 1. Constater
 
-**Console %serveur_bdd%, vforge@%serveur_bdd%:~$ - ⌨️ LIGNE PAR LIGNE**
+**Console %serveur_bdd%, forgewright@%serveur_bdd%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 sudo mariadb -e "SELECT COUNT(*) AS utilisateurs FROM glpi.glpi_users; SELECT COUNT(*) AS tickets FROM glpi.glpi_tickets;"
 ```
@@ -42,7 +42,7 @@ Tape ensuite le mot de passe du lab. Note les deux nombres : ils devront être i
 
 ### 2. Dossier et script
 
-**Console %serveur_bdd%, vforge@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
+**Console %serveur_bdd%, forgewright@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
 ```bash
 sudo install -d -m 700 /var/backups/glpi
 sudo nano /usr/local/sbin/sauvegarde-glpi.sh
@@ -59,7 +59,7 @@ find "$DOSSIER" -name 'glpi-*.sql.gz' -mtime +6 -delete
 ```
 `set -euo pipefail` arrête le script à la première erreur, même si `mariadb-dump` échoue dans le tube vers gzip (sinon on obtient un fichier vide sans erreur).
 
-**Console %serveur_bdd%, vforge@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
+**Console %serveur_bdd%, forgewright@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
 ```bash
 sudo chmod 700 /usr/local/sbin/sauvegarde-glpi.sh
 sudo bash -n /usr/local/sbin/sauvegarde-glpi.sh && echo "syntaxe correcte"
@@ -70,7 +70,7 @@ Résultat attendu : « syntaxe correcte », la durée, puis un fichier de plusie
 
 ### 3. Planifier
 
-**Console %serveur_bdd%, vforge@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
+**Console %serveur_bdd%, forgewright@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
 ```bash
 echo "0 23 * * * root /usr/local/sbin/sauvegarde-glpi.sh" | sudo tee /etc/cron.d/sauvegarde-glpi
 systemctl is-active cron
@@ -79,7 +79,7 @@ Champs : minute, heure, jour, mois, jour de la semaine, puis le compte. Le nom d
 
 ### 4. Restaurer dans une base de test et vérifier
 
-**Console %serveur_bdd%, vforge@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
+**Console %serveur_bdd%, forgewright@%serveur_bdd%:~$ - 📋 BLOC ENTIER**
 ```bash
 sudo mariadb -e "CREATE DATABASE glpi_restauration CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 DERNIER=$(sudo bash -c 'ls -t /var/backups/glpi/glpi-*.sql.gz | head -n 1')

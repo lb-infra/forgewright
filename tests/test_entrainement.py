@@ -73,7 +73,7 @@ def test_injection_et_recette_dans_les_machines():
     valeurs = ent.contexte(plan)
     sujet = ent.sujet_par_id("glpi-inaccessible")
     ent.injecter(invite, plan, etat, "Lab1234!", sujet, 0, valeurs)
-    assert invite.commandes[0] == ("SRV-GLPI", "vforge", "systemctl disable --now apache2")
+    assert invite.commandes[0] == ("SRV-GLPI", "forgewright", "systemctl disable --now apache2")
     invite.en_panne.clear()  # le candidat a réparé
     resultats = ent.recette(invite, plan, etat, "Lab1234!", sujet, valeurs, https=lambda s: "200 OK",
                             afficher=lambda _: None)

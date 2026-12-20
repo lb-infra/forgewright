@@ -6,7 +6,7 @@
 # - contrôle : connexion TLS sur le port 636 avec vérification du certificat et du nom.
 param([string]$Pfx, [string]$Mdp, [string]$Ac, [string]$Nom)
 $ErrorActionPreference = "Stop"
-Start-Transcript -Path C:\VForge\role-ldaps.log -Force | Out-Null
+Start-Transcript -Path C:\ForgeWright\role-ldaps.log -Force | Out-Null
 try {
     Import-Certificate -FilePath $Ac -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
     Write-Output "==> AC du lab approuvée par le contrôleur"

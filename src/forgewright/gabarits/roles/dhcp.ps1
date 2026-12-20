@@ -2,7 +2,7 @@
 # Etendues : « zone|réseau|début|fin|passerelle;... » (adresses complètes).
 param([string]$Domaine, [string]$Adresse, [string]$Dns, [string]$Etendues)
 $ErrorActionPreference = "Stop"
-Start-Transcript -Path C:\VForge\role-dhcp.log -Force | Out-Null
+Start-Transcript -Path C:\ForgeWright\role-dhcp.log -Force | Out-Null
 try {
     Write-Output "==> Installation du rôle DHCP"
     Install-WindowsFeature DHCP -IncludeManagementTools | Out-Null

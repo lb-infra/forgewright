@@ -24,11 +24,11 @@ Méthode, pas réponse : vérifier chaque brique dont dépend une connexion avec
 
 ## Méthode
 
-Console de %membre_linux% (`vforge lab console <lab> %membre_linux%`), compte local `vforge`.
+Console de %membre_linux% (`forgewright lab console <lab> %membre_linux%`), compte local `forgewright`.
 
 ### 1. Le compte est-il connu du système ?
 
-**Console %membre_linux%, vforge@%membre_linux%:~$ - 📋 BLOC ENTIER**
+**Console %membre_linux%, forgewright@%membre_linux%:~$ - 📋 BLOC ENTIER**
 ```bash
 id %utilisateur%
 getent passwd %utilisateur%
@@ -37,7 +37,7 @@ Rien en retour = le système ne voit plus les comptes du domaine : piste SSSD, N
 
 ### 2. DNS : le contrôleur se résout-il ?
 
-**Console %membre_linux%, vforge@%membre_linux%:~$ - 📋 BLOC ENTIER**
+**Console %membre_linux%, forgewright@%membre_linux%:~$ - 📋 BLOC ENTIER**
 ```bash
 cat /etc/resolv.conf
 getent hosts %dc_fqdn%
@@ -46,7 +46,7 @@ Le serveur DNS (`nameserver`) doit être le contrôleur %ip_dc%. Si le nom ne se
 
 ### 3. L'heure
 
-**Console %membre_linux%, vforge@%membre_linux%:~$ - 📋 BLOC ENTIER**
+**Console %membre_linux%, forgewright@%membre_linux%:~$ - 📋 BLOC ENTIER**
 ```bash
 date
 timedatectl
@@ -55,7 +55,7 @@ Comparer avec l'heure du contrôleur. Kerberos tolère 5 minutes d'écart côté
 
 ### 4. SSSD et NSS
 
-**Console %membre_linux%, vforge@%membre_linux%:~$ - 📋 BLOC ENTIER**
+**Console %membre_linux%, forgewright@%membre_linux%:~$ - 📋 BLOC ENTIER**
 ```bash
 systemctl is-active sssd; systemctl is-enabled sssd
 sudo sssctl domain-status %domaine%
@@ -66,7 +66,7 @@ sudo journalctl -u sssd -n 30 --no-pager
 
 ### 5. Le lien avec le domaine
 
-**Console %membre_linux%, vforge@%membre_linux%:~$ - 📋 BLOC ENTIER**
+**Console %membre_linux%, forgewright@%membre_linux%:~$ - 📋 BLOC ENTIER**
 ```bash
 realm list
 sudo adcli testjoin --domain %domaine%

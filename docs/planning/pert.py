@@ -7,14 +7,14 @@ from matplotlib.patches import Circle, FancyArrowPatch
 
 from reseau import DEBUT, FICTIVES, TACHES, calculer, date_fin
 
-ORANGE, HALO, GRIS, ENCRE, DOUX = "#E59A2F", "#FBE3C0", "#A9A9A9", "#333333", "#888888"
+from charte import DOUX, ENCRE, GRIS, HALO, OR as ORANGE, appliquer
 tot, tard, crit, fin = calculer()
 POS = {1: (0, 0), 2: (1.5, 0), 3: (2.4, 1.7), 4: (3.0, 0), 5: (4.5, 0), 6: (5.4, 1.7), 7: (6.0, 0),
        8: (7.5, 0), 9: (8.6, -1.7), 10: (9.7, 0), 11: (11.2, 0), 12: (12.7, 0), 13: (14.2, 0)}
 POS = {e: (x * 1.3, y) for e, (x, y) in POS.items()}  # place pour les libellés entre les cercles
 R = 0.42
 critiques_evts = {e for e in POS if tot[e] == tard[e]}
-plt.rcParams["font.family"] = "DejaVu Sans"
+appliquer()
 fig, ax = plt.subplots(figsize=(20, 7), dpi=150)
 ax.set_aspect("equal")
 ax.axis("off")
@@ -43,7 +43,7 @@ for code, libelle, duree, d, a in TACHES:
     (x1, y1), (x2, y2) = POS[d], POS[a]
     dx, dy = DECALAGES.get(code, (0, 0.28))
     ax.text((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, f"{code} ({duree} j)", ha="center", va="center",
-            fontsize=14, fontweight="bold", color="#555555" if not critique else ENCRE,
+            fontsize=14, fontweight="bold", color=DOUX if not critique else ENCRE,
             bbox=dict(facecolor="white", edgecolor="none", pad=1) if code in ("I",) else None)
 for d, a in FICTIVES:
     fleche(d, a, GRIS, 1.4, style=(0, (4, 3)))
@@ -61,7 +61,7 @@ for e, (x, y) in POS.items():
     ax.text(x, y - R - 0.22, jour.strftime("%d/%m"), ha="center", va="center", fontsize=10.5, color=DOUX)
 
 chemin = " - ".join(c for c, *_ in TACHES if c in crit)
-ax.text(-0.5, 2.75, "VForge - Chantier Proxmox : réseau PERT", fontsize=16, fontweight="bold", color=ENCRE)
+ax.text(-0.5, 2.75, "FORGEWRIGHT - CHANTIER PROXMOX : RÉSEAU PERT", fontsize=16, fontweight="heavy", color=ENCRE)
 
 # Légende
 lx, ly = 0.2, -3.0
@@ -85,6 +85,6 @@ ax.text(12.1, ly - 0.35, "Tâche fictive (durée 0) : relie des étapes sans tra
 ax.set_xlim(-0.7, 19.2)
 ax.set_ylim(-3.7, 3.1)
 fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.01)
-fig.savefig("VForge - PERT chantier Proxmox.png")
-fig.savefig("VForge - PERT chantier Proxmox.svg")
+fig.savefig("ForgeWright - PERT chantier Proxmox.png")
+fig.savefig("ForgeWright - PERT chantier Proxmox.svg")
 print("ok")

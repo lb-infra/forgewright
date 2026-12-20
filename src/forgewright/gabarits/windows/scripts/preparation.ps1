@@ -1,15 +1,15 @@
-﻿# Préparation du modèle Windows Server 2025 VForge (lancé par VForge en SSH).
+﻿# Préparation du modèle Windows Server 2025 ForgeWright (lancé par ForgeWright en SSH).
 # 1. SSH par clé (OpenSSH, intégré à Windows Server 2025)
 # 2. Script de premier démarrage des clones (configuration par guestinfo sous VMware,
 #    par un fichier déposé par l'agent invité QEMU sous Proxmox)
 # 3. Script de scellement (lancé par ForgeWright juste avant l'arrêt)
 $ErrorActionPreference = "Stop"
-New-Item -ItemType Directory -Force C:\VForge | Out-Null
+New-Item -ItemType Directory -Force C:\ForgeWright | Out-Null
 # Le dossier reçoit la configuration des clones (mot de passe compris, effacé après lecture) :
 # accès réservé au système et aux administrateurs.
-icacls C:\VForge /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-$hyperviseur = if ($env:VFORGE_HYPERVISEUR) { $env:VFORGE_HYPERVISEUR } else { "vmware" }
-Set-Content -Path C:\VForge\hyperviseur.txt -Value $hyperviseur -Encoding ascii
+icacls C:\ForgeWright /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$hyperviseur = if ($env:FORGEWRIGHT_HYPERVISEUR) { $env:FORGEWRIGHT_HYPERVISEUR } else { "vmware" }
+Set-Content -Path C:\ForgeWright\hyperviseur.txt -Value $hyperviseur -Encoding ascii
 
 Write-Output "==> Serveur OpenSSH"
 # Windows Server 2025 l'intègre ; sinon (Windows 11), paquet MSI officiel de
@@ -32,12 +32,12 @@ Set-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -Enabled True -Profile Any
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -PropertyType String -Force `
     -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" | Out-Null
 
-Write-Output "==> Clé SSH de VForge (compte $env:VFORGE_ADMIN)"
+Write-Output "==> Clé SSH de ForgeWright (compte $env:FORGEWRIGHT_ADMIN)"
 # Les membres du groupe Administrateurs utilisent administrators_authorized_keys,
 # dont les droits doivent être limités à SYSTEM et aux administrateurs (SID).
 $cles = "C:\ProgramData\ssh\administrators_authorized_keys"
 if (Test-Path $cles) { Set-ItemProperty -Path $cles -Name IsReadOnly -Value $false }
-Set-Content -Path $cles -Value $env:VFORGE_CLE_SSH -Encoding ascii
+Set-Content -Path $cles -Value $env:FORGEWRIGHT_CLE_SSH -Encoding ascii
 icacls $cles /inheritance:r /grant "*S-1-5-18:F" /grant "*S-1-5-32-544:F" | Out-Null
 
 Write-Output "==> Mise en veille désactivée"
@@ -53,7 +53,7 @@ powercfg /hibernate off
 # Fonctions utilisées par le script de scellement si sysprep refuse de généraliser à cause
 # d'une application du Store installée pour un seul utilisateur sans être provisionnée.
 # Le poste client est construit sans session interactive, ce qui évite normalement le cas.
-Set-Content -Path C:\VForge\applications.ps1 -Encoding utf8 -Value @'
+Set-Content -Path C:\ForgeWright\applications.ps1 -Encoding utf8 -Value @'
 # Retire le paquet, sinon le provisionne pour tous les utilisateurs (ce que demande sysprep).
 function Regulariser([string]$nom, [scriptblock]$noter) {
     $p = Get-AppxPackage -AllUsers | Where-Object { $_.PackageFullName -eq $nom }
@@ -73,19 +73,19 @@ function Regulariser([string]$nom, [scriptblock]$noter) {
 Write-Output "==> Script de premier démarrage des clones"
 # Tâche planifiée au démarrage (en SYSTEM) plutôt que SetupComplete.cmd, que
 # Windows 11 n'exécute pas toujours après un sysprep. Elle s'efface après usage.
-Set-Content -Path C:\VForge\premier-demarrage.ps1 -Encoding utf8 -Value @'
-# Premier démarrage d'un clone ForgeWright (tâche planifiée VForgePremierDemarrage, en SYSTEM).
-# ForgeWright transmet mot de passe, nom et adresse par les variables VMware guestinfo.vforge.*,
-# ou sous Proxmox par le fichier C:\VForge\config.json déposé par l'agent invité QEMU.
+Set-Content -Path C:\ForgeWright\premier-demarrage.ps1 -Encoding utf8 -Value @'
+# Premier démarrage d'un clone ForgeWright (tâche planifiée ForgeWrightPremierDemarrage, en SYSTEM).
+# ForgeWright transmet mot de passe, nom et adresse par les variables VMware guestinfo.forgewright.*,
+# ou sous Proxmox par le fichier C:\ForgeWright\config.json déposé par l'agent invité QEMU.
 # Chaque valeur est effacée après lecture (variable vidée, clé retirée du fichier).
-$journal = "C:\VForge\premier-demarrage.log"
+$journal = "C:\ForgeWright\premier-demarrage.log"
 $rpc = "C:\Program Files\VMware\VMware Tools\rpctool.exe"
-$configuration = "C:\VForge\config.json"
+$configuration = "C:\ForgeWright\config.json"
 function Ecrire($texte) { "$(Get-Date -Format s) $texte" | Out-File $journal -Append -Encoding utf8 }
 function Lire($nom) {
     if (Test-Path $rpc) {
-        $valeur = & $rpc "info-get guestinfo.vforge.$nom" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.vforge.$nom " | Out-Null; return $valeur }
+        $valeur = & $rpc "info-get guestinfo.forgewright.$nom" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.forgewright.$nom " | Out-Null; return $valeur }
     }
     if (Test-Path $configuration) {
         $config = Get-Content $configuration -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -100,16 +100,16 @@ function Lire($nom) {
 }
 # Fin du premier démarrage, lue par ForgeWright : fichier (agent invité) et variable VMware.
 function Signaler($etat) {
-    Set-Content -Path C:\VForge\etat -Value $etat -Encoding ascii
-    if (Test-Path $rpc) { & $rpc "info-set guestinfo.vforge.etat $etat" | Out-Null }
+    Set-Content -Path C:\ForgeWright\etat -Value $etat -Encoding ascii
+    if (Test-Path $rpc) { & $rpc "info-set guestinfo.forgewright.etat $etat" | Out-Null }
 }
 Ecrire "premier démarrage"
-Remove-Item C:\Windows\System32\Sysprep\vforge-unattend.xml -Force -ErrorAction SilentlyContinue
+Remove-Item C:\Windows\System32\Sysprep\forgewright-unattend.xml -Force -ErrorAction SilentlyContinue
 
 # 1. Clés d'hôte SSH propres au clone (tout de suite : SSH en dépend). Toujours
 #    régénérées une fois, même si des clés existent : le service sshd peut en recréer
 #    pendant l'arrêt du modèle, après leur suppression au scellement.
-if (-not (Test-Path C:\VForge\cles-ssh.fait)) {
+if (-not (Test-Path C:\ForgeWright\cles-ssh.fait)) {
     Stop-Service sshd -ErrorAction SilentlyContinue
     Remove-Item C:\ProgramData\ssh\ssh_host_* -Force -ErrorAction SilentlyContinue
     $keygen = @("C:\Windows\System32\OpenSSH\ssh-keygen.exe", "C:\Program Files\OpenSSH\ssh-keygen.exe") |
@@ -118,7 +118,7 @@ if (-not (Test-Path C:\VForge\cles-ssh.fait)) {
     & $keygen -A
     Pop-Location
     Start-Service sshd
-    New-Item -ItemType File -Force C:\VForge\cles-ssh.fait | Out-Null
+    New-Item -ItemType File -Force C:\ForgeWright\cles-ssh.fait | Out-Null
     Ecrire "clés d'hôte SSH générées"
 }
 
@@ -132,14 +132,14 @@ Ecrire "personnalisation de Windows terminée"
 
 # 2 bis. Proxmox : attendre la configuration déposée par ForgeWright (une seule fois : après le
 #        redémarrage du renommage, ce qui reste du fichier suffit).
-$surProxmox = (Get-Content C:\VForge\hyperviseur.txt -ErrorAction SilentlyContinue) -eq "proxmox"
-if ($surProxmox -and -not (Test-Path C:\VForge\config.recue)) {
+$surProxmox = (Get-Content C:\ForgeWright\hyperviseur.txt -ErrorAction SilentlyContinue) -eq "proxmox"
+if ($surProxmox -and -not (Test-Path C:\ForgeWright\config.recue)) {
     $limite = (Get-Date).AddMinutes(20)
     while (-not (Test-Path $configuration) -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 5 }
     Start-Sleep -Seconds 2  # laisse l'agent finir d'écrire le fichier
     if (Test-Path $configuration) { Ecrire "configuration reçue par l'agent invité" }
     else { Ecrire "aucune configuration reçue en 20 min : réglages par défaut" }
-    New-Item -ItemType File -Force C:\VForge\config.recue | Out-Null
+    New-Item -ItemType File -Force C:\ForgeWright\config.recue | Out-Null
 }
 
 # 3. Compte administrateur intégré (sysprep peut le désactiver sur Windows 11)
@@ -173,7 +173,7 @@ if ($ip -and $ip -ne "dhcp") {
 # 4. Nom de machine : celui transmis par ForgeWright, sinon un nom aléatoire s'il est
 #    encore celui du modèle (Windows 11 ne le change pas toujours au sysprep).
 #    Le renommage impose un redémarrage ; la tâche se relance alors et termine.
-$nomModele = Get-Content C:\VForge\nom-modele.txt -ErrorAction SilentlyContinue
+$nomModele = Get-Content C:\ForgeWright\nom-modele.txt -ErrorAction SilentlyContinue
 $nom = Lire "nom"
 if (-not $nom -and $env:COMPUTERNAME -eq $nomModele) {
     $nom = "WIN-" + -join ((48..57) + (65..90) | Get-Random -Count 11 | ForEach-Object { [char]$_ })
@@ -181,33 +181,33 @@ if (-not $nom -and $env:COMPUTERNAME -eq $nomModele) {
 if ($nom -and $nom -ne $env:COMPUTERNAME) {
     Rename-Computer -NewName $nom -Force
     Ecrire "nom défini : $nom (redémarrage)"
-    shutdown /r /t 5 /c "VForge : nouveau nom de machine"
+    shutdown /r /t 5 /c "ForgeWright : nouveau nom de machine"
     exit 0
 }
 
 # 5. Fin : marqueur pour ForgeWright, puis la tâche s'efface
 Ecrire "premier démarrage terminé ($env:COMPUTERNAME)"
-New-Item -ItemType File -Force C:\VForge\premier-demarrage.fait | Out-Null
+New-Item -ItemType File -Force C:\ForgeWright\premier-demarrage.fait | Out-Null
 Remove-Item $configuration -Force -ErrorAction SilentlyContinue
-Signaler "pret"  # lu par VForge : vmrun readVariable (VMware) ou lecture du fichier par l'agent (Proxmox)
-Unregister-ScheduledTask -TaskName VForgePremierDemarrage -Confirm:$false -ErrorAction SilentlyContinue
+Signaler "pret"  # lu par ForgeWright : vmrun readVariable (VMware) ou lecture du fichier par l'agent (Proxmox)
+Unregister-ScheduledTask -TaskName ForgeWrightPremierDemarrage -Confirm:$false -ErrorAction SilentlyContinue
 '@
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\VForge\premier-demarrage.ps1"
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\ForgeWright\premier-demarrage.ps1"
 $declencheur = New-ScheduledTaskTrigger -AtStartup
 $compte = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
 $reglages = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 1) -AllowStartIfOnBatteries
-Register-ScheduledTask -TaskName VForgePremierDemarrage -Action $action -Trigger $declencheur `
+Register-ScheduledTask -TaskName ForgeWrightPremierDemarrage -Action $action -Trigger $declencheur `
     -Principal $compte -Settings $reglages -Force | Out-Null
 # La tâche ne doit pas tourner sur le modèle lui-même : elle est activée au scellement.
-Disable-ScheduledTask -TaskName VForgePremierDemarrage | Out-Null
+Disable-ScheduledTask -TaskName ForgeWrightPremierDemarrage | Out-Null
 
 Write-Output "==> Script de scellement"
 # Nom du modèle, pour vérifier que chaque clone reçoit bien un nom à lui.
-Set-Content -Path C:\VForge\nom-modele.txt -Value $env:COMPUTERNAME -Encoding ascii
+Set-Content -Path C:\ForgeWright\nom-modele.txt -Value $env:COMPUTERNAME -Encoding ascii
 $oobeClient = ""
 $deploiementClient = ""
-if ($env:VFORGE_CLIENT -eq "true") {
+if ($env:FORGEWRIGHT_CLIENT -eq "true") {
     # Windows 11 : sysprep désactive à nouveau l'administrateur intégré ; sans compte
     # actif, le premier démarrage du clone resterait bloqué sur la création d'un compte.
     $deploiementClient = '<component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><RunSynchronous><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Path>powershell -NoProfile -Command "Get-LocalUser | Where-Object { `$_.SID -like ''S-1-5-21-*-500'' } | Enable-LocalUser"</Path></RunSynchronousCommand></RunSynchronous></component>'
@@ -220,19 +220,19 @@ $scellement = @'
 # enregistré : les clones reçoivent le leur par guestinfo, sinon seule la clé
 # SSH de ForgeWright permet de s'y connecter.
 $ErrorActionPreference = "Stop"
-function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\VForge\scellement.log -Append -Encoding utf8 }
+function Etape($texte) { "$(Get-Date -Format HH:mm:ss) $texte" | Out-File C:\ForgeWright\scellement.log -Append -Encoding utf8 }
 # Message renvoyé à ForgeWright par les VMware Tools (lu sur l'hôte avec vmrun readVariable).
 function Signaler($texte) {
-    Set-Content -Path C:\VForge\scellement.etat -Value $texte -Encoding utf8  # lu par l'agent invité (Proxmox)
+    Set-Content -Path C:\ForgeWright\scellement.etat -Value $texte -Encoding utf8  # lu par l'agent invité (Proxmox)
     $outil = "C:\Program Files\VMware\VMware Tools\vmtoolsd.exe"
-    if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.vforge.scellement $texte" | Out-Null }
+    if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.forgewright.scellement $texte" | Out-Null }
 }
 # Toute erreur inattendue est notée et signalée à ForgeWright, qui arrête alors d'attendre.
 trap { Etape "erreur : $_"; Signaler "echec: $_"; break }
 Etape "début du scellement"
-schtasks /delete /tn VForgeScellement /f | Out-Null
+schtasks /delete /tn ForgeWrightScellement /f | Out-Null
 Etape "réglages WinRM"
-Remove-NetFirewallRule -Name "VForge-WinRM-Construction" -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -Name "ForgeWright-WinRM-Construction" -ErrorAction SilentlyContinue
 # WinRM n'est plus utilisé pour la construction : on s'assure seulement que ses
 # réglages restent sûrs, dans le registre (le lecteur WSMan: poserait une question
 # si le service est arrêté, ce qui bloquerait le scellement).
@@ -272,13 +272,13 @@ __SPECIALIZE_CLIENT__
 "@
 # Poste client : sysprep refuse de généraliser si une application du Store a été
 # installée ou mise à jour pour un seul utilisateur sans être provisionnée.
-. C:\VForge\applications.ps1
+. C:\ForgeWright\applications.ps1
 $global:refus = ""
 $noter = { param($t) Etape $t; if ($t -match "refusé") { $global:refus = $t.Trim() } }
-$fichier = "C:\Windows\System32\Sysprep\vforge-unattend.xml"
+$fichier = "C:\Windows\System32\Sysprep\forgewright-unattend.xml"
 Set-Content -Path $fichier -Value $reponses -Encoding utf8
-Remove-Item C:\VForge\scellement.ps1 -Force
-Enable-ScheduledTask -TaskName VForgePremierDemarrage | Out-Null
+Remove-Item C:\ForgeWright\scellement.ps1 -Force
+Enable-ScheduledTask -TaskName ForgeWrightPremierDemarrage | Out-Null
 # Sysprep éteint la VM s'il réussit. S'il rend la main, il a refusé : le plus souvent à
 # cause d'une application du Store mise à jour pour un seul utilisateur pendant la
 # construction. On retire celles qu'il désigne et on recommence (3 essais au plus).
@@ -304,7 +304,7 @@ Signaler "echec: sysprep a refuse de sceller ($premiere) - dernier refus : $glob
 # Nom de machine aléatoire pour chaque clone (Windows 11 garderait sinon celui du modèle).
 $specialize = '<settings pass="specialize">' + $deploiementClient +
     '<component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>*</ComputerName></component></settings>'
-Set-Content -Path C:\VForge\scellement.ps1 -Encoding utf8 -Value $scellement.Replace("__OOBE_CLIENT__", $oobeClient).Replace("__SPECIALIZE_CLIENT__", $specialize).Replace("__CLIENT__", "$env:VFORGE_CLIENT")
+Set-Content -Path C:\ForgeWright\scellement.ps1 -Encoding utf8 -Value $scellement.Replace("__OOBE_CLIENT__", $oobeClient).Replace("__SPECIALIZE_CLIENT__", $specialize).Replace("__CLIENT__", "$env:FORGEWRIGHT_CLIENT")
 # Pas d'allègement par DISM /ResetBase ni Compact OS ici : essayés le 19/12/2026, ils laissent des opérations
 # à terminer au prochain arrêt ; l'arrêt demandé par sysprep devient alors un redémarrage, et le modèle démarre
 # sur l'écran de création de compte au lieu de s'éteindre scellé. À reprendre, avec un redémarrage avant sysprep.

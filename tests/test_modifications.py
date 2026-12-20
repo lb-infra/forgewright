@@ -149,7 +149,7 @@ def test_appliquer_deplacement_de_glpi(tmp_path, monkeypatch):
     nombre = modifications.appliquer(params, logging.getLogger("t"), plan.planifier(topo2), EXEMPLE,
                                      "maitre-de-test-1", True, vmware=vm, afficher=lambda _: None)
     assert nombre == 3  # zone applis, déplacement de SRV-GLPI, flux du pare-feu
-    assert vm.actions[:3] == [("executer", "SRV-GLPI", "/var/lib/vforge/premier-demarrage.fait"),
+    assert vm.actions[:3] == [("executer", "SRV-GLPI", "/var/lib/forgewright/premier-demarrage.fait"),
                               ("arreter", "SRV-GLPI"), ("demarrer", "SRV-GLPI")]
     assert ("arreter", "FW-01") in vm.actions and ("demarrer", "FW-01") in vm.actions
     # Ce qui dépend de GLPI est rejoué : DNS, reverse proxy, droits MariaDB ; le reste est conservé.
@@ -159,12 +159,12 @@ def test_appliquer_deplacement_de_glpi(tmp_path, monkeypatch):
     etat = lab.lire_etat(params, "essai-web")
     assert etat["generation_pare_feu"] == 2 and etat["plan"]["vms"]["SRV-GLPI"]["zone"] == "applis"
     fw = Path(etat["machines"]["FW-01"]["vmx"]).read_text(encoding="utf-8")
-    assert 'guestinfo.vforge.generation = "2"' in fw and "10.5.30.10|7C10.5.10.1|7Ctcp|7C636" in fw
+    assert 'guestinfo.forgewright.generation = "2"' in fw and "10.5.30.10|7C10.5.10.1|7Ctcp|7C636" in fw
     # Ordre stable des cartes : admin garde la carte 3, la nouvelle zone applis prend la carte 4.
     assert etat["cartes_pare_feu"] == ["wan", "serveurs", "dmz", "admin", "applis"]
     assert 'ethernet4.pvnID' in fw and lab.adresse_mac("essai-web", "FW-01", 4) in fw.split("=applis=")[0].split(";")[-1]
     glpi = Path(etat["machines"]["SRV-GLPI"]["vmx"]).read_text(encoding="utf-8")
-    assert 'guestinfo.vforge.ip = "10.5.30.10/24"' in glpi
+    assert 'guestinfo.forgewright.ip = "10.5.30.10/24"' in glpi
 
 
 def test_appliquer_annule_si_la_verification_echoue(tmp_path, monkeypatch):

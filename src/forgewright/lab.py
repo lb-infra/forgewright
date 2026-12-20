@@ -3,7 +3,7 @@
 Le déploiement suit le plan (forgewright.plan) : un clone lié par machine, branché
 sur le segment LAN de sa zone, configuré par guestinfo (nom, adresse, mot de
 passe), puis démarré. Chaque machine signale elle-même qu'elle est prête
-(guestinfo.vforge.etat), sans passer par le réseau.
+(guestinfo.forgewright.etat), sans passer par le réseau.
 
 L'état du lab est noté dans labs/<lab>/etat.json, comme l'état de Terraform :
 un deuxième déploiement ne recrée que ce qui manque, et la destruction ne
@@ -124,20 +124,20 @@ def guestinfo_vm(vm: VMPlanifiee, mot_de_passe: str, lab: str = "", domaine: str
         cartes = ";".join(f"{adresse_mac(lab, vm.nom, i)}={c.zone}={c.adresse}"
                           for i, c in enumerate(vm.cartes))
         zones = [c.zone for c in vm.cartes if c.zone != "wan"]
-        return {"vforge.cartes": cartes, "vforge.lan": "admin" if "admin" in zones else zones[0],
-                "vforge.nom": vm.nom, "vforge.domaine": domaine, "vforge.mdp": mot_de_passe,
-                "vforge.regles": next((r.removeprefix("regles-") for r in vm.roles if r.startswith("regles-")), "base"),
-                "vforge.relais": ";".join(f"{zone}={serveur}" for zone, serveur in (relais or {}).items()),
+        return {"forgewright.cartes": cartes, "forgewright.lan": "admin" if "admin" in zones else zones[0],
+                "forgewright.nom": vm.nom, "forgewright.domaine": domaine, "forgewright.mdp": mot_de_passe,
+                "forgewright.regles": next((r.removeprefix("regles-") for r in vm.roles if r.startswith("regles-")), "base"),
+                "forgewright.relais": ";".join(f"{zone}={serveur}" for zone, serveur in (relais or {}).items()),
                 # « proxy|cible:port,... » : redirection 80/443 du WAN vers le proxy, flux proxy -> cibles
-                "vforge.publication": (f"{plan.proxy}|" + ",".join(f"{ip}:{port}" for _, ip, port in plan.publies))
+                "forgewright.publication": (f"{plan.proxy}|" + ",".join(f"{ip}:{port}" for _, ip, port in plan.publies))
                                       if plan and plan.proxy else "",
                 # « source|destination|protocole|port|motif;... » : flux de service entre zones
-                "vforge.flux": ";".join("|".join(f) for f in plan.flux) if plan else ""}
-    valeurs = {"vforge.nom": vm.nom, "vforge.ip": vm.cartes[0].adresse, "vforge.mdp": mot_de_passe}
+                "forgewright.flux": ";".join("|".join(f) for f in plan.flux) if plan else ""}
+    valeurs = {"forgewright.nom": vm.nom, "forgewright.ip": vm.cartes[0].adresse, "forgewright.mdp": mot_de_passe}
     if vm.passerelle:
-        valeurs["vforge.passerelle"] = vm.passerelle
+        valeurs["forgewright.passerelle"] = vm.passerelle
     if vm.dns:
-        valeurs["vforge.dns"] = vm.dns
+        valeurs["forgewright.dns"] = vm.dns
     return valeurs
 
 
@@ -163,7 +163,7 @@ def secret_lab(params: Parametres, maitre: str, lab: str, nom: str) -> str:
 
 
 def fichier_ac(params: Parametres, lab: str) -> Path:
-    return dossier_lab(params, lab) / f"ac-vforge-{lab}.crt"
+    return dossier_lab(params, lab) / f"ac-forgewright-{lab}.crt"
 
 
 def autorite(params: Parametres, maitre: str, lab: str, domaine: str) -> tuple[str, str]:
@@ -259,6 +259,9 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             raise ErreurLab(str(exc)) from None
         if version is None:
             raise ErreurLab(f"Modèle {vm.modele} pas encore construit : forgewright modele preparer {vm.modele}")
+        from forgewright.modeles import identifiants_a_jour, message_ancien_modele
+        if not identifiants_a_jour(version):
+            raise ErreurLab(message_ancien_modele(vm.modele))
         paquets.noter_utilisation(version)
         construites = [version]
         modele_vmx = construites[-1] / f"{vm.modele}.vmx"
@@ -311,7 +314,7 @@ def attendre_prets(vmware: VMware, etat: dict, noms: list[str], afficher=print, 
     prochain = debut + 60
     while restantes:
         for nom in sorted(restantes):
-            signal = vmware.lire_variable_invite(Path(etat["machines"][nom]["vmx"]), "vforge.etat")
+            signal = vmware.lire_variable_invite(Path(etat["machines"][nom]["vmx"]), "forgewright.etat")
             if signal.startswith("erreur"):
                 raise ErreurLab(f"{nom} signale une erreur au premier démarrage : {signal[6:].strip(' :')}"
                                 f" (détails : forgewright lab diagnostic {etat['lab']} {nom})")
@@ -330,7 +333,7 @@ def attendre_prets(vmware: VMware, etat: dict, noms: list[str], afficher=print, 
 
 
 COMMANDES_DIAGNOSTIC = {
-    "opnsense": "dmesg -a; echo; echo '=== premier démarrage ForgeWright'; cat /var/log/vforge-premier-demarrage.log;"
+    "opnsense": "dmesg -a; echo; echo '=== premier démarrage ForgeWright'; cat /var/log/forgewright-premier-demarrage.log;"
                 " echo; echo '=== interfaces'; ifconfig -a; echo; echo '=== NAT'; pfctl -s nat;"
                 " echo; echo '=== règles'; pfctl -s rules",
     "linux": "sudo journalctl -b --no-pager | tail -n 400; echo; echo '=== réseau'; ip address; ip route;"
@@ -350,23 +353,23 @@ def diagnostic(params: Parametres, lab: str, nom: str, maitre: str, vmware: VMwa
     vmx, modele = Path(machine["vmx"]), CATALOGUE[machine["modele"]]
     if vmx not in set(vmware.en_marche()):
         raise ErreurLab(f"{nom} est éteinte.")
-    afficher(f"  état signalé (guestinfo vforge.etat) : {vmware.lire_variable_invite(vmx, 'vforge.etat') or 'rien'}")
+    afficher(f"  état signalé (guestinfo forgewright.etat) : {vmware.lire_variable_invite(vmx, 'forgewright.etat') or 'rien'}")
     afficher(f"  adresse vue par les VMware Tools : {vmware.lire_variable_invite(vmx, 'ip') or 'aucune'}")
     commande = COMMANDES_DIAGNOSTIC.get(modele.systeme)
     if not commande:
         afficher("  (Windows : les journaux des rôles sont déjà dans le dossier du lab)")
         return []
-    utilisateur = "root" if modele.systeme == "opnsense" else "vforge"
+    utilisateur = "root" if modele.systeme == "opnsense" else "forgewright"
     mot_de_passe = Coffre(params.coffre).lire(maitre, secret_admin(lab))
     dossier = dossier_lab(params, lab) / nom
     horodatage = datetime.now().strftime("%Y%m%d-%H%M%S")
     if not vmware.executer_invite(vmx, utilisateur, mot_de_passe, "/bin/sh", "-c",
-                                  f"( {commande} ) > /tmp/vforge-diagnostic.txt 2>&1", delai=120):
+                                  f"( {commande} ) > /tmp/forgewright-diagnostic.txt 2>&1", delai=120):
         afficher(f"  connexion refusée pour {utilisateur} avec le mot de passe du lab : la configuration du premier"
                  " démarrage n'a pas été écrite (le mot de passe est appliqué en dernier).")
         return []
     fichiers = []
-    for source, cible in (("/tmp/vforge-diagnostic.txt", f"diagnostic-{horodatage}.txt"),
+    for source, cible in (("/tmp/forgewright-diagnostic.txt", f"diagnostic-{horodatage}.txt"),
                           ("/conf/config.xml", f"config-{horodatage}.xml")):
         if source == "/conf/config.xml" and modele.systeme != "opnsense":
             continue
@@ -470,7 +473,7 @@ def arreter(params: Parametres, lab: str, vmware: VMware | None = None, afficher
             regler_vmx(vmx, REGLAGES_SOBRIETE)
         # Mot de passe du premier démarrage : lu et effacé en mémoire par la machine, mais toujours écrit dans son
         # .vmx sur le disque du PC. Il est dans le coffre : on le retire du fichier dès que la machine est éteinte.
-        VMware.retirer_guestinfo(vmx, ["vforge.mdp"])
+        VMware.retirer_guestinfo(vmx, ["forgewright.mdp"])
     return nombre
 
 
@@ -502,7 +505,7 @@ def labs_deployes(params: Parametres) -> list[str]:
 
 # --- Instantanés du lab -----------------------------------------------------------------------------
 
-PREFIXE_INSTANTANE = "vforge-"
+PREFIXE_INSTANTANE = "forgewright-"
 NOM_INSTANTANE = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 
 
@@ -677,7 +680,7 @@ def ping(vmware: VMware, vmx: Path, systeme: str, utilisateur: str, mot_de_passe
 def port_joignable(vmware: VMware, vmx: Path, mot_de_passe: str, adresse: str, port: str) -> bool:
     """Depuis une Debian : une connexion TCP s'établit-elle vers adresse:port (en 4 s au plus) ?
     Seule une connexion établie compte : un pare-feu qui bloque peut refuser aussi vite qu'un port fermé."""
-    return vmware.executer_invite(vmx, "vforge", mot_de_passe, "/bin/bash", "-c",
+    return vmware.executer_invite(vmx, "forgewright", mot_de_passe, "/bin/bash", "-c",
                                   f"timeout 4 bash -c '</dev/tcp/{adresse}/{port}' 2>/dev/null")
 
 
@@ -743,14 +746,14 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
     # Services web : la page d'accueil répond sur la machine elle-même.
     for vm in machines:
         if "glpi" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
-            obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "vforge", mot_de_passe,
+            obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "forgewright", mot_de_passe,
                                             "/usr/bin/curl", "-fsS", "-o", "/dev/null", "http://localhost/")
             resultats.append({"source": vm.nom, "test": "GLPI répond", "attendu": True, "obtenu": obtenu})
             afficher(f"  [{'ok' if obtenu else 'ÉCART':^5}] {vm.nom:<12} {'GLPI répond (HTTP)':<38} "
                      f"{'oui' if obtenu else 'non'}")
 
         if "nextcloud" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
-            obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "vforge", mot_de_passe, "/bin/sh",
+            obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "forgewright", mot_de_passe, "/bin/sh",
                                             "-c", "curl -fsS http://localhost/status.php | grep -q installed..true")
             resultats.append({"source": vm.nom, "test": "Nextcloud répond", "attendu": True, "obtenu": obtenu})
             afficher(f"  [{'ok' if obtenu else 'ÉCART':^5}] {vm.nom:<12} {'Nextcloud répond (status.php)':<38} "

@@ -31,12 +31,12 @@ class Connexion:
 
 def test_jeton_dans_l_en_tete_et_parametres_get_dans_l_adresse(monkeypatch):
     journal = []
-    px = pxm.Proxmox("10.0.0.1", "admin@pve!vforge=secret", "ab" * 32)
+    px = pxm.Proxmox("10.0.0.1", "admin@pve!forgewright=secret", "ab" * 32)
     monkeypatch.setattr(px, "_connexion", lambda: Connexion(journal, donnees=[{"volid": "x"}]))
     assert px.requete("GET", "/nodes/n/storage/local/content", {"content": "import"}) == [{"volid": "x"}]
     methode, chemin, corps, entetes = journal[0]
     assert chemin == "/api2/json/nodes/n/storage/local/content?content=import" and corps is None
-    assert entetes["Authorization"] == "PVEAPIToken=admin@pve!vforge=secret"
+    assert entetes["Authorization"] == "PVEAPIToken=admin@pve!forgewright=secret"
     px.requete("POST", "/nodes/n/qemu", {"vmid": 9000, "name": "m"})
     assert journal[1][2] == "vmid=9000&name=m"
 

@@ -2,7 +2,7 @@
 # Droits minimaux : simple utilisateur du domaine, mot de passe sans expiration.
 param([string]$Nom, [string]$Mdp, [string]$Description)
 $ErrorActionPreference = "Stop"
-Start-Transcript -Path C:\VForge\role-compte-service.log -Force | Out-Null
+Start-Transcript -Path C:\ForgeWright\role-compte-service.log -Force | Out-Null
 try {
     $secret = ConvertTo-SecureString $Mdp -AsPlainText -Force
     $compte = Get-ADUser -Filter "SamAccountName -eq '$Nom'"

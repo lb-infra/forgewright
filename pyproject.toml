@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgewright"
-version = "2.0.0"
+version = "2.1.0"
 description = "Déploiement automatisé d'infrastructures réseau virtuelles pour labs BTS SIO SISR"
 readme = "README.md"
 license = "MIT"

@@ -15,7 +15,7 @@ apt-get update -q
 apt-get install -y -q mariadb-server >/dev/null
 
 echo "==> Écoute sur ${ADRESSE} uniquement"
-cat > /etc/mysql/mariadb.conf.d/99-vforge.cnf <<CNF
+cat > /etc/mysql/mariadb.conf.d/99-forgewright.cnf <<CNF
 [mysqld]
 bind-address = ${ADRESSE}
 CNF

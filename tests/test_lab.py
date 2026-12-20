@@ -76,13 +76,13 @@ def params(tmp_path, monkeypatch):
         dossier = p.modeles / nom / "20261207-1200"
         dossier.mkdir(parents=True)
         (dossier / f"{nom}.vmx").write_text("", encoding="utf-8")
-        (dossier / "modele.json").write_text("{}", encoding="utf-8")
+        (dossier / "modele.json").write_text('{"identifiants": "forgewright"}', encoding="utf-8")
     return p
 
 
 def test_identifiant_de_segment_stable_et_au_format_vmware():
-    a = lab.identifiant_segment("vforge-tp-ad-glpi-dmz")
-    assert a == lab.identifiant_segment("vforge-tp-ad-glpi-dmz") != lab.identifiant_segment("vforge-tp-ad-glpi-clients")
+    a = lab.identifiant_segment("forgewright-tp-ad-glpi-dmz")
+    assert a == lab.identifiant_segment("forgewright-tp-ad-glpi-dmz") != lab.identifiant_segment("forgewright-tp-ad-glpi-clients")
     assert a.startswith("52 ") and len(a.replace(" ", "").replace("-", "")) == 32 and a[23] == "-"
 
 
@@ -103,19 +103,19 @@ def test_deployer_puis_redeployer_puis_detruire(params, monkeypatch):
     assert 'ethernet4.virtualDev = "vmxnet3"' in fw and "generatedAddress" not in fw
     mac_dmz = lab.adresse_mac("tp-ad-glpi", "FW-01", 3)
     assert f'ethernet3.address = "{mac_dmz}"' in fw and f"{mac_dmz}=dmz=10.1.30.254/24" in fw
-    assert 'guestinfo.vforge.lan = "admin"' in fw and 'guestinfo.vforge.domaine = "vertex.internal"' in fw
+    assert 'guestinfo.forgewright.lan = "admin"' in fw and 'guestinfo.forgewright.domaine = "vertex.internal"' in fw
 
     vmx = Path(etat["machines"]["SRV-RP"]["vmx"]).read_text(encoding="utf-8")
     assert 'ethernet0.connectionType = "pvn"' in vmx and 'connectionType = "nat"' not in vmx
-    assert f'ethernet0.pvnID = "{lab.identifiant_segment("vforge-tp-ad-glpi-dmz")}"' in vmx
-    assert 'memsize = "1024"' in vmx and 'guestinfo.vforge.ip = "10.1.30.10/24"' in vmx
-    assert 'guestinfo.vforge.dns = "10.1.30.254"' in vmx  # DMZ : résolveur du pare-feu
+    assert f'ethernet0.pvnID = "{lab.identifiant_segment("forgewright-tp-ad-glpi-dmz")}"' in vmx
+    assert 'memsize = "1024"' in vmx and 'guestinfo.forgewright.ip = "10.1.30.10/24"' in vmx
+    assert 'guestinfo.forgewright.dns = "10.1.30.254"' in vmx  # DMZ : résolveur du pare-feu
     client = Path(etat["machines"]["CLI-W11-01"]["vmx"]).read_text(encoding="utf-8")
-    assert 'guestinfo.vforge.ip = "dhcp"' in client and "vforge.passerelle" not in client
+    assert 'guestinfo.forgewright.ip = "dhcp"' in client and "forgewright.passerelle" not in client
 
     # Mode examen : mot de passe simple, le même pour tout le lab, gardé dans le coffre.
     mdp = Coffre(params.coffre).lire("maitre-de-test-1", lab.secret_admin("tp-ad-glpi"))
-    assert mdp.startswith("Lab") and f'guestinfo.vforge.mdp = "{mdp}"' in vmx
+    assert mdp.startswith("Lab") and f'guestinfo.forgewright.mdp = "{mdp}"' in vmx
 
     # Deuxième déploiement, machines allumées : rien n'est recréé ni redémarré.
     vmware2 = FausseVMware()
@@ -170,7 +170,7 @@ def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
             return True
 
         def copier_vers_invite(self, vmx, u, m, source, cible):
-            if source.name in ("role-glpi.env", "role-reverse-proxy.env", "vforge-web.crt"):
+            if source.name in ("role-glpi.env", "role-reverse-proxy.env", "forgewright-web.crt"):
                 deposes.append(source.read_text(encoding="utf-8"))
 
         def copier_depuis_invite(self, vmx, u, m, source, cible):
@@ -189,7 +189,7 @@ def test_roles_dans_le_bon_ordre(params, monkeypatch, tmp_path):
                        ("SRV-DC01", "role-dns.ps1"), ("SRV-DC01", "role-ldaps.ps1"),
                        ("SRV-DC01", "role-compte-service.ps1"),
                        ("SRV-GLPI", "role-glpi.sh"), ("SRV-RP", "role-reverse-proxy.sh")]
-    assert appels[-1][2] == "vforge"  # Linux : compte d'automatisation, sudo dans le script
+    assert appels[-1][2] == "forgewright"  # Linux : compte d'automatisation, sudo dans le script
     # Paramètres GLPI transmis par fichier (jamais en ligne de commande), puis supprimés de l'hôte.
     assert "BASEDN=DC=vertex,DC=internal" in deposes[0] and "NOM_WEB=glpi.vertex.internal" in deposes[0]
     assert "URL_PUBLIQUE=https://glpi.vertex.internal" in deposes[0]
@@ -234,7 +234,7 @@ def test_attente_arretee_par_une_erreur_signalee(tmp_path):
 
     class VM(FausseVMware):
         def lire_variable_invite(self, v, nom):
-            return "erreur KeyError: '00:50:56:00:00:09'" if nom == "vforge.etat" else ""
+            return "erreur KeyError: '00:50:56:00:00:09'" if nom == "forgewright.etat" else ""
 
     etat = {"lab": "essai", "machines": {"FW-01": {"vmx": str(vmx)}}}
     with pytest.raises(lab.ErreurLab, match="FW-01 signale une erreur.*KeyError.*lab diagnostic essai FW-01"):
@@ -245,9 +245,9 @@ def test_guestinfo_encode_le_caractere_d_echappement_vmware(tmp_path):
     from forgewright.vmware import VMware
     vmx = tmp_path / "FW-01.vmx"
     vmx.write_text('displayName = "FW-01"\n', encoding="utf-8")
-    VMware.definir_guestinfo(vmx, {"vforge.publication": "10.5.20.10|10.5.10.10:80"})
+    VMware.definir_guestinfo(vmx, {"forgewright.publication": "10.5.20.10|10.5.10.10:80"})
     # « |10 » non encodé serait lu par VMware comme le caractère de contrôle 0x10.
-    assert 'guestinfo.vforge.publication = "10.5.20.10|7C10.5.10.10:80"' in vmx.read_text(encoding="utf-8")
+    assert 'guestinfo.forgewright.publication = "10.5.20.10|7C10.5.10.10:80"' in vmx.read_text(encoding="utf-8")
 
 
 def test_base_glpi_sur_serveur_dedie(params, archive_glpi):
@@ -314,7 +314,7 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
     etat["machines"]["SRV-DC01"]["roles"].append("dhcp")
     lab.ecrire_etat(params, etat)
     lab.restaurer(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
-    assert actions == [("prendre", "vforge-initial"), ("restaurer", "vforge-initial"), ("demarrer", "SRV-DC01.vmx")]
+    assert actions == [("prendre", "forgewright-initial"), ("restaurer", "forgewright-initial"), ("demarrer", "SRV-DC01.vmx")]
     assert lab.lire_etat(params, "essai")["machines"]["SRV-DC01"]["roles"] == ["ad-foret"]
     with pytest.raises(lab.ErreurLab, match="existe déjà"):
         lab.instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
@@ -326,7 +326,7 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
     lab.restaurer(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
     supprimes = []
     VM.supprimer_instantane = lambda self, v, nom: supprimes.append(v.name)
-    VM.instantanes = lambda self, v: ["vforge-initial"]
+    VM.instantanes = lambda self, v: ["forgewright-initial"]
     lab.supprimer_instantane(params, "essai", "initial", vmware=VM(), afficher=lambda _: None)
     assert ("demarrer", "SRV-RP.vmx") not in actions and supprimes == ["SRV-DC01.vmx"]
     # Instantané déjà supprimé dans VMware (reprise après un échec) : seul l'état est nettoyé.
@@ -394,7 +394,7 @@ def test_clones_sans_fichier_memoire(params, monkeypatch):
     etat = _lab_deploye(params, monkeypatch, FausseVMware())
     for machine in etat["machines"].values():
         texte = Path(machine["vmx"]).read_text(encoding="utf-8")
-        assert 'mainMem.useNamedFile = "FALSE"' in texte and "guestinfo.vforge.mdp" in texte
+        assert 'mainMem.useNamedFile = "FALSE"' in texte and "guestinfo.forgewright.mdp" in texte
 
 
 def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch):
@@ -415,7 +415,7 @@ def test_arret_propre_dans_l_ordre_puis_redemarrage_inverse(params, monkeypatch)
     assert 'mainMem.useNamedFile = "FALSE"' in ancienne.read_text(encoding="utf-8")
     assert not vmware.demarrees
     for machine in etat["machines"].values():  # mot de passe du premier démarrage retiré des .vmx
-        assert "guestinfo.vforge.mdp" not in Path(machine["vmx"]).read_text(encoding="utf-8")
+        assert "guestinfo.forgewright.mdp" not in Path(machine["vmx"]).read_text(encoding="utf-8")
 
     vmware.demarrees.clear()
     (ancienne.parent / "SRV-RP.vmss").unlink()

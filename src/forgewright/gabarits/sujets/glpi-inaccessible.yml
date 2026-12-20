@@ -1,5 +1,5 @@
 # Dépannage : GLPI ne répond plus. Une cause est tirée au sort parmi les variantes compatibles avec le lab.
-# Les variables %nom% sont remplacées par les valeurs du lab (voir vforge/entrainement.py, contexte()).
+# Les variables %nom% sont remplacées par les valeurs du lab (voir forgewright/entrainement.py, contexte()).
 id: glpi-inaccessible
 type: depannage
 titre: Personne n'accède plus à GLPI
@@ -12,7 +12,7 @@ specifications:
   - Identifier la cause exacte de la panne, pas seulement la contourner.
   - La correction doit tenir après un redémarrage des serveurs.
 documents:
-  - Fiches des machines (vforge lab fiche) et schéma réseau du lab.
+  - Fiches des machines (forgewright lab fiche) et schéma réseau du lab.
 production:
   - GLPI de nouveau accessible en HTTPS depuis le PC.
 documentation:
@@ -41,7 +41,7 @@ pannes:
     necessite: [bdd]
     actions:
       - machine: bdd
-        commande: sed -i 's/^bind-address.*/bind-address = 127.0.0.1/' /etc/mysql/mariadb.conf.d/99-vforge.cnf && systemctl restart mariadb
+        commande: sed -i 's/^bind-address.*/bind-address = 127.0.0.1/' /etc/mysql/mariadb.conf.d/99-forgewright.cnf && systemctl restart mariadb
     controle:
       machine: glpi
       commande: timeout 4 bash -c '</dev/tcp/%ip_bdd%/3306'

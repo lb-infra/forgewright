@@ -1,16 +1,16 @@
-﻿# Lance un script de rôle VForge dans une VM Windows de Proxmox (appelé par l'agent invité QEMU, en SYSTEM).
+﻿# Lance un script de rôle ForgeWright dans une VM Windows de Proxmox (appelé par l'agent invité QEMU, en SYSTEM).
 # Sous VMware, les VMware Tools lancent le rôle sous le compte demandé ; l'agent invité, lui, ne connaît que
 # SYSTEM. Ce lanceur rétablit la règle là où elle compte :
 # - compte du domaine (DOMAINE\Administrateur) : le rôle tourne sous ce compte, par une tâche planifiée
 #   temporaire (autoriser un serveur DHCP dans l'AD, par exemple, demande un administrateur du domaine) ;
 # - compte local ou aucun : le rôle tourne en SYSTEM, qui a au moins les droits de l'administrateur local
 #   (sur Windows 11, une tâche sous l'administrateur local reste « en file d'attente » sans jamais démarrer).
-# Les paramètres (mots de passe compris) arrivent dans C:\VForge\role-<nom>.json, jamais sur une ligne de
+# Les paramètres (mots de passe compris) arrivent dans C:\ForgeWright\role-<nom>.json, jamais sur une ligne de
 # commande ; le fichier est effacé dès sa lecture. Code de sortie : celui du script de rôle.
 param([string]$Nom, [switch]$Interne)
-$fichier = "C:\VForge\role-$Nom.json"
+$fichier = "C:\ForgeWright\role-$Nom.json"
 # Journal du lanceur, à part : le script de rôle réécrit role-<nom>.log (Start-Transcript -Force).
-$suivi = "C:\VForge\lanceur-$Nom.log"
+$suivi = "C:\ForgeWright\lanceur-$Nom.log"
 function Noter($texte) { "$(Get-Date -Format s) $texte" | Out-File $suivi -Append -Encoding utf8; Write-Output $texte }
 
 if ($Interne) {
@@ -19,7 +19,7 @@ if ($Interne) {
     Remove-Item $fichier -Force
     $parametres = @{}
     $donnees.parametres.PSObject.Properties | ForEach-Object { $parametres[$_.Name] = [string]$_.Value }
-    & "C:\VForge\role-$Nom.ps1" @parametres
+    & "C:\ForgeWright\role-$Nom.ps1" @parametres
     exit $LASTEXITCODE
 }
 
@@ -29,7 +29,7 @@ if ($donnees.compte -and $donnees.compte -notmatch "\\") { $donnees.compte = "" 
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
     Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like "*executer-role.ps1 -Nom $Nom*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Get-ScheduledTask -TaskName "VForgeRole-$Nom" -ErrorAction SilentlyContinue |
+Get-ScheduledTask -TaskName "ForgeWrightRole-$Nom" -ErrorAction SilentlyContinue |
     ForEach-Object { Stop-ScheduledTask -TaskName $_.TaskName; Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false }
 Remove-Item $suivi -Force -ErrorAction SilentlyContinue
 Noter "lanceur du rôle $Nom (compte demandé : $(if ($donnees.compte) { $donnees.compte } else { 'SYSTEM' }))"
@@ -42,9 +42,9 @@ if (-not $donnees.compte) {
 $compte, $mdp = $donnees.compte, $donnees.mdp_compte
 $donnees.PSObject.Properties.Remove("mdp_compte")
 $donnees | ConvertTo-Json -Depth 4 -Compress | Set-Content $fichier -Encoding UTF8
-$tache = "VForgeRole-$Nom"
+$tache = "ForgeWrightRole-$Nom"
 $action = New-ScheduledTaskAction -Execute powershell.exe `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\VForge\executer-role.ps1 -Nom $Nom -Interne"
+    -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\ForgeWright\executer-role.ps1 -Nom $Nom -Interne"
 $reglages = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 2) -AllowStartIfOnBatteries
 try {
     Register-ScheduledTask -TaskName $tache -Action $action -User $compte -Password $mdp -RunLevel Highest `

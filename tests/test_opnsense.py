@@ -2,7 +2,7 @@ import importlib.util
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-SCRIPT = Path(__file__).parent.parent / "src" / "forgewright" / "gabarits" / "opnsense" / "scripts" / "vforge-premier-demarrage.py"
+SCRIPT = Path(__file__).parent.parent / "src" / "forgewright" / "gabarits" / "opnsense" / "scripts" / "forgewright-premier-demarrage.py"
 USINE = """<?xml version="1.0"?>
 <opnsense><system><hostname>OPNsense</hostname><domain>localdomain</domain>
 <user><name>root</name><password>ancien</password></user></system>
@@ -38,14 +38,14 @@ def test_configuration_du_pare_feu(tmp_path, monkeypatch):
     assert interfaces.find("lan/if").text == "vmx3" and interfaces.find("lan/ipaddr").text == "10.1.99.254"
     assert interfaces.find("opt1/descr").text == "SERVEURS" and interfaces.find("opt2/subnet").text == "24"
     regles = {r.findtext("descr"): r for r in racine.find("filter").findall("rule")}
-    assert "usine" not in regles and "VForge : clients vers serveurs" in regles
+    assert "usine" not in regles and "ForgeWright : clients vers serveurs" in regles
     # Internet sans les autres zones : destination « tout sauf 10.0.0.0/8 ».
-    internet = regles["VForge : serveurs vers Internet"]
+    internet = regles["ForgeWright : serveurs vers Internet"]
     assert internet.findtext("destination/address") == "10.0.0.0/8" and internet.findtext("destination/not") == "1"
     assert internet.find("destination/any") is None
-    assert regles["VForge : serveurs, ping de la passerelle"].findtext("destination/network") == "opt1ip"
-    assert regles["VForge : admin, DNS de la passerelle"].findtext("destination/port") == "53"
-    assert regles["VForge : administration vers toutes les zones"].find("destination/any") is not None
+    assert regles["ForgeWright : serveurs, ping de la passerelle"].findtext("destination/network") == "opt1ip"
+    assert regles["ForgeWright : admin, DNS de la passerelle"].findtext("destination/port") == "53"
+    assert regles["ForgeWright : administration vers toutes les zones"].find("destination/any") is not None
     assert racine.findtext("system/hostname") == "fw-01" and signaux == ["pret"]
     # Relais DHCP de la zone clients vers le contrôleur, et réponse autorisée côté serveurs.
     relais = racine.find("OPNsense/DHCRelay")

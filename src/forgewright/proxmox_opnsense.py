@@ -101,7 +101,7 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
         "ide2": f"local:iso/{nom_iso},media=cdrom", "boot": "order=ide2;scsi0", "net0": "virtio,bridge=vmbr0",
         "agent": "enabled=1", "description": "ForgeWright : OPNsense, agent invite QEMU"}))
     fichiers = {"/preparation.sh": (GABARITS / "preparation-proxmox.sh").read_bytes(),
-                "/vforge-premier-demarrage.py": (GABARITS / "vforge-premier-demarrage.py").read_bytes()}
+                "/forgewright-premier-demarrage.py": (GABARITS / "forgewright-premier-demarrage.py").read_bytes()}
     serveur = constructeur.demarrer_serveur(ip_serveur, fichiers)
     url = f"http://{ip_serveur}:{serveur.server_port}"
     clavier = Clavier(px, noeud, ID_MODELE_OPNSENSE, hote, captures)
@@ -139,9 +139,9 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
         clavier.etape("shell", [("texte", "8"), ("touche", "entree")], attente=3)
         afficher("  Préparation (agent invité QEMU, configuration au premier démarrage)")
         clavier.etape("preparation", [
-            ("texte", f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env VFORGE_URL={url} "
+            ("texte", f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env FORGEWRIGHT_URL={url} "
                       f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
-                      "grep -q VFORGE-OK /tmp/p.log && shutdown -p now'"),
+                      "grep -q FORGEWRIGHT-OK /tmp/p.log && shutdown -p now'"),
             ("touche", "entree")], attente=10)
         limite = time.monotonic() + 1800
         while "/journal" not in fichiers:
@@ -153,7 +153,7 @@ def construire(px: pxm.Proxmox, hote, mot_de_passe: str, captures: Path, url_iso
         (captures / "preparation.log").write_text(journal, encoding="utf-8")
         for ligne in journal.splitlines():
             afficher("    " + ligne)
-        if "VFORGE-OK" not in journal:
+        if "FORGEWRIGHT-OK" not in journal:
             raise pxm.ErreurProxmox(f"Échec de la préparation d'OPNsense (journal ci-dessus, captures dans {captures}).")
     finally:
         serveur.shutdown()
@@ -178,7 +178,7 @@ def essayer(px: pxm.Proxmox, afficher=print) -> str:
         etat = ""
         while not etat:
             try:
-                etat = pxm.lire_fichier(px, noeud, ID_ESSAI_OPNSENSE, "/var/db/vforge/etat").strip()
+                etat = pxm.lire_fichier(px, noeud, ID_ESSAI_OPNSENSE, "/var/db/forgewright/etat").strip()
             except pxm.ErreurProxmox:
                 etat = ""
             if not etat and time.monotonic() > limite:

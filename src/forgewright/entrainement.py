@@ -180,7 +180,7 @@ def executer(vmware, vmx: Path, vm: VMPlanifiee, plan: Plan, mot_de_passe: str, 
     systeme = CATALOGUE[vm.modele].systeme
     if systeme == "linux":
         code = base64.b64encode(commande.encode("utf-8")).decode("ascii")
-        return vmware.executer_invite(vmx, "vforge", mot_de_passe, "/bin/bash", "-c",
+        return vmware.executer_invite(vmx, "forgewright", mot_de_passe, "/bin/bash", "-c",
                                       f"echo {code} | base64 -d | sudo -n bash", delai=delai)
     if systeme == "windows":
         utilisateur = f"{plan.netbios}\\Administrateur" if (vm.domaine or "ad-foret" in vm.roles) else "Administrateur"

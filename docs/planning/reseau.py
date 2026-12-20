@@ -1,4 +1,4 @@
-"""Chantier Proxmox de VForge : tâches, réseau PERT (activités sur flèches), calcul des dates."""
+"""Chantier Proxmox de ForgeWright : tâches, réseau PERT (activités sur flèches), calcul des dates."""
 from datetime import date, timedelta
 
 # code, libellé, durée (jours ouvrés), événement de départ, événement d'arrivée

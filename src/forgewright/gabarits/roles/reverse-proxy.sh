@@ -4,7 +4,7 @@
 # - certificat émis par l'autorité de certification du lab (contrainte au domaine du lab) ;
 # - en-têtes de sécurité (HSTS, nosniff, protection contre l'intégration dans un cadre) ;
 # - chaque site relaie vers son service, dans la zone serveurs, par le seul flux ouvert sur le pare-feu.
-# Paramètres dans /tmp/role-reverse-proxy.env ; certificat et clé dans /tmp/vforge-web.{crt,key}.
+# Paramètres dans /tmp/role-reverse-proxy.env ; certificat et clé dans /tmp/forgewright-web.{crt,key}.
 set -eu
 . /tmp/role-reverse-proxy.env
 rm -f /tmp/role-reverse-proxy.env
@@ -15,15 +15,15 @@ apt-get update -q >/dev/null
 apt-get install -y -q nginx >/dev/null
 
 echo "==> Certificat du lab"
-install -d -m 750 -o root -g www-data /etc/nginx/vforge
-install -m 644 /tmp/vforge-web.crt /etc/nginx/vforge/web.crt
-install -m 640 -g www-data /tmp/vforge-web.key /etc/nginx/vforge/web.key
-rm -f /tmp/vforge-web.crt /tmp/vforge-web.key
+install -d -m 750 -o root -g www-data /etc/nginx/forgewright
+install -m 644 /tmp/forgewright-web.crt /etc/nginx/forgewright/web.crt
+install -m 640 -g www-data /tmp/forgewright-web.key /etc/nginx/forgewright/web.key
+rm -f /tmp/forgewright-web.crt /tmp/forgewright-web.key
 
 # nginx.conf de Debian règle déjà ssl_protocols, ssl_prefer_server_ciphers et server_tokens au niveau http :
 # tous les réglages ForgeWright sont posés dans chaque site (niveau server, prioritaire). Un doublon au niveau
 # http ferait échouer la configuration.
-rm -f /etc/nginx/conf.d/vforge-securite.conf
+rm -f /etc/nginx/conf.d/forgewright-securite.conf
 
 # « http2 on; » existe depuis nginx 1.25.1 (Debian 13 : 1.26) ; avant, HTTP/2 se déclare sur la ligne listen.
 VERSION=$(nginx -v 2>&1 | sed 's|.*nginx/||; s| .*||')
@@ -34,11 +34,11 @@ else
     ECOUTE="listen 443 ssl http2;"
 fi
 
-rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/vforge-*
+rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/forgewright-*
 # SITES : « nom|adresse:port;... »
 echo "${SITES}" | tr ';' '\n' | while IFS='|' read -r nom cible; do
     [ -n "${nom}" ] || continue
-    cat > "/etc/nginx/sites-available/vforge-${nom}" <<NGINX
+    cat > "/etc/nginx/sites-available/forgewright-${nom}" <<NGINX
 server {
     listen 80;
     server_name ${nom};
@@ -47,11 +47,11 @@ server {
 server {
     ${ECOUTE}
     server_name ${nom};
-    ssl_certificate /etc/nginx/vforge/web.crt;
-    ssl_certificate_key /etc/nginx/vforge/web.key;
+    ssl_certificate /etc/nginx/forgewright/web.crt;
+    ssl_certificate_key /etc/nginx/forgewright/web.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
-    ssl_session_cache shared:VFORGE:10m;
+    ssl_session_cache shared:FORGEWRIGHT:10m;
     server_tokens off;
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
@@ -67,7 +67,7 @@ server {
     }
 }
 NGINX
-    ln -sf "/etc/nginx/sites-available/vforge-${nom}" "/etc/nginx/sites-enabled/vforge-${nom}"
+    ln -sf "/etc/nginx/sites-available/forgewright-${nom}" "/etc/nginx/sites-enabled/forgewright-${nom}"
     echo "==> Site https://${nom}/ -> http://${cible}/"
 done
 if ! nginx -t 2>/tmp/nginx-test.txt; then

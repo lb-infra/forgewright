@@ -21,7 +21,7 @@ def test_gabarits_reels_sans_variable_restante():
         rendu = gabarits.rendre(windows, {"build_password": "Mdp1!", "image_index": "1",
                                           "admin_user": "Administrateur", "poste_client": client,
                                           "connexion_auto": not client, "pilotes_virtio": ""})
-        assert "${" not in rendu and "%{" not in rendu and "vforge-ssh.ps1" in rendu
+        assert "${" not in rendu and "%{" not in rendu and "forgewright-ssh.ps1" in rendu
         assert ("LabConfig" in rendu) is client
         assert ("<AutoLogon>" in rendu) is not client  # aucune session interactive sur le poste client
     debian = (constructeur.DOSSIER_GABARITS / "debian13" / "preseed.pkrtpl").read_text(encoding="utf-8")
@@ -42,12 +42,12 @@ def test_vmx_puis_nettoyage(tmp_path):
 def test_iso_de_configuration(tmp_path):
     from forgewright.iso import creer_iso
 
-    iso = creer_iso(tmp_path / "config.iso", {"autounattend.xml": b"<unattend/>", "vforge.pub": b"ssh-ed25519 AAAA"})
+    iso = creer_iso(tmp_path / "config.iso", {"autounattend.xml": b"<unattend/>", "forgewright.pub": b"ssh-ed25519 AAAA"})
     image = pycdlib.PyCdlib()
     image.open(str(iso))
     noms = {e.file_identifier().decode("utf-16-be") for e in image.list_children(joliet_path="/")}
     image.close()
-    assert {"autounattend.xml", "vforge.pub"} <= noms
+    assert {"autounattend.xml", "forgewright.pub"} <= noms
 
 
 def test_serveur_de_preconfiguration():
@@ -121,7 +121,7 @@ def test_connecter_vm_suit_le_changement_d_adresse(monkeypatch):
         return "client"
 
     monkeypatch.setattr(constructeur, "connecter", faux_connecter)
-    assert constructeur.connecter_vm(vmware, Path("x.vmx"), "vforge", 600, mot_de_passe="p",
+    assert constructeur.connecter_vm(vmware, Path("x.vmx"), "forgewright", 600, mot_de_passe="p",
                                      afficher=lambda _: None) == ("10.0.0.2", "client")
 
 

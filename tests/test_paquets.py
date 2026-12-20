@@ -32,7 +32,7 @@ def _version(params, nom="win11", version="20261207-2237"):
     (dossier / "disk.vmdk").write_bytes(b"D" * 8000)
     (dossier / "disk-000001.vmdk").write_bytes(b"instantane")
     (dossier / "nvram").write_bytes(b"nvram")
-    (dossier / f"{nom}.vmsd").write_text('snapshot0.displayName = "vforge-base"\n', encoding="utf-8")
+    (dossier / f"{nom}.vmsd").write_text('snapshot0.displayName = "forgewright-base"\n', encoding="utf-8")
     (dossier / f"{nom}.vmx").write_text(
         'memsize = "4096"\nnumvcpus = "2"\nfirmware = "efi"\nguestOS = "windows11-64"\n'
         'nvme0:0.fileName = "disk-000001.vmdk"\nextendedConfigFile = "win11.vmxf"\n', encoding="utf-8")

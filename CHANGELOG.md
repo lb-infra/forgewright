@@ -3,6 +3,28 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## 2.1.0 - 20/12/2026
+
+Fin du changement de nom : les noms techniques inscrits dans les machines passent eux aussi de VForge à
+ForgeWright. Les fichiers de lab et les commandes ne changent pas ; **les modèles sont à reconstruire**.
+
+### Changements
+
+- Dans les machines : compte d'automatisation `forgewright` des Debian, dossier `C:\ForgeWright` des Windows,
+  variables `guestinfo.forgewright.*`, tâches planifiées `ForgeWrightAgent` et `ForgeWrightScellement`, scripts de
+  premier démarrage d'OPNsense, descriptions des règles du pare-feu (« ForgeWright : ... »), instantanés
+  `forgewright-*`.
+- Sous Proxmox : stockage `forgewright` et jeton d'API `admin@pve!forgewright`.
+- Sur le PC : clé SSH `ssh/forgewright` dans le coffre, marqueur `# forgewright <lab>` dans le fichier hosts,
+  certificat `ac-forgewright-<lab>.crt`, règle de pare-feu « ForgeWright - Packer HTTP depuis VMnet8 ».
+
+### Reprise d'une installation 2.0.0
+
+- Un modèle construit avant la 2.1.0 est refusé au déploiement et au test, avec la commande qui le reconstruit.
+- La règle de pare-feu créée sous l'ancien nom fonctionne toujours ; `forgewright diagnostic --corriger` (en
+  Administrateur) lui donne son nom actuel.
+- Les labs déployés avec les anciens modèles sont à détruire puis redéployer.
+
 ## 2.0.0 - 19/12/2026
 
 Le projet change de nom : **VForge devient ForgeWright**. Le nom VForge était déjà pris (paquet Python `vforge`,

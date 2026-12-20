@@ -363,7 +363,7 @@ def attendre_arret(vmware: VMware, vmx: Path, delai: int, surveiller_scellement:
             raise ErreurConstruction(f"La VM ne s'est pas éteinte après {delai // 60} min")
         if surveiller_scellement:
             # Le script de scellement signale lui-même un échec (sysprep refusé...) : inutile d'attendre.
-            etat = vmware.lire_variable_invite(vmx, "vforge.scellement")
+            etat = vmware.lire_variable_invite(vmx, "forgewright.scellement")
             if etat.startswith("echec"):
                 raise ErreurConstruction(f"Le scellement a échoué dans la VM : {etat[6:].strip()}")
         time.sleep(10)
@@ -430,7 +430,7 @@ def construire_debian(sortie: Path, iso: Path, mot_de_passe: str, cle_publique: 
         ])
         console.fermer()
         afficher("==> Installation de Debian (environ 5 minutes)")
-        ip_vm, client = connecter_vm(vmware, vmx, "vforge", 3600, mot_de_passe=mot_de_passe, afficher=afficher)
+        ip_vm, client = connecter_vm(vmware, vmx, "forgewright", 3600, mot_de_passe=mot_de_passe, afficher=afficher)
     finally:
         serveur.shutdown()
     afficher(f"==> Connecté en SSH ({ip_vm}), préparation")
@@ -442,7 +442,7 @@ def construire_debian(sortie: Path, iso: Path, mot_de_passe: str, cle_publique: 
         raise ErreurConstruction("Échec du script de préparation")
     afficher("==> Scellement")
     try:
-        client.exec_command("sudo /usr/local/sbin/vforge-scellement")
+        client.exec_command("sudo /usr/local/sbin/forgewright-scellement")
         time.sleep(5)
     finally:
         client.close()
@@ -463,10 +463,10 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     sortie.mkdir(parents=True)
     config = creer_iso(sortie / "config.iso", {
         "autounattend.xml": reponses.encode("utf-8"),
-        "vforge-ssh.ps1": (gabarits / "scripts" / "vforge-ssh.ps1").read_bytes(),
+        "forgewright-ssh.ps1": (gabarits / "scripts" / "forgewright-ssh.ps1").read_bytes(),
         "openssh.msi": msi_openssh,
-        "vforge.pub": (cle_publique + "\n").encode("ascii"),
-    }, volume="VFORGE_CONFIG")
+        "forgewright.pub": (cle_publique + "\n").encode("ascii"),
+    }, volume="FW_CONFIG")
     materiel = Materiel(variables["vm_name"], variables["guest_os_type"], 2, 4096, 61440, "e1000e")
     afficher("==> Création du disque virtuel")
     creer_disque(vmware, sortie / "disk.vmdk", materiel.disque_mo)
@@ -504,9 +504,9 @@ def preparer_windows(client: paramiko.SSHClient, admin: str, cle_publique: str, 
     afficher("==> Préparation")
     envoyer_windows(client, (DOSSIER_GABARITS / "windows" / "scripts" / "preparation.ps1").read_bytes(),
                     r"C:\Windows\Temp\preparation.ps1")
-    environnement = (f"$env:VFORGE_ADMIN = '{admin}'; $env:VFORGE_CLE_SSH = '{cle_publique}'; "
-                     f"$env:VFORGE_CLIENT = '{'true' if client_poste else 'false'}'; "
-                     f"$env:VFORGE_HYPERVISEUR = '{hyperviseur}'; ")
+    environnement = (f"$env:FORGEWRIGHT_ADMIN = '{admin}'; $env:FORGEWRIGHT_CLE_SSH = '{cle_publique}'; "
+                     f"$env:FORGEWRIGHT_CLIENT = '{'true' if client_poste else 'false'}'; "
+                     f"$env:FORGEWRIGHT_HYPERVISEUR = '{hyperviseur}'; ")
     if executer(client, environnement + r"powershell -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\preparation.ps1",
                 3600, afficher) != 0:
         raise ErreurConstruction("Échec du script de préparation")
@@ -517,10 +517,10 @@ def lancer_scellement(client: paramiko.SSHClient, afficher=print) -> None:
     afficher("==> Scellement (sysprep)")
     try:
         client.exec_command(
-            "$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\VForge\\scellement.ps1'; "
+            "$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\ForgeWright\\scellement.ps1'; "
             "$p = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest; "
-            "Register-ScheduledTask -TaskName VForgeScellement -Action $a -Principal $p -Force | Out-Null; "
-            "Start-ScheduledTask -TaskName VForgeScellement")
+            "Register-ScheduledTask -TaskName ForgeWrightScellement -Action $a -Principal $p -Force | Out-Null; "
+            "Start-ScheduledTask -TaskName ForgeWrightScellement")
         time.sleep(10)
     finally:
         client.close()
@@ -540,7 +540,7 @@ def construire_opnsense(sortie: Path, iso: Path, mot_de_passe: str, vmware: VMwa
     gabarits = DOSSIER_GABARITS / "opnsense" / "scripts"
     ip = ip_hote_nat()
     fichiers = {"/preparation.sh": (gabarits / "preparation.sh").read_bytes(),
-                "/vforge-premier-demarrage.py": (gabarits / "vforge-premier-demarrage.py").read_bytes()}
+                "/forgewright-premier-demarrage.py": (gabarits / "forgewright-premier-demarrage.py").read_bytes()}
     serveur = demarrer_serveur(ip, fichiers)
     url = f"http://{ip}:{serveur.server_port}"
     # 3 Go pendant la construction : en dessous, l'installateur avertit que la copie du système
@@ -600,9 +600,9 @@ def construire_opnsense(sortie: Path, iso: Path, mot_de_passe: str, vmware: VMwa
         afficher("==> Préparation (VMware Tools, configuration au premier démarrage)")
         etape(console, "preparation", [
             # Tout passe par sh -c : le shell de la console peut être csh, dont la syntaxe diffère.
-            ("texte", f"sh -c 'dhclient vmx0; fetch -o /tmp/p.sh {url}/preparation.sh && env VFORGE_URL={url} "
+            ("texte", f"sh -c 'dhclient vmx0; fetch -o /tmp/p.sh {url}/preparation.sh && env FORGEWRIGHT_URL={url} "
                       f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
-                      "grep -q VFORGE-OK /tmp/p.log && shutdown -p now'"),
+                      "grep -q FORGEWRIGHT-OK /tmp/p.log && shutdown -p now'"),
             ("touche", "entree")], attente=10)
         console.fermer()
 
@@ -615,7 +615,7 @@ def construire_opnsense(sortie: Path, iso: Path, mot_de_passe: str, vmware: VMwa
         journal = fichiers["/journal"].decode("utf-8", errors="replace")
         for ligne in journal.splitlines():
             afficher("    " + ligne)
-        if "VFORGE-OK" not in journal:
+        if "FORGEWRIGHT-OK" not in journal:
             raise ErreurConstruction("Échec de la préparation d'OPNsense (journal ci-dessus).")
     finally:
         serveur.shutdown()

@@ -47,7 +47,8 @@ forgewright lab arreter tp-ad-glpi                 # fin du TP : tout est étein
   minutage des quatre phases, mode opératoire, recette automatique.
 - **Sobriété :** aucune machine ne tourne sans utilisation, les modèles inutilisés sont compressés, une commande
   montre ce qui occupe le disque et libère ce qui ne sert plus.
-- **Deux hyperviseurs :** VMware Workstation Pro (gratuit) et Proxmox VE 9, avec les mêmes fichiers de lab.
+- **Hyperviseurs :** VMware Workstation Pro (gratuit) et Proxmox VE 9, avec les mêmes fichiers de lab ;
+  Oracle VirtualBox (libre et gratuit) est en cours de développement, pour la prochaine version.
 
 ## Prérequis
 
@@ -92,6 +93,16 @@ fonctionne même avec Smart App Control et sans autoriser les scripts PowerShell
 
 Tout est détaillé dans le **[guide de l'étudiant](docs/guide-etudiant.md)** : prérequis, installation pas à pas,
 description d'un lab, commandes, Proxmox, sobriété et dépannage.
+
+## Feuille de route
+
+| Étape | État |
+|---|---|
+| VMware Workstation Pro | disponible |
+| Proxmox VE 9 (VM imbriquée ou serveur réel) | disponible |
+| Oracle VirtualBox 7 : modèles, clones liés, réseaux internes, pilotage par les Guest Additions | en cours de développement |
+| Connexion à un Proxmox distant (mini-PC de l'épreuve E6) | prévue |
+| Installation complète sous Linux | prévue |
 
 ## Sécurité et licences
 

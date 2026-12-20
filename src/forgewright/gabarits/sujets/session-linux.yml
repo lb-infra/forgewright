@@ -11,7 +11,7 @@ specifications:
   - Identifier la cause exacte et vérifier que le lien avec le domaine est sain.
   - Ne pas refaire la jonction au domaine si ce n'est pas nécessaire.
 documents:
-  - Fiche de %membre_linux% et du contrôleur %dc% (vforge lab fiche).
+  - Fiche de %membre_linux% et du contrôleur %dc% (forgewright lab fiche).
 production:
   - Authentification Kerberos de %membre_linux% auprès du domaine rétablie.
 documentation:

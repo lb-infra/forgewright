@@ -70,7 +70,7 @@ def test_cle_ssh_dans_le_coffre(params):
     coffre = Coffre(params.coffre)
     coffre.creer(MAITRE)
     publique = modeles.cle_publique_ssh(params, coffre, MAITRE)
-    assert publique.startswith("ssh-ed25519 ") and publique.endswith(" vforge")
+    assert publique.startswith("ssh-ed25519 ") and publique.endswith(" forgewright")
     assert "OPENSSH PRIVATE KEY" in coffre.lire(MAITRE, modeles.SECRET_CLE_SSH)
     assert modeles.cle_publique_ssh(params, coffre, MAITRE) == publique
     assert not list(params.coffre.glob("*ed25519")), "la clé privée ne doit pas être en clair"
@@ -133,3 +133,15 @@ def test_clone_cree_sous_l_ancien_nom_garde_sa_version(params):
     (clone / "srv-cl1.vmdk").write_text(f'# Disk DescriptorFile\nparentFileNameHint="{ancien}"\n')
     assert modeles.clones_dependants(params, utilisee)
     assert utilisee not in modeles.nettoyer(params, None, DEBIAN, appliquer=False, afficher=lambda _: None)
+
+
+def test_modele_aux_anciens_identifiants_signale(tmp_path):
+    """Modèle construit avant la 2.1.0 (compte vforge, C:\\VForge dans la VM) : à reconstruire."""
+    from forgewright.modeles import identifiants_a_jour, message_ancien_modele
+    ancien, actuel = tmp_path / "ancien", tmp_path / "actuel"
+    ancien.mkdir(), actuel.mkdir()
+    (ancien / "modele.json").write_text('{"vforge": "1.0.0"}', encoding="utf-8")
+    (actuel / "modele.json").write_text('{"identifiants": "forgewright"}', encoding="utf-8")
+    assert not identifiants_a_jour(ancien) and identifiants_a_jour(actuel)
+    assert not identifiants_a_jour(tmp_path / "absent")
+    assert "forgewright modele preparer win11" in message_ancien_modele("win11")
