@@ -144,9 +144,9 @@ class VirtualBox:
                   "--portcount", str(ports), "--hostiocache", "on" if cache_hote else "off")
 
     def ajouter_controleur_nvme(self, nom: str, controleur: str = "NVMe") -> None:
-        """Contrôleur NVMe (non utilisé pour les modèles : il peut se figer au redémarrage d'une VM)."""
+        """Contrôleur NVMe : disque de Windows 11 (Debian reste sur SATA, NVMe s'y figeait au redémarrage)."""
         self.vbox("storagectl", nom, "--name", controleur, "--add", "pcie", "--controller", "NVMe",
-                  "--portcount", "1", "--hostiocache", "on")
+                  "--portcount", "1", "--hostiocache", "off")
 
     def attacher_disque(self, nom: str, disque: Path, port: int = 0, controleur: str = "SATA",
                         discard: bool = True) -> None:
