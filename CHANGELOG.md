@@ -11,6 +11,11 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - `forgewright virtualbox modele-debian` : modèle Debian 13 construit dans VirtualBox (préconfiguration servie au
   NAT de VirtualBox, Guest Additions compilées depuis le CD fourni), instantané de base pour les clones liés, puis
   test sur un clone d'essai configuré par les propriétés invitées /ForgeWright/*.
+- `forgewright virtualbox modele <noms>` : construit et teste d'affilée les modèles VirtualBox, Debian 13 et Windows
+  (Server 2025 Core et GUI, Windows 11) : mêmes réponses automatiques que sous VMware, Guest Additions installées
+  après l'installation (certificats d'Oracle approuvés), clones configurés par les propriétés invitées.
+- Disque des modèles en SATA (le contrôleur NVMe de VirtualBox pouvait se figer au redémarrage) ; disque de la
+  préconfiguration Debian passé en variable (/dev/sda sous VirtualBox, /dev/nvme0n1 sous VMware).
 - Sans Extension Pack : clavier virtuel et captures d'écran par VBoxManage controlvm, commandes dans les VM par
   VBoxManage guestcontrol.
 

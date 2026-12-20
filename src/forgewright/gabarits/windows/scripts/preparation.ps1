@@ -76,16 +76,25 @@ Write-Output "==> Script de premier démarrage des clones"
 Set-Content -Path C:\ForgeWright\premier-demarrage.ps1 -Encoding utf8 -Value @'
 # Premier démarrage d'un clone ForgeWright (tâche planifiée ForgeWrightPremierDemarrage, en SYSTEM).
 # ForgeWright transmet mot de passe, nom et adresse par les variables VMware guestinfo.forgewright.*,
-# ou sous Proxmox par le fichier C:\ForgeWright\config.json déposé par l'agent invité QEMU.
-# Chaque valeur est effacée après lecture (variable vidée, clé retirée du fichier).
+# sous VirtualBox par les propriétés invitées /ForgeWright/* (Guest Additions), ou sous Proxmox par le fichier
+# C:\ForgeWright\config.json déposé par l'agent invité QEMU.
+# Chaque valeur est effacée après lecture (variable vidée, propriété supprimée, clé retirée du fichier).
 $journal = "C:\ForgeWright\premier-demarrage.log"
 $rpc = "C:\Program Files\VMware\VMware Tools\rpctool.exe"
+$vbox = "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe"
 $configuration = "C:\ForgeWright\config.json"
 function Ecrire($texte) { "$(Get-Date -Format s) $texte" | Out-File $journal -Append -Encoding utf8 }
 function Lire($nom) {
     if (Test-Path $rpc) {
         $valeur = & $rpc "info-get guestinfo.forgewright.$nom" 2>$null
         if ($LASTEXITCODE -eq 0 -and $valeur) { & $rpc "info-set guestinfo.forgewright.$nom " | Out-Null; return $valeur }
+    }
+    if (Test-Path $vbox) {
+        $ligne = & $vbox --nologo guestproperty get "/ForgeWright/$nom" 2>$null | Select-String '^Value: '
+        if ($ligne) {
+            & $vbox --nologo guestproperty delete "/ForgeWright/$nom" 2>$null | Out-Null
+            return ($ligne.Line -replace '^Value: ', '')
+        }
     }
     if (Test-Path $configuration) {
         $config = Get-Content $configuration -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -102,6 +111,7 @@ function Lire($nom) {
 function Signaler($etat) {
     Set-Content -Path C:\ForgeWright\etat -Value $etat -Encoding ascii
     if (Test-Path $rpc) { & $rpc "info-set guestinfo.forgewright.etat $etat" | Out-Null }
+    if (Test-Path $vbox) { & $vbox --nologo guestproperty set /ForgeWright/etat $etat 2>$null | Out-Null }
 }
 Ecrire "premier démarrage"
 Remove-Item C:\Windows\System32\Sysprep\forgewright-unattend.xml -Force -ErrorAction SilentlyContinue
@@ -226,6 +236,8 @@ function Signaler($texte) {
     Set-Content -Path C:\ForgeWright\scellement.etat -Value $texte -Encoding utf8  # lu par l'agent invité (Proxmox)
     $outil = "C:\Program Files\VMware\VMware Tools\vmtoolsd.exe"
     if (Test-Path $outil) { & $outil --cmd "info-set guestinfo.forgewright.scellement $texte" | Out-Null }
+    $vbox = "C:\Program Files\Oracle\VirtualBox Guest Additions\VBoxControl.exe"
+    if (Test-Path $vbox) { & $vbox --nologo guestproperty set /ForgeWright/scellement "$texte" 2>$null | Out-Null }
 }
 # Toute erreur inattendue est notée et signalée à ForgeWright, qui arrête alors d'attendre.
 trap { Etape "erreur : $_"; Signaler "echec: $_"; break }
