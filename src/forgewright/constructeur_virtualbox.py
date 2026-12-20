@@ -113,7 +113,7 @@ class Chantier:
         with self.fichier_journal.open("a", encoding="utf-8") as fichier:
             fichier.write(horodatee + "\n")
 
-    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool) -> None:
+    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool, nvme: bool = False) -> None:
         self.suivre("==> Création de la VM et du disque virtuel")
         self.vbox.creer_vm(self.nom, TYPES_OS[self.modele], self.parent)
         options = ["--memory", str(memoire), "--cpus", "4" if windows else "2", "--firmware", "efi",
@@ -127,7 +127,13 @@ class Chantier:
         self.vbox.regler(self.nom, *options)
         self.vbox.creer_disque(self.disque, disque_mo)
         self.vbox.ajouter_controleur(self.nom, cache_hote=not windows)
-        self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE, discard=not windows)
+        if nvme:
+            # Windows 11 sur SATA (AHCI) se fige pendant l'installation (« AHCI#0: Port 0 reset », problème
+            # connu de VirtualBox avec Windows 11) : disque sur NVMe, lecteurs CD restés sur SATA.
+            self.vbox.ajouter_controleur_nvme(self.nom)
+            self.vbox.attacher_disque(self.nom, self.disque, port=0, controleur="NVMe", discard=False)
+        else:
+            self.vbox.attacher_disque(self.nom, self.disque, port=PORT_DISQUE, discard=not windows)
 
     def capturer(self, suffixe: str = "") -> None:
         try:
@@ -304,7 +310,7 @@ def construire_windows(params: Parametres, vbox: VirtualBox, modele, iso: Path, 
     journal.info("Modèle VirtualBox %s : construction de la version %s depuis %s", modele.nom, chantier.version,
                  iso.name)
     try:
-        chantier.creer(4096, 61440, "82540EM", windows=True)
+        chantier.creer(4096, 61440, "82540EM", windows=True, nvme=client_poste)
         config = creer_iso(chantier.dossier / "config.iso", {
             "autounattend.xml": reponses.encode("utf-8"),
             "forgewright-ssh.ps1": (gabarits / "scripts" / "forgewright-ssh.ps1").read_bytes(),
