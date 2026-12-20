@@ -497,8 +497,10 @@ def construire_windows(sortie: Path, iso: Path, outils: Path, msi_openssh: Path,
     # « Appuyez sur une touche pour démarrer à partir du CD » ne reste que quelques secondes, et le PC chargé
     # (une autre VM qui s'arrête, un disque qu'on compacte) peut retarder son affichage : sans touche, la VM
     # démarre sur un disque vide et attend indéfiniment. Une pression par seconde pendant 20 s couvre ce retard.
+    # Tabulation et non espace : quand l'installation démarre vite, les pressions suivantes arrivent dans sa
+    # fenêtre, où Espace actionnerait le bouton « Annuler » (vu le 20/12) ; Tab ne fait que déplacer le focus.
     console = ClientVNC("127.0.0.1", port, secret)
-    console.jouer([("touche", "espace"), ("attente", 1)] * 20)
+    console.jouer([("touche", "tab"), ("attente", 1)] * 20)
     console.fermer()
     afficher("==> Installation de Windows (10 à 20 minutes)")
     try:

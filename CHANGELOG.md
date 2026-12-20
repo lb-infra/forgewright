@@ -25,7 +25,8 @@ ForgeWright. Les fichiers de lab et les commandes ne changent pas ; **les modèl
 - Les délais d'attente ne comptent plus la veille du PC : un PC qui s'endort pendant une construction la reprend
   au réveil au lieu de la déclarer en échec.
 - Windows : la touche qui lance l'installation depuis le CD est envoyée pendant 20 s (5 s auparavant), pour un
-  PC chargé qui affiche l'invite en retard.
+  PC chargé qui affiche l'invite en retard ; c'est la tabulation, sans effet dans la fenêtre d'installation (Espace
+  y actionnait « Annuler »).
 - Windows : en cas d'échec de l'installation, l'écran de la VM est enregistré dans les journaux.
 - Le mot de passe maître est vérifié sans exiger la clé SSH, créée par la première construction.
 
