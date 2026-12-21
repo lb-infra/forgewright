@@ -164,11 +164,11 @@ class VirtualBox:
                   "--nonrotational", "on")
 
     def attacher_dvd(self, nom: str, iso: Path | None | str, port: int, controleur: str = "SATA") -> None:
-        """Insère un ISO dans le lecteur du port indiqué ; iso=None retire le lecteur, "vide" laisse un lecteur
-        sans disque (où l'on pourra insérer un ISO VM allumée)."""
+        """Insère un ISO dans le lecteur du port indiqué ; iso=None retire le lecteur (sans erreur s'il n'y en a
+        déjà plus), "vide" laisse un lecteur sans disque (où l'on pourra insérer un ISO VM allumée)."""
         medium = "emptydrive" if iso == "vide" else str(iso) if iso else "none"
         self.vbox("storageattach", nom, "--storagectl", controleur, "--port", str(port), "--device", "0",
-                  "--type", "dvddrive", "--medium", medium)
+                  "--type", "dvddrive", "--medium", medium, accepter_echec=iso is None)
 
     def compacter(self, disque: Path) -> None:
         self.vbox("modifymedium", "disk", str(disque), "--compact", delai=3600)
