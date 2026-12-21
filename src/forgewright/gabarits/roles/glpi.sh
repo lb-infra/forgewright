@@ -4,6 +4,7 @@
 # authentification par l'annuaire Active Directory (LDAP, compte de service dédié).
 # Paramètres lus dans /tmp/role-glpi.env (copié par ForgeWright, supprimé aussitôt).
 set -eu
+umask 022  # fichiers de configuration lisibles par www-data, quel que soit l'umask du lanceur
 . /tmp/role-glpi.env
 rm -f /tmp/role-glpi.env
 export DEBIAN_FRONTEND=noninteractive
@@ -47,6 +48,7 @@ else
     MDP_BASE=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
     mariadb -e "CREATE DATABASE IF NOT EXISTS glpi CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'glpi'@'localhost' IDENTIFIED BY '${MDP_BASE}';
+ALTER USER 'glpi'@'localhost' IDENTIFIED BY '${MDP_BASE}';
 GRANT ALL PRIVILEGES ON glpi.* TO 'glpi'@'localhost';
 GRANT SELECT ON mysql.time_zone_name TO 'glpi'@'localhost';
 FLUSH PRIVILEGES;"
@@ -70,12 +72,14 @@ cat > /etc/glpi/local_define.php <<'PHP'
 define('GLPI_VAR_DIR', '/var/lib/glpi');
 define('GLPI_LOG_DIR', '/var/log/glpi');
 PHP
+chmod 644 /var/www/glpi/inc/downstream.php /etc/glpi/local_define.php  # même s'ils existaient (reprise)
 chown -R www-data:www-data /etc/glpi /var/lib/glpi /var/log/glpi
 chown -R root:root /var/www/glpi
 chown -R www-data:www-data /var/www/glpi/marketplace
 
 echo "==> Installation de la base GLPI (quelques minutes)"
-sudo -u www-data php /var/www/glpi/bin/console db:install --no-interaction --default-language=fr_FR \
+# --force : une installation interrompue a pu laisser des tables (pas de config_db.php : on repart de zéro).
+sudo -u www-data php /var/www/glpi/bin/console db:install --no-interaction --force --default-language=fr_FR \
     --db-host="${BDD_HOTE:-localhost}" --db-name=glpi --db-user=glpi --db-password="${MDP_BASE}" >/dev/null
 rm -f /var/www/glpi/install/install.php
 

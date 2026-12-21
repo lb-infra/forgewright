@@ -145,7 +145,10 @@ class ExecutantVirtualBox:
         from forgewright.roles import DOSSIER_ROLES, ErreurRole
         cible = f"/tmp/role-{nom}.sh"
         self.deposer(DOSSIER_ROLES / f"{nom}.sh", cible)
-        reussi = self.commande("/bin/sh", "-c", f"sudo sh {cible} > /tmp/role-{nom}.log 2>&1", delai=delai)
+        # umask 022 : les commandes lancées par guestcontrol héritent d'un umask 077, et les fichiers créés
+        # par le rôle (configuration de GLPI...) seraient illisibles pour les services (www-data).
+        reussi = self.commande("/bin/sh", "-c", f"sudo sh -c 'umask 022; sh {cible}' > /tmp/role-{nom}.log 2>&1",
+                               delai=delai)
         _, journal = self._journal(f"/tmp/role-{nom}.log", nom, ("==>", "Déjà"))
         if not reussi:
             fin = journal.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if journal.exists() else []
