@@ -96,6 +96,16 @@ CATALOGUE = {
 }
 
 
+MODELE_LIBRE = "libre"   # machine vide avec l'ISO de l'utilisateur, installée à la main (pas de modèle à construire)
+
+
+def systeme_de(modele: str) -> str:
+    """Système d'un modèle : linux, windows, opnsense, ou « libre » (inconnu de ForgeWright)."""
+    if modele == MODELE_LIBRE:
+        return MODELE_LIBRE
+    return CATALOGUE[modele].systeme
+
+
 def obtenir(nom: str) -> Modele:
     if nom not in CATALOGUE:
         raise ErreurModele(f"Modèle inconnu « {nom} ». Disponibles : {', '.join(CATALOGUE)}")

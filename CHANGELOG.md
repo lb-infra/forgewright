@@ -5,26 +5,34 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
 ## 2.4.0 - 21/12/2026
 
-Version téléchargeable : installation en trois commandes sous Windows et Linux, raccourci, interface complète.
+Version téléchargeable et application guidée : on construit son infrastructure étape par étape, on la déploie,
+puis on la gère, sans ligne de commande.
 
-- **Interface** refaite en assistant, dans la charte « Braise » : accueil (hyperviseurs détectés, création du coffre,
-  labs déployés), modèles de VM (état VMware et VirtualBox, construction, enregistrement d'un ISO Windows), catalogue
-  d'infrastructures (chiffres clés, plan réseau, flux ouverts, fiche de chaque machine, compatibilité par hyperviseur),
-  déploiement suivi en direct, page de lab (état, vérification, démarrage, arrêt, destruction confirmée, accès HTTPS
-  depuis le PC, mots de passe à la demande). Chaque action affiche la commande équivalente.
-- Les actions lancent la commande ForgeWright dans un processus à part ; le mot de passe maître lui parvient par un tube
-  (entrée standard), jamais en argument, variable d'environnement ou fichier. Politique de sécurité du contenu stricte
-  (styles, scripts et polices servis par l'interface, aucun appel extérieur).
-- `forgewright raccourci [--bureau] [--retirer]` : ForgeWright dans le menu Démarrer (Windows, sans console) ou la
-  liste des applications (Linux). Fonctionne avec Smart App Control : seul Python, signé, s'exécute.
-- Les exemples sont livrés dans le paquet : `forgewright exemples [--copier <nom>]`, et toutes les commandes acceptent
-  le nom d'un exemple (`forgewright lab deployer essai-glpi`). Les anciens chemins `exemples\...` restent acceptés,
-  y compris ceux enregistrés par les labs déjà déployés.
-- Publication automatique : un tag `vX.Y.Z` construit et essaie le paquet, publie la release GitHub avec le fichier
-  `.whl`, les empreintes SHA-256 et une attestation de provenance. Site du projet sur GitHub Pages, avec la page de
-  téléchargement.
-- Linux : données dans `~/ForgeWright` par défaut (sans droits administrateur) ; `/srv/forgewright` reste utilisé s'il
-  existe.
+- **Application** : double-clic sur l'icône ForgeWright (Bureau, menu Démarrer, applications Linux) ; l'interface
+  s'ouvre dans sa propre fenêtre (mode application d'Edge ou de Chrome), une seule à la fois, et s'arrête seule
+  5 minutes après sa fermeture si rien ne tourne. Fond « Braise » de la maquette (lueurs, grain, braises).
+- **Assistant en cascade** : hyperviseur (détecté ou non), ressources du PC (mémoire, disque, processeurs, images
+  et modèles prêts, besoin de l'infra), nom, domaine Active Directory, NetBIOS et plan d'adressage, pare-feu
+  OPNsense et zones (VLAN, DHCP par le contrôleur de domaine), machines pré-remplies selon leur rôle (contrôleur de
+  domaine, serveur Windows, GLPI, Nextcloud, MariaDB, reverse proxy, Debian, poste Windows 11, machine libre),
+  récapitulatif avec plan, flux et fiche de chaque machine, puis déploiement. L'assistant écrit le fichier de
+  topologie dans `infras\` : l'infrastructure reste décrite comme du code. Départ possible d'un exemple.
+- **Panneau d'activité** sur toutes les pages : barres de progression des téléchargements, constructions et
+  déploiements (le moteur annonce ses étapes), journal en direct de chaque tâche.
+- **Mes infras** : état de chaque VM (en marche, éteinte), mémoire et processeurs, démarrer, arrêter, afficher son
+  écran dans l'hyperviseur, vérifier, instantané, modifier l'infra, documentation Markdown, destruction confirmée.
+- **Modifications d'une infra déployée** depuis l'assistant, sous VMware et désormais sous VirtualBox
+  (`forgewright virtualbox plan-modif` et `appliquer`) : nouvelles machines, rôles, services, paquets, mémoire et
+  processeurs, déplacement d'une Debian, zones et flux du pare-feu ; instantané avant, retour arrière si un
+  contrôle échoue ; les machines retirées sont supprimées une fois la modification validée.
+- **VM visibles** : les machines des labs s'ouvrent dans la fenêtre de l'hyperviseur (réglage sur l'accueil) ;
+  sous VirtualBox, chaque infrastructure a son groupe `ForgeWright-<lab>` dans le gestionnaire.
+- **Machines libres** (ISO de son choix, installation à la main, réseau et pare-feu réglés par ForgeWright),
+  **paquets Debian** en plus et **script personnalisé** exécuté sur une Debian.
+- Commandes `forgewright machine demarrer | arreter | console <lab> <machine>`, `forgewright raccourci`,
+  `forgewright exemples` ; les exemples sont livrés dans le paquet et désignés par leur nom.
+- Publication automatique (release, empreintes SHA-256, attestation de provenance) et site GitHub Pages avec
+  la page de téléchargement Windows et Linux. Linux : données dans `~/ForgeWright` par défaut.
 
 ## 2.3.0 - 21/12/2026
 

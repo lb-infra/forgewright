@@ -12,6 +12,8 @@ touche qu'aux machines que ForgeWright a créées pour ce lab.
 
 from __future__ import annotations
 
+from forgewright.reglages import vm_visibles
+
 import hashlib
 import json
 import re
@@ -23,7 +25,7 @@ from pathlib import Path
 
 from forgewright.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
 from forgewright.config import Parametres
-from forgewright.modeles import CATALOGUE
+from forgewright.modeles import CATALOGUE, MODELE_LIBRE, systeme_de
 from forgewright.plan import Plan, VMPlanifiee, flux_autorise
 from forgewright.vmware import ErreurVMware, VMware
 from forgewright import horloge
@@ -89,8 +91,31 @@ def ajuster_materiel(vmware: VMware, vmx: Path, vm: VMPlanifiee, allumee: bool, 
     if allumee:
         vmware.arreter(vmx)
     regler_vmx(vmx, voulus)
-    vmware.demarrer(vmx)
+    vmware.demarrer(vmx, interface=vm_visibles())
     return True
+
+
+def creer_vm_libre(params: Parametres, vmware: VMware, plan: Plan, vm: VMPlanifiee, segments_ids: dict) -> Path:
+    """Machine vide branchée sur sa zone, disque neuf et ISO de l'utilisateur monté (installation à la main)."""
+    from forgewright.constructeur import creer_disque
+
+    iso = Path(vm.iso)
+    if not iso.is_file():
+        raise ErreurLab(f"{vm.nom} : ISO introuvable ({iso})")
+    vmx = dossier_lab(params, plan.lab) / vm.nom / f"{vm.nom}.vmx"
+    if vmx.parent.exists():  # reste d'un déploiement interrompu
+        shutil.rmtree(vmx.parent)
+    vmx.parent.mkdir(parents=True)
+    creer_disque(vmware, vmx.parent / "disk.vmdk", (vm.disque or 40) * 1024)
+    lignes = {".encoding": "UTF-8", "config.version": "8", "virtualHW.version": "19", "displayName": vm.nom,
+              "guestOS": "other-64", "firmware": "bios", "sata0.present": "TRUE", "sata0:0.present": "TRUE",
+              "sata0:0.fileName": "disk.vmdk", "sata0:1.present": "TRUE", "sata0:1.deviceType": "cdrom-image",
+              "sata0:1.fileName": str(iso), "ethernet0.virtualDev": "e1000", "pciBridge0.present": "TRUE",
+              "pciBridge4.present": "TRUE", "pciBridge4.virtualDev": "pcieRootPort", "pciBridge4.functions": "8",
+              "vmci0.present": "TRUE", "usb.present": "TRUE", "sound.present": "FALSE", "floppy0.present": "FALSE"}
+    vmx.write_text("".join(f'{cle} = "{valeur}"\n' for cle, valeur in lignes.items()), encoding="utf-8")
+    regler_vmx(vmx, reglages_vm(vm, segments_ids, plan.lab))
+    return vmx
 
 
 def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") -> dict[str, str]:
@@ -237,7 +262,23 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     a_creer = [vm for vm in plan.vms if vm.modele in CATALOGUE and not (
         etat["machines"].get(vm.nom) and Path(etat["machines"][vm.nom]["vmx"]).exists())]
     verifier_place(params, len(a_creer))
+    afficher("[étape 1/4] Création des machines (clones liés des modèles)")
     for vm in plan.vms:
+        if vm.modele == MODELE_LIBRE:
+            deja = etat["machines"].get(vm.nom)
+            if deja and Path(deja["vmx"]).exists():
+                if str(Path(deja["vmx"])).lower() not in en_marche:
+                    vmware.demarrer(Path(deja["vmx"]), interface=True)
+                afficher(f"  = {vm.nom} : machine libre déjà créée")
+                continue
+            vmx = creer_vm_libre(params, vmware, plan, vm, segments_ids)
+            etat["machines"][vm.nom] = {"vmx": str(vmx), "modele": vm.modele, "version": "", "systeme": MODELE_LIBRE,
+                                        "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau,
+                                        "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": True}
+            ecrire_etat(params, etat)
+            vmware.demarrer(vmx, interface=True)   # l'installation se fait à l'écran : fenêtre toujours affichée
+            afficher(f"  + {vm.nom} : machine libre créée, ISO monté : installez le système dans sa fenêtre")
+            continue
         if vm.modele not in CATALOGUE:
             afficher(f"  - {vm.nom} : modèle {vm.modele} pas encore disponible, machine ignorée")
             continue
@@ -250,7 +291,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
                 afficher(f"  = {vm.nom} : déjà déployée")
             else:
                 # Machine éteinte ou suspendue (redémarrage du PC...) : vmrun start la rallume ou la reprend.
-                vmware.demarrer(Path(deja["vmx"]))
+                vmware.demarrer(Path(deja["vmx"]), interface=vm_visibles())
                 afficher(f"  = {vm.nom} : déjà déployée, rallumée")
             continue
         from forgewright import paquets
@@ -283,15 +324,17 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         afficher(f"  + {vm.nom} : clone de {vm.modele} {construites[-1].name} ({horloge.secondes() - debut:.1f} s)")
         a_demarrer.append(vm.nom)
 
+    afficher("[étape 2/4] Démarrage et premier démarrage des machines")
     for nom in a_demarrer:
-        vmware.demarrer(Path(etat["machines"][nom]["vmx"]))
+        vmware.demarrer(Path(etat["machines"][nom]["vmx"]), interface=vm_visibles())
         afficher(f"  > {nom} : démarrée")
 
     attendre_prets(vmware, etat, a_demarrer, afficher)
     ecrire_etat(params, etat)
 
+    afficher("[étape 3/4] Rôles et services (annuaire, DNS, DHCP, applications)")
     from forgewright import roles
-    if any(vm.roles or vm.domaine or vm.services for vm in plan.vms if vm.modele != "opnsense"):
+    if any(vm.roles or vm.domaine or vm.services or vm.paquets or vm.script for vm in plan.vms if vm.modele != "opnsense"):
         afficher("Rôles et services :")
         try:
             roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, vmware=vmware,
@@ -302,6 +345,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     from forgewright.modifications import resume_plan
     etat["plan"] = resume_plan(plan)
     ecrire_etat(params, etat)
+    afficher("[étape 4/4] Lab prêt")
     return etat
 
 
@@ -456,7 +500,7 @@ def arreter(params: Parametres, lab: str, vmware: VMware | None = None, afficher
             elif suspendue(vmx):
                 # Reprise puis arrêt propre : jeter la suspension reviendrait à débrancher la machine.
                 afficher(f"  {nom} : suspendue, reprise pour l'éteindre proprement")
-                vmware.demarrer(vmx)
+                vmware.demarrer(vmx, interface=vm_visibles())
                 a_arreter.append((nom, vmx))
         if not a_arreter:
             continue
@@ -494,7 +538,7 @@ def demarrer(params: Parametres, lab: str, vmware: VMware | None = None, affiche
             vmx = Path(etat["machines"][nom]["vmx"])
             if not vmx.exists() or str(vmx).lower() in allumees:
                 continue
-            vmware.demarrer(vmx)
+            vmware.demarrer(vmx, interface=vm_visibles())
             afficher(f"  {nom} : démarrée")
             nombre += 1
     return nombre
@@ -575,7 +619,7 @@ def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware
             continue
         afficher(f"  {machine} : retour à « {nom} »")
         vmware.restaurer_instantane(vmx, PREFIXE_INSTANTANE + nom)
-        vmware.demarrer(vmx)  # reprend là où la VM en était (instantané à chaud) ou redémarre
+        vmware.demarrer(vmx, interface=vm_visibles())  # reprend là où la VM en était (instantané à chaud) ou redémarre
     for machine, roles in etat["instantanes"][nom]["roles"].items():
         if machine in etat["machines"]:
             etat["machines"][machine]["roles"] = list(roles)
@@ -697,7 +741,7 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
     vmware = vmware or VMware()
     etat = lire_etat(params, plan.lab)
     mot_de_passe = Coffre(params.coffre).lire(maitre, secret_admin(plan.lab))
-    machines = [vm for vm in plan.vms if vm.modele != "opnsense" and vm.nom in etat["machines"]]
+    machines = [vm for vm in plan.vms if vm.modele not in ("opnsense", MODELE_LIBRE) and vm.nom in etat["machines"]]
     resultats = []
 
     def controle(source: VMPlanifiee, description: str, cible: str, attendu: bool) -> None:
@@ -715,7 +759,7 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
             controle(source, f"Internet ({CIBLE_INTERNET})", CIBLE_INTERNET, True)
         for cible in machines:
             # Windows refuse le ping entrant par défaut : seules les cibles Linux servent de témoin.
-            if cible is source or CATALOGUE[cible.modele].systeme != "linux" or cible.cartes[0].adresse == "dhcp":
+            if cible is source or systeme_de(cible.modele) != "linux" or cible.cartes[0].adresse == "dhcp":
                 continue
             adresse = cible.cartes[0].adresse.split("/")[0]
             attendu = flux_autorise("base", source.cartes[0].zone, cible.cartes[0].zone)
@@ -726,7 +770,7 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
     temoins = set()
     for source_ip, cible_ip, protocole, port, motif in plan.flux:
         source = par_adresse.get(source_ip)
-        if not source or CATALOGUE[source.modele].systeme != "linux":
+        if not source or systeme_de(source.modele) != "linux":
             continue
         vmx = Path(etat["machines"][source.nom]["vmx"])
         essais = []
@@ -746,14 +790,14 @@ def verifier(params: Parametres, plan: Plan, maitre: str, vmware: VMware | None 
 
     # Services web : la page d'accueil répond sur la machine elle-même.
     for vm in machines:
-        if "glpi" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
+        if "glpi" in vm.services and systeme_de(vm.modele) == "linux":
             obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "forgewright", mot_de_passe,
                                             "/usr/bin/curl", "-fsS", "-o", "/dev/null", "http://localhost/")
             resultats.append({"source": vm.nom, "test": "GLPI répond", "attendu": True, "obtenu": obtenu})
             afficher(f"  [{'ok' if obtenu else 'ÉCART':^5}] {vm.nom:<12} {'GLPI répond (HTTP)':<38} "
                      f"{'oui' if obtenu else 'non'}")
 
-        if "nextcloud" in vm.services and CATALOGUE[vm.modele].systeme == "linux":
+        if "nextcloud" in vm.services and systeme_de(vm.modele) == "linux":
             obtenu = vmware.executer_invite(Path(etat["machines"][vm.nom]["vmx"]), "forgewright", mot_de_passe, "/bin/sh",
                                             "-c", "curl -fsS http://localhost/status.php | grep -q installed..true")
             resultats.append({"source": vm.nom, "test": "Nextcloud répond", "attendu": True, "obtenu": obtenu})

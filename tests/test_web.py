@@ -59,7 +59,7 @@ def test_hote_etranger_refuse(interface):
 
 def test_page_du_lab_et_journal_echappes(interface):
     statut, _, page = requete(interface, "/lab/vmware/essai%26web%27", cookie=interface.session)
-    assert statut == 200 and "Indisponible" in page and "Mot de passe maître" in page and "Détruire le lab" in page
+    assert statut == 200 and "Indisponible" in page and "Mot de passe maître" in page and "Détruire le lab" in page and "Tout arrêter" in page
     statut, _, page = requete(interface, "/journal/verification-essai%26web%27-20261214-2000.log",
                               cookie=interface.session)
     assert statut == 200 and "&lt;b&gt;ok&lt;/b&gt;" in page
@@ -100,21 +100,87 @@ def test_ressources_statiques_et_politique(interface):
     assert "script-src 'self'" in entetes["Content-Security-Policy"] and "unsafe-inline" not in entetes["Content-Security-Policy"]
 
 
-def test_catalogue_et_fiche_d_une_infra(interface):
-    statut, _, page = requete(interface, "/infras", cookie=interface.session)
-    assert statut == 200 and "essai-glpi" in page and "Sujets de modification" in page and "Proxmox VE" in page
-    statut, _, page = requete(interface, "/infra/essai-glpi", cookie=interface.session)
-    assert statut == 200 and "SRV-GLPI" in page and "10.6.10.0/24" in page and "Commande équivalente" in page
-    assert "forgewright lab deployer essai-glpi.yml" in page
+def test_exemples_modeles_et_activite(interface):
+    statut, _, page = requete(interface, "/exemples", cookie=interface.session)
+    assert statut == 200 and "essai-glpi" in page and "pve-ad" not in page
+    statut, _, page = requete(interface, "/exemple/essai-glpi", cookie=interface.session)
+    assert statut == 200 and "SRV-GLPI" in page and "10.6.10.0/24" in page and "Utiliser cet exemple" in page
     statut, _, page = requete(interface, "/modeles", cookie=interface.session)
     assert statut == 200 and "winserver2025-core" in page and "ISO à fournir" in page
-    assert requete(interface, "/infra/inconnue", cookie=interface.session)[0] == 400
+    statut, entetes, corps = requete(interface, "/activite", cookie=interface.session)
+    assert statut == 200 and entetes["Content-Type"].startswith("application/json") and '"en_cours": 0' in corps
+    assert requete(interface, "/exemple/inconnue", cookie=interface.session)[0] == 400
+    statut, _, page = requete(interface, "/", cookie=interface.session)
+    assert "Premiers pas" in page and "ACTIVITÉ" in page and "class='braises'" in page
+
+
+def test_assistant_de_bout_en_bout(interface):
+    """Création guidée : nom, identité, zones, contrôleur de domaine, DHCP des postes, poste client, récapitulatif."""
+    import yaml
+    from forgewright import assistant
+
+    origine = f"http://127.0.0.1:{interface.port}"
+    envoyer = lambda chemin, corps: requete(interface, chemin, "POST", interface.session, corps=corps, origine=origine)  # noqa: E731
+    statut, entetes, _ = envoyer("/creer", "nom=tp-durand&hyperviseur=vmware&description=TP+de+test&exemple=")
+    assert statut == 303 and entetes["Location"] == "/infra/tp-durand?etape=ressources"
+    assert assistant.existe(interface.params, "tp-durand")
+    assert envoyer("/creer", "nom=tp-durand&hyperviseur=vmware&exemple=")[0] == 400   # nom déjà pris
+    for etape in assistant.ETAPES:
+        statut, _, page = requete(interface, f"/infra/tp-durand?etape={etape}", cookie=interface.session)
+        assert statut == 200, etape
+    assert envoyer("/infra/tp-durand/identite",
+                   "description=TP&domaine=durand.internal&netbios=&site=12&profil=16go&mode=examen")[0] == 303
+    assert envoyer("/infra/tp-durand/zone/ajouter", "zone=clients&vlan=20")[0] == 303
+    assert envoyer("/infra/tp-durand/zone/ajouter", "zone=autre&vlan=20")[0] == 400       # VLAN déjà pris
+    statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=dc", cookie=interface.session)
+    assert statut == 200 and "SRV-DC01" in page and "Active Directory" in page
+    corps = "ancien=&nom=SRV-DC01&modele=winserver2025-core&zone=serveurs&adressage=fixe&ip=1&roles=ad-foret&roles=dhcp&memoire=&processeurs="
+    assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
+    assert envoyer("/infra/tp-durand/zone/clients/dhcp", "actif=1")[0] == 303
+    statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=poste", cookie=interface.session)
+    assert "CLI-W11-01" in page
+    corps = "ancien=&nom=CLI-W11-01&modele=win11&zone=clients&adressage=dhcp&ip=&domaine=1&memoire=4096&processeurs="
+    assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
+    donnees = yaml.safe_load(assistant.chemin(interface.params, "tp-durand").read_text(encoding="utf-8"))
+    assert donnees["site"] == {"id": 12, "domaine": "durand.internal", "netbios": "DURAND"}
+    assert donnees["zones"]["clients"] == {"vlan": 20, "dhcp": {"plage": [100, 200], "serveur": "SRV-DC01"}}
+    assert donnees["machines"][0]["roles"] == ["ad-foret", "dns", "dhcp"]
+    assert donnees["machines"][1] == {"nom": "CLI-W11-01", "modele": "win11", "zone": "clients", "ip": "dhcp",
+                                      "domaine": True, "memoire": 4096}
+    assert not assistant.bilan(interface.params, "tp-durand").erreurs
+    statut, _, page = requete(interface, "/infra/tp-durand?etape=recapitulatif", cookie=interface.session)
+    assert statut == 200 and "Déployer l'infrastructure" in page and "10.12.20.0/24" in page
+    statut, entetes, texte = requete(interface, "/infra/tp-durand/documentation", cookie=interface.session)
+    assert statut == 200 and "CLI-W11-01" in texte and "attachment" in entetes["Content-Disposition"]
+    # Le contrôleur de domaine ne peut pas quitter l'infra tant qu'il sert le DHCP : retirer la zone d'abord ? non,
+    # retirer la machine retire le DHCP qu'elle assurait.
+    assert envoyer("/infra/tp-durand/machine/SRV-DC01/retirer", "")[0] == 303
+    donnees = yaml.safe_load(assistant.chemin(interface.params, "tp-durand").read_text(encoding="utf-8"))
+    assert "dhcp" not in donnees["zones"]["clients"]
+    assert envoyer("/infra/tp-durand/supprimer", "confirmer=autre")[0] == 400
+    assert envoyer("/infra/tp-durand/supprimer", "confirmer=tp-durand")[0] == 303
+    assert not assistant.existe(interface.params, "tp-durand")
+
+
+def test_depuis_un_exemple(interface):
+    from forgewright import assistant
+
+    origine = f"http://127.0.0.1:{interface.port}"
+    statut, _, _ = requete(interface, "/creer", "POST", interface.session,
+                           corps="nom=ma-glpi&hyperviseur=virtualbox&exemple=essai-web", origine=origine)
+    assert statut == 303
+    texte = assistant.chemin(interface.params, "ma-glpi").read_text(encoding="utf-8")
+    assert "lab: ma-glpi" in texte and "hyperviseur: virtualbox" in texte and "SRV-RP" in texte
+    assert (assistant.chemin(interface.params, "ma-glpi").parent / "utilisateurs-essai.csv").is_file()
+    assert not assistant.bilan(interface.params, "ma-glpi").erreurs
 
 
 def test_deploiement_refuse_sans_hyperviseur_ni_coffre(interface):
     origine = f"http://127.0.0.1:{interface.port}"
-    statut, _, page = requete(interface, "/infra/essai-glpi/deployer", "POST", interface.session,
-                              corps="hyperviseur=vmware&maitre=x", origine=origine)
+    requete(interface, "/creer", "POST", interface.session, corps="nom=essai-x&hyperviseur=vmware&exemple=essai-glpi",
+            origine=origine)
+    statut, _, page = requete(interface, "/infra/essai-x/deployer", "POST", interface.session,
+                              corps="maitre=x", origine=origine)
     assert statut == 400 and "Action impossible" in page and not interface.taches
 
 

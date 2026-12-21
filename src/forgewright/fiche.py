@@ -27,6 +27,7 @@ SYSTEMES = {
     "winserver2025-gui": "Windows Server 2025 (expérience de bureau)",
     "win11": "Windows 11 Entreprise",
     "opnsense": "OPNsense",
+    "libre": "Système installé par vous (machine libre)",
 }
 ROLES = {
     "ad-foret": "contrôleur de domaine et DNS",
@@ -92,12 +93,22 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
     for carte in vm.cartes:
         if carte.reseau == "nat":
             role = "WAN" if systeme == "opnsense" else "administration"
-            fiche.reseau.append(f"{role} : NAT VMware (joignable depuis le PC), adresse donnée par le DHCP de VMware")
+            fiche.reseau.append(f"{role} : NAT de l'hyperviseur (joignable depuis le PC), adresse donnée par son DHCP")
             continue
         vlan = _vlan(carte.adresse)
         fiche.reseau.append(f"zone {carte.zone}" + (f" (VLAN {vlan})" if vlan else "") + f" : {carte.adresse}")
     if vm.passerelle:
         fiche.reseau.append(f"passerelle {vm.passerelle}, DNS {vm.dns}")
+    if vm.modele == "libre":
+        carte = vm.cartes[0]
+        fiche.notes.append("ISO monté au premier démarrage : installez le système depuis l'écran de la machine")
+        if carte.adresse != "dhcp":
+            fiche.notes.append(f"à saisir pendant l'installation : adresse {carte.adresse}, passerelle {vm.passerelle}, "
+                               f"DNS {vm.dns}")
+    if vm.paquets:
+        fiche.services.append("paquets ajoutés : " + " ".join(vm.paquets))
+    if vm.script:
+        fiche.services.append(f"script personnalisé exécuté : {vm.script.replace(chr(92), '/').split('/')[-1]}")
     ip = _ip(vm.cartes[0].adresse)
     if (vm.domaine or "ad-foret" in vm.roles) and plan.domaine:
         fiche.reseau.append(f"nom complet : {vm.nom.lower()}.{plan.domaine}")
@@ -115,9 +126,9 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
             fiche.acces.append(Acces("ouverture de session (domaine)", f"{plan.netbios}\\Administrateur", admin))
         else:
             fiche.acces.append(Acces("ouverture de session (compte local)", "Administrateur", admin))
-        fiche.notes.append("SSH par clé uniquement ; console VMware avec le mot de passe")
+        fiche.notes.append("SSH par clé uniquement ; console de l'hyperviseur avec le mot de passe")
     elif systeme == "linux":
-        fiche.acces.append(Acces("console VMware (root verrouillé, administration par sudo)", "forgewright", admin))
+        fiche.acces.append(Acces("console de l'hyperviseur (root verrouillé, administration par sudo)", "forgewright", admin))
         if vm.domaine:
             fiche.acces.append(Acces("connexion des comptes du domaine (SSSD, noms courts)", "prenom.nom",
                                      None, "mot de passe Active Directory de l'utilisateur"))

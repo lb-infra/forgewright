@@ -60,7 +60,7 @@ def test_bilan_puis_menage_sur(params):
         def en_marche(self):
             return list(self.allumees)
 
-        def demarrer(self, vmx):  # reprise : la suspension disparaît
+        def demarrer(self, vmx, interface=False):  # reprise : la suspension disparaît
             self.allumees.append(vmx)
             for f in vmx.parent.glob("*.vm[es]*"):
                 f.unlink()

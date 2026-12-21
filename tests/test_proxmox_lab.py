@@ -228,7 +228,7 @@ def test_materiel_ajuste_sur_une_machine_deja_deployee(tmp_path):
         def arreter(self, chemin, force=False):
             actions.append(("arret", force))
 
-        def demarrer(self, chemin):
+        def demarrer(self, chemin, interface=False):
             actions.append(("demarrage",))
 
     assert lab.ajuster_materiel(FauxVMware(), vmx, vm, True, afficher=lambda _: None)

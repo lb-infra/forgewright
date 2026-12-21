@@ -175,8 +175,11 @@ class VirtualBox:
 
     # --- Marche et arrêt ---------------------------------------------------------------------------------
 
-    def demarrer(self, nom: str) -> None:
-        self.vbox("startvm", nom, "--type", "headless", delai=180)
+    def demarrer(self, nom: str, visible: bool = False) -> None:
+        """Démarre la VM : fenêtre détachable (« separate ») si visible, sinon en arrière-plan (« headless »).
+        Une VM « separate » tourne indépendamment de sa fenêtre : la fermer ne l'éteint pas, et le gestionnaire
+        de VirtualBox peut la rouvrir (bouton Afficher)."""
+        self.vbox("startvm", nom, "--type", "separate" if visible else "headless", delai=180)
 
     def arreter(self, nom: str, force: bool = False) -> None:
         if self.etat(nom) not in ("running", "paused", "stuck"):
@@ -294,6 +297,17 @@ class VirtualBox:
         dossier_parent.mkdir(parents=True, exist_ok=True)
         self.vbox("clonevm", modele, "--snapshot", INSTANTANE_BASE, "--options", "link", "--name", nom,
                   "--basefolder", str(dossier_parent), "--register", delai=600)
+
+    def ranger(self, nom: str, groupe: str, dossier_parent: Path) -> None:
+        """Range la VM dans un groupe du gestionnaire de VirtualBox (un dossier par infrastructure).
+
+        Changer de groupe peut faire déplacer le dossier de la VM par VirtualBox (sous-dossier du nom du
+        groupe) : la VM est alors replacée dans dossier_parent, pour que les fichiers restent rangés par lab.
+        """
+        self.vbox("modifyvm", nom, "--groups", groupe, accepter_echec=True)
+        fichier = Path(self.machine(nom).get("CfgFile", ""))
+        if fichier.name and fichier.parent.parent.resolve() != dossier_parent.resolve():
+            self.vbox("movevm", nom, "--type", "basic", "--folder", str(dossier_parent), accepter_echec=True, delai=600)
 
     def supprimer(self, nom: str) -> None:
         """Arrête puis supprime la VM et ses disques propres (un modèle garde les siens tant qu'un clone en dépend)."""

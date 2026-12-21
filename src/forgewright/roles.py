@@ -11,6 +11,8 @@ appliqué est noté dans l'état du lab : un nouveau déploiement ne le refait p
 
 from __future__ import annotations
 
+import hashlib
+
 import shlex
 import time
 from logging import Logger
@@ -18,7 +20,7 @@ from pathlib import Path
 
 from forgewright import annuaire, pki
 from forgewright.coffre import generer_mot_de_passe
-from forgewright.modeles import CATALOGUE
+from forgewright.modeles import CATALOGUE, systeme_de
 from forgewright.plan import Plan, VMPlanifiee
 from forgewright.topologie import APPLICATIONS_BDD
 from forgewright.vmware import ErreurVMware, VMware
@@ -143,7 +145,7 @@ def _executant(vmware, etat, vm: VMPlanifiee, utilisateur: str, mot_de_passe: st
     (Proxmox : agent invité QEMU), avec les mêmes méthodes."""
     if fabrique:
         return fabrique(vm, utilisateur)
-    linux = CATALOGUE[vm.modele].systeme == "linux"
+    linux = systeme_de(vm.modele) == "linux"
     return Executant(vmware, Path(etat["machines"][vm.nom]["vmx"]), "forgewright" if linux else utilisateur,
                      mot_de_passe, dossier / vm.nom, afficher, linux=linux)
 
@@ -160,7 +162,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     paquet(nom) : archive vérifiée du dépôt (ex. « glpi ») ;
     ac() : (clé, certificat) PEM de l'autorité de certification du lab (créée au besoin)."""
     vmware = vmware or (None if fabrique else VMware())
-    windows = [vm for vm in plan.vms if vm.nom in etat["machines"] and CATALOGUE[vm.modele].systeme == "windows"]
+    windows = [vm for vm in plan.vms if vm.nom in etat["machines"] and systeme_de(vm.modele) == "windows"]
 
     def fait(vm, role):
         return role in etat["machines"][vm.nom].setdefault("roles", [])
@@ -203,7 +205,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             continue
         if not controleurs:
             raise ErreurRole(f"{vm.nom} : jonction demandée mais aucun contrôleur de domaine dans le lab.")
-        if CATALOGUE[vm.modele].systeme == "linux":
+        if systeme_de(vm.modele) == "linux":
             afficher(f"  {vm.nom} : jonction au domaine {plan.domaine} (realmd, SSSD)")
             linux = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
             parametres = dossier / vm.nom / "role-jonction-linux.env"
@@ -217,7 +219,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             linux.script_linux("jonction-linux")
             noter(vm, "domaine")
             continue
-        if CATALOGUE[vm.modele].systeme != "windows":
+        if systeme_de(vm.modele) != "windows":
             raise ErreurRole(f"{vm.nom} : jonction au domaine non prise en charge pour {vm.modele}.")
         afficher(f"  {vm.nom} : jonction au domaine {plan.domaine}")
         membre = _executant(vmware, etat, vm, "Administrateur", mot_de_passe, dossier, afficher, fabrique)
@@ -285,7 +287,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     # Serveur de bases dédié : une base par application, accès réservé à l'adresse de l'application.
     serveur_bdd = next((vm for vm in services if plan.bdd and vm.nom == plan.bdd[0]), None)
     if serveur_bdd and not fait(serveur_bdd, "mariadb"):
-        if CATALOGUE[serveur_bdd.modele].systeme != "linux":
+        if systeme_de(serveur_bdd.modele) != "linux":
             raise ErreurRole(f"{serveur_bdd.nom} : MariaDB est déployé sur Debian dans ForgeWright.")
         applications = [(service, vm.cartes[0].adresse.split("/")[0]) for vm in services
                         for service in vm.services if service in APPLICATIONS_BDD]
@@ -306,7 +308,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "glpi" not in vm.services or fait(vm, "glpi"):
             continue
-        if CATALOGUE[vm.modele].systeme != "linux":
+        if systeme_de(vm.modele) != "linux":
             raise ErreurRole(f"{vm.nom} : GLPI est déployé sur Debian dans ForgeWright.")
         archive = paquet("glpi")
         compte = "svc-glpi"
@@ -343,7 +345,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "nextcloud" not in vm.services or fait(vm, "nextcloud"):
             continue
-        if CATALOGUE[vm.modele].systeme != "linux":
+        if systeme_de(vm.modele) != "linux":
             raise ErreurRole(f"{vm.nom} : Nextcloud est déployé sur Debian dans ForgeWright.")
         archive = paquet("nextcloud")
         compte = "svc-nextcloud"
@@ -381,7 +383,7 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
     for vm in services:
         if "reverse-proxy" not in vm.services or fait(vm, "reverse-proxy"):
             continue
-        if CATALOGUE[vm.modele].systeme != "linux":
+        if systeme_de(vm.modele) != "linux":
             raise ErreurRole(f"{vm.nom} : le reverse proxy est déployé sur Debian dans ForgeWright.")
         noms = [f"{service}.{plan.domaine}" for service, _, _ in plan.publies]
         if not noms:
@@ -460,3 +462,29 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
             jeton.unlink(missing_ok=True)  # secret : rangé dans le coffre, jamais laissé sur le disque
             executant.commande("/bin/sh", "-c", "rm -f /tmp/forgewright-jeton", delai=30)
         noter(vm, "proxmox-forgewright")
+
+    # Paquets Debian et script choisis par l'utilisateur (assistant : machine Debian personnalisée).
+    for vm in [v for v in plan.vms if v.nom in etat["machines"] and systeme_de(v.modele) == "linux"]:
+        if vm.paquets:
+            cle = "paquets:" + ",".join(sorted(vm.paquets))
+            if not fait(vm, cle):
+                executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
+                liste = " ".join(shlex.quote(p) for p in vm.paquets)
+                afficher(f"  {vm.nom} : paquets {liste}")
+                if not executant.commande("/bin/sh", "-c", "sudo DEBIAN_FRONTEND=noninteractive apt-get update -q "
+                                          f"&& sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q {liste}",
+                                          delai=1800):
+                    raise ErreurRole(f"{vm.nom} : installation de {liste} en échec (nom de paquet Debian exact ?)")
+                noter(vm, cle)
+        if vm.script:
+            script = Path(vm.script)
+            cle = "script:" + hashlib.sha256(script.read_bytes()).hexdigest()[:12]
+            if not fait(vm, cle):
+                executant = _executant(vmware, etat, vm, "forgewright", mot_de_passe, dossier, afficher, fabrique)
+                afficher(f"  {vm.nom} : script {script.name}")
+                executant.deposer(script, "/tmp/forgewright-script.sh")
+                if not executant.commande("/bin/sh", "-c", "sudo sh /tmp/forgewright-script.sh "
+                                          "> /tmp/forgewright-script.log 2>&1", delai=3600):
+                    raise ErreurRole(f"{vm.nom} : script {script.name} en échec (journal dans la machine : "
+                                     "/tmp/forgewright-script.log)")
+                noter(vm, cle)

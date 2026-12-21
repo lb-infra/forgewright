@@ -241,20 +241,26 @@ Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, 
 sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `forgewright lab bibliotheque` plus
 tard), car Workstation la réécrit en quittant.
 
-**Interface :** le raccourci ForgeWright (ou `forgewright web`) ouvre l'interface dans le navigateur, à une adresse
-`http://127.0.0.1:<port>` joignable depuis ce PC seulement, protégée par un jeton qui change à chaque lancement.
+**Interface :** double-clic sur l'icône ForgeWright (ou `forgewright web`) : l'interface s'ouvre dans sa propre
+fenêtre, joignable depuis ce PC seulement. Un panneau **Activité**, en haut de chaque page, montre l'avancement des
+téléchargements, constructions et déploiements.
 
 | Page | Contenu |
 |---|---|
-| Accueil | hyperviseurs détectés, création du coffre, labs déployés |
-| Modèles de VM | état de chaque modèle pour VMware et VirtualBox, construction en un clic, enregistrement d'un ISO Windows |
-| Infrastructures | catalogue des labs (exemples et vos fichiers) : chiffres clés, plan réseau, flux ouverts, fiche de chaque machine ; choix de l'hyperviseur et déploiement |
-| Lab | état des machines, vérification, démarrage, arrêt, destruction, accès HTTPS depuis le PC, fiches avec les mots de passe à la demande |
-| Tâches | journal en direct de chaque action, avec la commande équivalente |
+| Accueil | premiers pas (hyperviseur, coffre, modèles, première infra), ressources du PC, réglage des fenêtres des VM |
+| Créer une infra | nom, hyperviseur, point de départ (vide ou exemple), puis l'assistant en six étapes |
+| Assistant | 1 hyperviseur ; 2 ressources du PC ; 3 domaine AD, NetBIOS, numéro de site, mode ; 4 pare-feu et zones (VLAN, DHCP) ; 5 machines pré-remplies selon leur rôle ; 6 récapitulatif, plan, fiches, déploiement ou modifications |
+| Mes infras | chaque lab : état des VM, démarrer, arrêter, écran, vérifier, modifier, documentation, détruire |
+| Modèles de VM | modèles VMware et VirtualBox, construction, enregistrement d'un ISO Windows |
 
-Chaque action lance la commande ForgeWright correspondante, affichée sur la page : on apprend la ligne de commande en
-utilisant l'interface. Le mot de passe maître est vérifié puis transmis à la commande par un tube, jamais écrit. Le
-bouton **Quitter** ferme l'interface (refusé tant qu'une tâche tourne).
+L'assistant écrit le fichier de l'infrastructure dans `C:\ForgeWright\infras` : on peut le relire, le modifier à
+la main ou le déployer en ligne de commande. Chaque action affiche la commande équivalente. Le mot de passe maître
+est vérifié puis transmis à la commande par un tube, jamais écrit. Une infra déployée se modifie depuis l'assistant
+(étape Machines puis Récapitulatif) : instantané avant, retour arrière automatique si un contrôle échoue.
+
+**Machine libre :** ForgeWright crée une machine vide dans la zone choisie, avec l'ISO de votre choix ; vous installez
+le système dans sa fenêtre, avec l'adresse indiquée sur sa fiche. Sur une Debian, vous pouvez aussi demander des
+paquets en plus (installés avec apt) et un script à exécuter.
 
 ## 7. Fin de TP et place disque
 

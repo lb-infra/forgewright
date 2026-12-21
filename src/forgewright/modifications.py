@@ -7,6 +7,8 @@ et la marche à suivre. Rien n'est modifié ici.
 
 from __future__ import annotations
 
+from forgewright.reglages import vm_visibles
+
 from dataclasses import dataclass, field
 
 from forgewright.plan import Plan
@@ -22,6 +24,12 @@ class Changement:
     raison: str = ""                # si non applicable : pourquoi, et quoi faire
 
 
+def _empreinte(script: str) -> str:
+    from hashlib import sha256
+    from pathlib import Path
+    return sha256(Path(script).read_bytes()).hexdigest()[:12] if script and Path(script).is_file() else ""
+
+
 def resume_plan(plan: Plan) -> dict:
     """Ce qu'il faut garder d'un plan déployé pour le comparer plus tard (enregistré dans etat.json)."""
     return {
@@ -35,7 +43,9 @@ def resume_plan(plan: Plan) -> dict:
         "vms": {
             vm.nom: {"modele": vm.modele, "zone": vm.cartes[0].zone if vm.modele != "opnsense" else "",
                      "adresse": vm.cartes[0].adresse.split("/")[0], "roles": sorted(vm.roles),
-                     "services": sorted(vm.services), "domaine": vm.domaine}
+                     "services": sorted(vm.services), "domaine": vm.domaine,
+                     "memoire": vm.memoire, "processeurs": vm.processeurs, "paquets": sorted(vm.paquets),
+                     "script": _empreinte(vm.script)}
             for vm in plan.vms
         },
     }
@@ -80,6 +90,15 @@ def comparer(deploye: dict, plan: Plan) -> list[Changement]:
 
     for nom in sorted(set(deploye["vms"]) & set(nouveau["vms"])):
         avant, apres = deploye["vms"][nom], nouveau["vms"][nom]
+        if "memoire" in avant and (avant["memoire"], avant["processeurs"]) != (apres["memoire"], apres["processeurs"]):
+            changements.append(Changement(
+                nom, f"matériel {avant['memoire']} Mo / {avant['processeurs']} vCPU -> {apres['memoire']} Mo / "
+                     f"{apres['processeurs']} vCPU", ["machine arrêtée proprement, mémoire et processeurs ajustés, "
+                                                      "machine redémarrée"]))
+        for paquet in sorted(set(apres.get("paquets", [])) - set(avant.get("paquets", []))):
+            changements.append(Changement(nom, f"paquet {paquet} ajouté", [f"apt-get install {paquet}"]))
+        if apres.get("script") and apres.get("script") != avant.get("script", ""):
+            changements.append(Changement(nom, "script personnalisé nouveau ou modifié", ["script exécuté sur la machine"]))
         if avant["modele"] != apres["modele"]:
             changements.append(Changement(
                 nom, f"modèle {avant['modele']} -> {apres['modele']}", possible=False,
@@ -235,6 +254,15 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
         raise lab.ErreurLab(f"Modification annulée, le lab est revenu à son état d'avant ({exc}).") from None
     lab.supprimer_instantane(params, plan.lab, nom_instantane, vmware=vmware, afficher=lambda _: None)
     afficher(f"Instantané « {nom_instantane} » supprimé (modification validée).")
+    # Machines retirées du fichier : supprimées seulement une fois la modification validée (une machine
+    # supprimée ne reviendrait pas avec l'instantané en cas de retour arrière).
+    etat = lab.lire_etat(params, plan.lab)
+    for nom in sorted(set(deploye["vms"]) - {vm.nom for vm in plan.vms}):
+        if nom in etat["machines"]:
+            vmware.supprimer(Path(etat["machines"][nom]["vmx"]), racine_autorisee=lab.dossier_lab(params, plan.lab))
+            del etat["machines"][nom]
+            afficher(f"  - {nom} : machine retirée et supprimée")
+    lab.ecrire_etat(params, etat)
     return len(changements)
 
 
@@ -269,7 +297,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         vmware.arreter(vmx)
         lab.regler_vmx(vmx, lab.reglages_vm(vm, segments_ids, plan.lab))
         vmware.definir_guestinfo(vmx, lab.guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan))
-        vmware.demarrer(vmx)
+        vmware.demarrer(vmx, interface=vm_visibles())
         lab.attendre_prets(vmware, etat, [nom], afficher, delai=300)
         etat["machines"][nom].update(adresse=vm.cartes[0].adresse, segment=vm.cartes[0].reseau)
         for dc in [n for n, v in nouveau["vms"].items() if "ad-foret" in v["roles"]]:
@@ -318,7 +346,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
         valeurs = lab.guestinfo_vm(pare_feu, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan)
         valeurs["forgewright.generation"] = str(generation)
         vmware.definir_guestinfo(vmx, valeurs)
-        vmware.demarrer(vmx)
+        vmware.demarrer(vmx, interface=vm_visibles())
         try:
             lab.attendre_prets(vmware, etat, [pare_feu.nom], afficher, delai=300)
         except lab.ErreurLab as exc:

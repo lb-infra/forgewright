@@ -13,6 +13,8 @@ Windows 11 et le service imbriqué Proxmox, refusés avant toute création.
 
 from __future__ import annotations
 
+from forgewright.reglages import vm_visibles
+
 import json
 import shutil
 import time
@@ -124,6 +126,24 @@ def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
     return options
 
 
+def creer_vm_libre(params: Parametres, vbox: VirtualBox, plan: Plan, vm: VMPlanifiee, nom: str) -> None:
+    """Machine vide branchée sur sa zone, disque neuf et ISO de l'utilisateur monté (installation à la main)."""
+    iso = Path(vm.iso)
+    if not iso.is_file():
+        raise ErreurLab(f"{vm.nom} : ISO introuvable ({iso})")
+    if nom in vbox.vms():   # reste d'un déploiement interrompu
+        vbox.supprimer(nom)
+    dossier = vbox.creer_vm(nom, "Other_64", dossier_lab(params, plan.lab))
+    vbox.ranger(nom, f"/ForgeWright-{plan.lab}", dossier_lab(params, plan.lab))
+    dossier = Path(vbox.machine(nom).get("CfgFile", str(dossier / f"{nom}.vbox"))).parent
+    vbox.regler(nom, *options_vm(vm, plan.lab), "--firmware", "bios", "--ioapic", "on")
+    vbox.ajouter_controleur(nom, "SATA")
+    disque = dossier / f"{nom}.vdi"
+    vbox.creer_disque(disque, (vm.disque or 40) * 1024)
+    vbox.attacher_disque(nom, disque, port=0)
+    vbox.attacher_dvd(nom, iso, port=1)
+
+
 def proprietes(vm: VMPlanifiee, mot_de_passe: str, plan: Plan) -> dict[str, str]:
     """Les mêmes valeurs que les variables guestinfo de VMware, en propriétés invitées /ForgeWright/<clé>."""
     return {cle.removeprefix("forgewright."): valeur
@@ -139,6 +159,8 @@ def refus(plan: Plan) -> list[str]:
     """Ce que VirtualBox ne sait pas encore déployer : refusé avant de créer quoi que ce soit."""
     messages = []
     for vm in machines(plan, pare_feu=False):
+        if vm.modele == "libre":
+            continue
         if vm.modele not in MODELES_PRIS_EN_CHARGE:
             messages.append(f"{vm.nom} : modèle {vm.modele} pas encore pris en charge sous VirtualBox")
         elif "proxmox" in vm.services:
@@ -247,14 +269,25 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     if any(vm.modele == "opnsense" for vm in plan.vms) and not pare_feu:
         afficher("  ! modèle OPNsense VirtualBox pas encore construit (forgewright virtualbox modele opnsense) : "
                  "pare-feu laissé de côté, zones isolées les unes des autres, sans Internet")
+    afficher("[étape 1/5] Création des machines (clones liés des modèles)")
     for vm in machines(plan, pare_feu):
         nom = nom_vm(plan.lab, vm.nom)
         if vm.nom in etat["machines"] and nom in existantes:
             if nom in en_marche:
                 afficher(f"  = {vm.nom} : déjà déployée")
             else:
-                vbox.demarrer(nom)
+                vbox.demarrer(nom, visible=vm_visibles())
                 afficher(f"  = {vm.nom} : déjà déployée, rallumée")
+            continue
+        if vm.modele == "libre":
+            creer_vm_libre(params, vbox, plan, vm, nom)
+            etat["machines"][vm.nom] = {"vm": nom, "modele": vm.modele, "version": "", "systeme": "libre",
+                                        "utilisateur": "", "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau,
+                                        "zone": vm.cartes[0].zone, "passerelle": vm.passerelle,
+                                        "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": True}
+            ecrire_etat(params, etat)
+            vbox.demarrer(nom, visible=True)   # l'installation se fait à l'écran : fenêtre toujours affichée
+            afficher(f"  + {vm.nom} : machine libre créée, ISO monté : installez le système dans sa fenêtre")
             continue
         version = version_courante(params, vm.modele)
         if version is None:
@@ -266,6 +299,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         debut = horloge.secondes()
         vbox.assurer_instantane_base(modele)
         vbox.cloner(modele, nom, dossier_lab(params, plan.lab))
+        vbox.ranger(nom, f"/ForgeWright-{plan.lab}", dossier_lab(params, plan.lab))   # dossier du lab dans VirtualBox
         options = options_vm(vm, plan.lab)
         if vm.modele == "opnsense" and plan.proxy:
             etat["acces"] = ports_publication(params, plan.lab)
@@ -287,14 +321,17 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         afficher(f"  + {vm.nom} : clone de {vm.modele} {version.name} ({horloge.secondes() - debut:.1f} s)")
         a_demarrer.append(vm.nom)
 
+    afficher("[étape 2/5] Démarrage des machines")
     for machine in a_demarrer:
-        vbox.demarrer(etat["machines"][machine]["vm"])
+        vbox.demarrer(etat["machines"][machine]["vm"], visible=vm_visibles())
         afficher(f"  > {machine} : démarrée")
+    afficher("[étape 3/5] Premier démarrage : nom, adresse et réseau de chaque machine")
     attendre_prets(vbox, etat, a_demarrer, afficher)
     ecrire_etat(params, etat)
 
+    afficher("[étape 4/5] Rôles et services (annuaire, DNS, DHCP, applications)")
     deployees = [vm for vm in machines(plan, pare_feu) if vm.modele != "opnsense"]
-    if any(vm.roles or vm.domaine or vm.services for vm in deployees):
+    if any(vm.roles or vm.domaine or vm.services or vm.paquets or vm.script for vm in deployees):
         from forgewright import roles
         from forgewright.lab import parametres_roles
 
@@ -391,7 +428,7 @@ def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None 
     mot_de_passe = mot_de_passe_lab(params, maitre, lab, examen=False)
     tous = etat["machines"]
     pare_feu = any(m.get("systeme") == "opnsense" for m in tous.values())
-    machines_lab = {nom: m for nom, m in tous.items() if m.get("systeme") != "opnsense"}
+    machines_lab = {nom: m for nom, m in tous.items() if m.get("systeme") not in ("opnsense", "libre")}
     resultats = []
 
     def controle(source: str, description: str, cible: str, windows: bool, attendu: bool) -> None:
@@ -428,7 +465,7 @@ def verifier_services(params: Parametres, plan: Plan, etat: dict, mot_de_passe: 
     publiés s'ouvrent en HTTPS depuis ce PC (127.0.0.1, redirection NAT du pare-feu, AC du lab)."""
     from forgewright.lab import fichier_ac, port_temoin, requete_https
 
-    machines = {nom: m for nom, m in etat["machines"].items() if m.get("systeme") != "opnsense"}
+    machines = {nom: m for nom, m in etat["machines"].items() if m.get("systeme") not in ("opnsense", "libre")}
     par_adresse = {m["adresse"].split("/")[0]: (nom, m) for nom, m in machines.items()}
     vms = {vm.nom: vm for vm in plan.vms}
     resultats = []
@@ -515,7 +552,7 @@ def demarrer(params: Parametres, lab: str, vbox: VirtualBox | None = None, affic
     nombre = 0
     for nom, m in etat["machines"].items():
         if m["vm"] not in en_marche:
-            vbox.demarrer(m["vm"])
+            vbox.demarrer(m["vm"], visible=vm_visibles())
             afficher(f"  > {nom} : démarrée")
             nombre += 1
     return nombre

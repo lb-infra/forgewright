@@ -28,7 +28,7 @@ import yaml
 
 from forgewright.config import Parametres
 from forgewright.modeles import DOSSIER_GABARITS
-from forgewright.modeles import CATALOGUE  # noqa: E402
+from forgewright.modeles import CATALOGUE, systeme_de  # noqa: E402
 from forgewright.plan import Plan, VMPlanifiee
 
 DOSSIER_SUJETS = DOSSIER_GABARITS / "sujets"
@@ -87,7 +87,7 @@ def _ip(vm: VMPlanifiee | None) -> str:
 def contexte(plan: Plan, debut: float | None = None) -> dict[str, str]:
     """Valeurs du lab utilisables dans les sujets. Une variable absente = fonction absente du lab."""
     machines = [vm for vm in plan.vms if vm.modele != "opnsense" and vm.cartes[0].adresse != "dhcp"]
-    systeme = lambda vm: CATALOGUE[vm.modele].systeme if vm.modele in CATALOGUE else ""  # noqa: E731
+    systeme = lambda vm: systeme_de(vm.modele) if vm.modele in CATALOGUE else ""  # noqa: E731
     dc = next((vm for vm in machines if "ad-foret" in vm.roles), None)
     glpi = next((vm for vm in machines if "glpi" in vm.services), None)
     proxy = next((vm for vm in machines if "reverse-proxy" in vm.services), None)
@@ -177,7 +177,7 @@ def enonce(sujet: Sujet, valeurs: dict[str, str]) -> list[str]:
 # de guillemets entre vmrun, le shell et PowerShell, quel que soit le contenu.
 def executer(vmware, vmx: Path, vm: VMPlanifiee, plan: Plan, mot_de_passe: str, commande: str,
              delai: int = 120) -> bool:
-    systeme = CATALOGUE[vm.modele].systeme
+    systeme = systeme_de(vm.modele)
     if systeme == "linux":
         code = base64.b64encode(commande.encode("utf-8")).decode("ascii")
         return vmware.executer_invite(vmx, "forgewright", mot_de_passe, "/bin/bash", "-c",

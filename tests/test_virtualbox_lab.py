@@ -29,6 +29,10 @@ class FausseVirtualBox:
     def assurer_instantane_base(self, nom):
         assert nom in self.machines
 
+    def ranger(self, nom, groupe, dossier):
+        self.groupes = getattr(self, "groupes", {})
+        self.groupes[nom] = groupe
+
     def cloner(self, modele, nom, dossier):
         self.machines.add(nom)
 
@@ -38,9 +42,9 @@ class FausseVirtualBox:
     def definir_proprietes(self, nom, valeurs):
         self.proprietes[nom] = dict(valeurs)
 
-    def demarrer(self, nom):
+    def demarrer(self, nom, visible=False):
         self.allumees.add(nom)
-        self.proprietes[nom]["etat"] = "pret"  # premier démarrage immédiat
+        self.proprietes.setdefault(nom, {})["etat"] = "pret"  # premier démarrage immédiat
 
     def lire_propriete(self, nom, cle):
         return self.proprietes.get(nom, {}).get(cle, "")
@@ -195,3 +199,81 @@ def test_verification_des_services(tmp_path, monkeypatch):
     assert all(r["ok"] for r in resultats), lignes
     assert any(r["cible"] == "GLPI répond (HTTP)" for r in resultats)  # (pas de flux de service dans ce lab)
     assert any(r["source"] == "PC" and r["cible"].startswith("https://glpi.") for r in resultats)
+
+
+def test_modification_materiel_ajout_et_retrait_sous_virtualbox(tmp_path, monkeypatch):
+    """Lab VirtualBox modifié : mémoire changée, machine ajoutée, machine retirée (supprimée après validation)."""
+    import yaml
+    from forgewright import virtualbox_modifications as vm
+
+    params, plan, vbox = preparer(tmp_path, monkeypatch)
+    commandes, supprimees = [], []
+    vbox.vbox = lambda *args, **kw: commandes.append(args) or ""
+    vbox.arreter = lambda nom, force=False: vbox.allumees.discard(nom)
+    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False: None
+    vbox.supprimer = lambda nom: (supprimees.append(nom), vbox.machines.discard(nom))
+    monkeypatch.setattr(vm, "_visibles", lambda: False)
+    vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True,
+                vbox=vbox, afficher=lambda _: None)
+    donnees = yaml.safe_load((EXEMPLES / "essai-reseau.yml").read_text(encoding="utf-8"))
+    donnees["machines"][0]["memoire"] = 1536                                       # SRV-DEB01 : plus de mémoire
+    retiree = donnees["machines"].pop(1)["nom"]                                     # SRV-WIN01 retirée
+    donnees["machines"].append({"nom": "SRV-DEB02", "modele": "debian13", "zone": "serveurs", "ip": 3})
+    fichier = tmp_path / "essai-reseau.yml"
+    fichier.write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
+    topo, erreurs = charger(fichier)
+    assert not erreurs
+    nouveau = plans.planifier(topo, {"debian13", "winserver2025-core"})
+    lignes = []
+    nombre = vm.appliquer(params, logging.getLogger("t"), nouveau, fichier, "maitre", True, vbox=vbox,
+                          afficher=lignes.append)
+    assert nombre == 3
+    assert ("snapshot", "essai-reseau-SRV-DEB01", "take") == commandes[0][:3]
+    assert vbox.reglages["essai-reseau-SRV-DEB01"] == ["--memory", "1536", "--cpus", "1"]
+    assert "essai-reseau-SRV-DEB02" in vbox.machines
+    assert supprimees == [f"essai-reseau-{retiree}"]
+    etat = vl.lire_etat(params, "essai-reseau")
+    assert set(etat["machines"]) == {"SRV-DEB01", "SRV-DEB02"} and etat["plan"]["vms"]["SRV-DEB01"]["memoire"] == 1536
+    assert any("[étape 4/4]" in l for l in lignes)
+
+
+def test_machine_libre_et_regles(tmp_path, monkeypatch):
+    """Machine libre : ISO de l'utilisateur monté, disque neuf, fenêtre affichée, exclue des contrôles."""
+    import yaml
+
+    params, _, vbox = preparer(tmp_path, monkeypatch)
+    iso = tmp_path / "systeme.iso"
+    iso.write_bytes(b"iso")
+    appels = []
+    vbox.creer_vm = lambda nom, type_os, dossier: (appels.append(("creer", nom, type_os)), vbox.machines.add(nom), dossier / nom)[2]
+    vbox.machine = lambda nom: {}
+    vbox.ajouter_controleur = lambda nom, controleur="SATA": appels.append(("controleur", nom))
+    vbox.creer_disque = lambda chemin, taille: appels.append(("disque", taille))
+    vbox.attacher_disque = lambda nom, disque, port=0: appels.append(("attacher", port))
+    vbox.attacher_dvd = lambda nom, image, port: appels.append(("dvd", str(image), port))
+    visibles = []
+    demarrer = vbox.demarrer
+    vbox.demarrer = lambda nom, visible=False: (visibles.append((nom, visible)), demarrer(nom, visible))
+    donnees = yaml.safe_load((EXEMPLES / "essai-reseau.yml").read_text(encoding="utf-8"))
+    donnees["machines"].append({"nom": "VM-01", "modele": "libre", "zone": "serveurs", "ip": 30, "iso": "systeme.iso",
+                                "disque": 20})
+    fichier = tmp_path / "essai-reseau.yml"
+    fichier.write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
+    topo, erreurs = charger(fichier)
+    assert not erreurs
+    plan = plans.planifier(topo, {"debian13", "winserver2025-core"})
+    assert not any("libre" in a for a in plan.avertissements) and not vl.refus(plan)
+    etat = vl.deployer(params, logging.getLogger("t"), plan, fichier, "maitre", True, vbox=vbox, afficher=lambda _: None)
+    assert etat["machines"]["VM-01"]["systeme"] == "libre"
+    assert ("disque", 20 * 1024) in appels and ("dvd", str(iso), 1) in appels
+    assert ("essai-reseau-VM-01", True) in visibles
+    resultats = vl.verifier(params, "essai-reseau", "maitre", vbox=vbox, afficher=lambda _: None)
+    assert all("VM-01" not in str(r) for r in resultats)
+
+    donnees["machines"][-1]["roles"] = ["dhcp"]
+    donnees["machines"][0]["paquets"] = ["htop"]
+    donnees["machines"].append({"nom": "SRV-W2", "modele": "winserver2025-core", "zone": "serveurs", "ip": 40,
+                                "paquets": ["htop"]})
+    fichier.write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
+    _, erreurs = charger(fichier)
+    assert any("VM-01 : machine libre" in e for e in erreurs) and any("SRV-W2 : paquets" in e for e in erreurs)

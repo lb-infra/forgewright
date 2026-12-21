@@ -38,6 +38,7 @@ RESSOURCES_PROXMOX = {"16go": (4096, 2), "32go": (16384, 4)}
 RESERVE_HOTE = {"16go": 6 * 1024, "32go": 10 * 1024}
 MEMOIRE_HOTE = {"16go": 16 * 1024, "32go": 32 * 1024}
 MODELE_PARE_FEU = "opnsense"
+MODELE_LIBRE = "libre"   # machine vide avec l'ISO de l'utilisateur
 # Services web publiés par le reverse proxy, sous <service>.<domaine>
 SERVICES_WEB = ("glpi", "nextcloud")
 
@@ -61,6 +62,10 @@ class VMPlanifiee:
     roles: list[str] = field(default_factory=list)
     services: list[str] = field(default_factory=list)
     domaine: bool = False
+    paquets: list[str] = field(default_factory=list)   # paquets Debian installés en plus
+    script: str = ""                                    # script de l'utilisateur exécuté sur la machine
+    iso: str = ""                                       # machine libre : ISO monté
+    disque: int = 0                                     # machine libre : taille du disque (Go)
 
 
 @dataclass
@@ -164,12 +169,13 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
         roles=["pare-feu", f"regles-{topo.pare_feu.regles}"]))
 
     for m in topo.machines:
-        if m.modele not in CATALOGUE and m.modele != MODELE_PARE_FEU:
+        if m.modele not in CATALOGUE and m.modele not in (MODELE_PARE_FEU, MODELE_LIBRE):
             avertissements.append(f"{m.nom} : modèle « {m.modele} » inconnu (voir forgewright modele liste).")
             continue
         memoire, cpu = RESSOURCES[profil].get(m.modele, (2048, 2))
         if "proxmox" in _services(m):  # hyperviseur imbriqué : de quoi faire tourner quelques VM
             memoire, cpu = RESSOURCES_PROXMOX[profil]
+        memoire, cpu = m.memoire or memoire, m.processeurs or cpu   # valeurs choisies dans l'assistant
         if m.zone == ZONE_HOTE:
             vms.append(VMPlanifiee(
                 nom=m.nom, modele=m.modele, memoire=memoire, processeurs=cpu,
@@ -189,7 +195,8 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
             cartes=[Carte(segments[m.zone], adresse, m.zone)],
             passerelle="" if m.ip == "dhcp" else passerelle,
             dns="" if m.ip == "dhcp" else dns,
-            roles=list(m.roles), services=_services(m), domaine=m.domaine))
+            roles=list(m.roles), services=_services(m), domaine=m.domaine,
+            paquets=list(m.paquets), script=m.script or "", iso=m.iso or "", disque=m.disque or 0))
 
     plan = Plan(topo.lab, profil, segments, vms, avertissements, domaine=topo.site.domaine,
                 netbios=topo.site.netbios)
@@ -228,7 +235,7 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
             f"{budget / 1024:.0f} Go conseillés avec le profil {profil}. Le PC risque de ralentir "
             "fortement : retirer une machine ou passer au profil 32go si le PC le permet.")
     if modeles_construits is not None:
-        for nom in plan.modeles_utilises:
+        for nom in [m for m in plan.modeles_utilises if m != MODELE_LIBRE]:
             if nom not in CATALOGUE:
                 avertissements.append(f"Modèle {nom} pas encore disponible dans ForgeWright (en cours de développement).")
             elif nom not in modeles_construits:

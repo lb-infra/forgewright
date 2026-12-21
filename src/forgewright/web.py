@@ -1,12 +1,11 @@
-"""Interface web locale de ForgeWright : l'assistant qui accompagne tout le cycle d'un lab.
+"""Interface locale de ForgeWright : serveur, sécurité, tâches et actions. Les pages sont dans vues.py.
 
-Accueil (hyperviseurs, coffre, labs), modèles de VM à construire, catalogue d'infrastructures avec leur plan
-et la fiche de chaque machine, déploiement suivi en direct, puis page du lab (état, contrôles, accès, mots
-de passe à la demande). Bibliothèque standard uniquement.
+Parcours proposé à l'étudiant : choisir l'hyperviseur, vérifier les ressources du PC, nommer l'infrastructure
+et son domaine, dessiner les zones du pare-feu, ajouter les machines (valeurs pré-remplies), déployer, puis
+gérer l'infrastructure (état des VM, démarrage, arrêt, modifications, suppression).
 
 Les actions longues lancent la commande ForgeWright correspondante dans un processus séparé, affichée sur la
-page (« commande équivalente ») : l'interface fait exactement ce que fait la ligne de commande, et l'étudiant
-voit ce qu'il taperait lui-même.
+page (« commande équivalente ») ; leur avancement s'affiche en permanence dans le panneau d'activité.
 
 Sécurité :
 - écoute sur 127.0.0.1 seulement : rien n'est joignable depuis le réseau ;
@@ -21,7 +20,6 @@ Sécurité :
 
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
@@ -30,29 +28,26 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 from datetime import datetime
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from forgewright import __version__, catalogue
+from forgewright import assistant, catalogue, reglages
 from forgewright.config import Parametres
 
 COOKIE = "forgewright_session"
 RESSOURCES = Path(__file__).parent / "ressources" / "web"
 TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
-         ".png": "image/png", ".txt": "text/plain; charset=utf-8"}
+         ".png": "image/png", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}
 CSP = ("default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; "
        "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-NOM_SUR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._&' -]{0,80}$")
 LIBELLES = catalogue.HYPERVISEURS
-DUREES = {"debian13": "15 min", "opnsense": "10 à 15 min", "winserver2025-core": "25 à 40 min",
-          "winserver2025-gui": "25 à 40 min", "win11": "30 à 45 min"}
-
-
-def _e(texte) -> str:
-    return html.escape(str(texte), quote=True)
+ETAPE = re.compile(r"\[étape (\d+)/(\d+)\]\s*(.*)")
+POURCENT = re.compile(r"(\d{1,3}) % \((\d+) / (\d+) Mo\)")
+INACTIVITE = 300   # secondes sans page ouverte (ni tâche) avant l'arrêt automatique de l'interface
 
 
 def _q(texte: str) -> str:
@@ -68,7 +63,7 @@ def _python() -> str:
 
 
 class Tache:
-    """Commande ForgeWright lancée depuis la page, suivie ligne par ligne."""
+    """Commande ForgeWright lancée depuis la page, suivie ligne par ligne, avec son avancement."""
 
     def __init__(self, titre: str, cible: str, arguments: list[str], retour: str):
         self.id = secrets.token_hex(6)
@@ -77,6 +72,7 @@ class Tache:
         self.fin: str = ""   # vide tant qu'elle tourne, sinon « réussie » ou le message d'échec
         self.debut = datetime.now()
         self.processus: subprocess.Popen | None = None
+        self.etape, self.etapes, self.libelle, self.pourcentage = 0, 0, "", None
 
     @property
     def commande(self) -> str:
@@ -84,6 +80,32 @@ class Tache:
 
     def afficher(self, ligne: str) -> None:
         self.lignes.append(f"{datetime.now():%H:%M:%S} {ligne}")
+        trouve = ETAPE.search(ligne)
+        if trouve:
+            self.etape, self.etapes, self.libelle = int(trouve[1]), int(trouve[2]), trouve[3]
+            self.pourcentage = None
+            return
+        trouve = POURCENT.search(ligne)
+        if trouve:
+            self.pourcentage = int(trouve[1])
+            self.libelle = f"téléchargement : {trouve[2]} Mo sur {trouve[3]}"
+        elif ligne.strip() and not self.etapes:
+            self.libelle = ligne.strip()[:120]
+
+    def avancement(self) -> int | None:
+        """Pourcentage affiché par la barre, ou None (barre animée, durée inconnue)."""
+        if self.fin:
+            return 100
+        if self.pourcentage is not None:
+            return self.pourcentage
+        if self.etapes:
+            return int((self.etape - 1) / self.etapes * 100) + 2
+        return None
+
+    def resume(self) -> dict:
+        return {"id": self.id, "titre": self.titre, "fin": self.fin, "libelle": self.libelle,
+                "etape": self.etape, "etapes": self.etapes, "avancement": self.avancement(),
+                "depuis": self.debut.strftime("%H:%M")}
 
 
 class Interface:
@@ -93,6 +115,7 @@ class Interface:
         self.session = secrets.token_urlsafe(24)
         self.taches: dict[str, Tache] = {}
         self.verrous: dict[str, threading.Lock] = {}
+        self.derniere_visite = time.monotonic()
         interface = self
 
         class Gestionnaire(_Gestionnaire):
@@ -105,6 +128,16 @@ class Interface:
     def adresse(self) -> str:
         return f"http://127.0.0.1:{self.port}/?jeton={self.jeton}"
 
+    def surveiller_inactivite(self, delai: int = INACTIVITE) -> None:
+        """Arrête l'interface quand plus aucune page n'est ouverte et qu'aucune tâche ne tourne."""
+        def boucle() -> None:
+            while True:
+                time.sleep(30)
+                if not self.en_cours() and time.monotonic() - self.derniere_visite > delai:
+                    self.serveur.shutdown()
+                    return
+        threading.Thread(target=boucle, daemon=True).start()
+
     # Données -----------------------------------------------------------------------------------
     def labs(self) -> list[dict]:
         return catalogue.labs(self.params)
@@ -115,8 +148,11 @@ class Interface:
                 return lab
         raise ValueError(f"lab inconnu : {nom}")
 
+    def deploiement(self, nom: str) -> dict | None:
+        """Lab déployé qui porte ce nom (infrastructure de l'assistant), ou None."""
+        return next((l for l in self.labs() if l["nom"] == nom), None)
+
     def plan(self, fichier: str | Path, hyperviseur: str | None = None):
-        """Plan d'une topologie ; avec un hyperviseur, les modèles qui y sont construits (avertissements)."""
         from forgewright import plan as plans
         from forgewright.topologie import charger
 
@@ -156,9 +192,9 @@ class Interface:
             if maitre is not None and verifier:
                 self.verifier_maitre(maitre)
             tache = Tache(titre, cible, arguments, retour)
+            from forgewright.cli import ENTREE_MAITRE
             environnement = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", NO_COLOR="1",
                                  COLUMNS="160", FORGEWRIGHT_RACINE=str(self.params.racine))
-            from forgewright.cli import ENTREE_MAITRE
             environnement[ENTREE_MAITRE] = "1"
             options = {}
             if os.name == "nt":   # pas de fenêtre de console ; groupe à part pour pouvoir l'interrompre
@@ -248,36 +284,16 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _page(self, titre: str, contenu: str, actif: str = "", fil: str = "", script: bool = False) -> str:
-        onglets = (("/", "accueil", "ACCUEIL"), ("/modeles", "modeles", "MODÈLES DE VM"),
-                   ("/infras", "infras", "INFRASTRUCTURES"), ("/taches", "taches", "TÂCHES"))
-        nav = "".join(f"<a href='{lien}' class='{'actif' if cle == actif else ''}'>{libelle}</a>"
-                      for lien, cle, libelle in onglets)
-        en_cours = len(self.app.en_cours())
-        indicateur = (f"<a class='badge attention' href='/taches'>{en_cours} tâche(s) en cours</a>" if en_cours
-                      else "<span class='badge ok'>prêt</span>")
-        return (
-            "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>"
-            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-            f"<title>{_e(titre)} - ForgeWright</title><link rel='icon' href='/static/favicon.png'>"
-            "<link rel='stylesheet' href='/static/style.css'></head><body>"
-            "<header><div class='ligne'><a class='marque' href='/'><img src='/static/favicon.png' alt=''>"
-            "<span><b>FORGEWRIGHT</b><small>LABS SISR</small></span></a>"
-            f"<nav aria-label='Navigation principale'>{nav}</nav></div>"
-            f"<div class='entete-droite'>{indicateur}<span>version {_e(__version__)}</span>"
-            "<form method='post' action='/quitter'><button class='secondaire petit'>Quitter</button></form></div>"
-            f"</header><main>{fil}{contenu}</main>"
-            "<footer><span>ForgeWright - licence MIT - accessible depuis ce PC seulement (127.0.0.1)</span>"
-            f"<span>Données : {_e(self.app.params.racine)}</span></footer>"
-            + ("<script src='/static/tache.js'></script>" if script else "") + "</body></html>")
+    def _vues(self):
+        from forgewright.vues import Vues
+        return Vues(self.app)
 
     def _erreur(self, code: int, titre: str, message: str, retour: str = "/") -> None:
-        self._envoyer(code, self._page(titre, f"<h1>{_e(titre)}</h1><p class='alerte'>{_e(message)}</p>"
-                                              f"<p><a href='{_e(retour)}'>Retour</a></p>"))
+        self._envoyer(code, self._vues().erreur(titre, message, retour))
 
     def _refuser(self, message: str = "Accès refusé : ouvrez ForgeWright par son raccourci ou par « forgewright web ».") -> None:
         self._envoyer(403, "<!DOCTYPE html><html lang='fr'><meta charset='utf-8'><title>Accès refusé</title>"
-                           f"<p>{_e(message)}</p>")
+                           f"<p>{message.replace('<', '&lt;')}</p>")
 
     # GET -----------------------------------------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
@@ -285,6 +301,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             return self._refuser("Hôte non autorisé.")
         url = urllib.parse.urlsplit(self.path)
         requete = urllib.parse.parse_qs(url.query)
+        if url.path == "/sante":   # « l'interface tourne-t-elle ? » (second lancement du raccourci)
+            return self._envoyer(200, b"forgewright", type_contenu="text/plain; charset=utf-8")
         jeton = requete.get("jeton", [""])[0]
         if url.path == "/" and jeton:
             if not secrets.compare_digest(jeton, self.app.jeton):
@@ -292,33 +310,49 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             return self._rediriger("/", {"Set-Cookie": f"{COOKIE}={self.app.session}; HttpOnly; SameSite=Strict; Path=/"})
         if not self._session_valide():
             return self._refuser()
+        self.app.derniere_visite = time.monotonic()
         m = [urllib.parse.unquote(x) for x in url.path.strip("/").split("/") if x]
+        q = lambda cle: requete.get(cle, [""])[0]  # noqa: E731
+        vues = self._vues()
         try:
             if not m:
-                return self._envoyer(200, self._accueil())
+                return self._envoyer(200, vues.accueil())
             if m[0] == "static":
                 return self._statique(m[1:])
-            if m == ["modeles"]:
-                return self._envoyer(200, self._modeles())
-            if m[0] == "modele" and len(m) == 3:
-                return self._envoyer(200, self._modele(m[1], m[2]))
-            if m == ["infras"]:
-                return self._envoyer(200, self._infras())
+            if m == ["activite"]:
+                corps = json.dumps({"taches": [t.resume() for t in list(self.app.taches.values())[-6:]][::-1],
+                                    "en_cours": len(self.app.en_cours())}, ensure_ascii=False)
+                return self._envoyer(200, corps, type_contenu="application/json; charset=utf-8")
+            if m == ["creer"]:
+                return self._envoyer(200, vues.creer(q("exemple")))
+            if m == ["exemples"]:
+                return self._envoyer(200, vues.exemples())
+            if m[0] == "exemple" and len(m) == 2:
+                return self._envoyer(200, vues.exemple(m[1]))
             if m[0] == "infra" and len(m) == 2:
-                return self._envoyer(200, self._infra(m[1]))
+                return self._envoyer(200, vues.assistant(m[1], q("etape"), q("profil"), q("machine")))
+            if m[0] == "infra" and len(m) == 3 and m[2] == "documentation":
+                return self._documentation(m[1])
+            if m == ["gestion"]:
+                return self._envoyer(200, vues.gestion())
             if m[0] == "lab" and len(m) == 3:
-                return self._envoyer(200, self._lab(m[1], m[2]))
+                return self._envoyer(200, vues.lab(m[1], m[2]))
+            if m == ["modeles"]:
+                return self._envoyer(200, vues.modeles())
+            if m[0] == "modele" and len(m) == 3:
+                return self._envoyer(200, vues.modele(m[1], m[2]))
             if m == ["taches"]:
-                return self._envoyer(200, self._taches())
+                return self._envoyer(200, vues.taches())
             if m[0] == "tache" and len(m) >= 2 and m[1] in self.app.taches:
                 tache = self.app.taches[m[1]]
                 if len(m) == 3 and m[2] == "lignes":
-                    depuis = int(requete.get("depuis", ["0"])[0] or 0)
-                    corps = json.dumps({"lignes": tache.lignes[depuis:], "fin": bool(tache.fin)}, ensure_ascii=False)
+                    depuis = int(q("depuis") or 0)
+                    corps = json.dumps({"lignes": tache.lignes[depuis:], "fin": bool(tache.fin),
+                                        "resume": tache.resume()}, ensure_ascii=False)
                     return self._envoyer(200, corps, type_contenu="application/json; charset=utf-8")
-                return self._envoyer(200, self._tache(tache))
+                return self._envoyer(200, vues.tache(tache))
             if m[0] == "journal" and len(m) == 2:
-                return self._envoyer(200, self._journal(m[1]))
+                return self._envoyer(200, vues.journal(m[1]))
         except (ValueError, KeyError) as exc:
             return self._erreur(400, "Erreur", str(exc))
         self._erreur(404, "Page introuvable", "Cette page n'existe pas.")
@@ -330,445 +364,15 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             return self._erreur(404, "Page introuvable", "Fichier inconnu.")
         self._envoyer(200, chemin.read_bytes(), type_contenu=TYPES[chemin.suffix])
 
-    # Morceaux de page ----------------------------------------------------------------------------
-    @staticmethod
-    def _badge(texte: str, classe: str = "") -> str:
-        return f"<span class='badge {classe}'>{_e(texte)}</span>"
+    def _documentation(self, nom: str) -> None:
+        """Fiches des machines en Markdown, sans aucun mot de passe : documentation du lab à garder."""
+        from forgewright import fiche
 
-    @staticmethod
-    def _champ_maitre() -> str:
-        return ("<label>Mot de passe maître du coffre<br><input type='password' name='maitre' required "
-                "autocomplete='current-password'></label>")
-
-    def _fiches(self, plan, secrets_lab: dict | None = None, etats: dict | None = None) -> str:
-        from forgewright import fiche as fiches_vm
-
-        cartes = []
-        for f in fiches_vm.fiches(plan):
-            etat = (etats or {}).get(f.nom)
-            badge = ""
-            if etat is not None:
-                badge = (self._badge("absente", "ko") if not etat.get("existe") else
-                         self._badge("allumée", "ok") if etat.get("allumee") else self._badge("éteinte"))
-            comptes = ""
-            for a in f.acces:
-                if a.cle and secrets_lab is not None:
-                    mot = f"<span class='mono secret'>{_e(secrets_lab.get(a.cle, '(absent du coffre)'))}</span>"
-                elif a.cle:
-                    mot = "<span class='discret'>••••••••</span>"
-                else:
-                    mot = ""
-                comptes += (f"<div class='compte'><span class='usage'>{_e(a.usage)}"
-                            f"{' - ' + _e(a.note) if a.note else ''}</span>"
-                            f"<span class='mono'>{_e(a.identifiant)}</span>{mot}</div>")
-            liste = lambda lignes: "<ul>" + "".join(f"<li>{_e(x)}</li>" for x in lignes) + "</ul>"  # noqa: E731
-            corps = f"<dt>Rôle</dt><dd>{_e(', '.join(f.fonctions))}</dd><dt>Réseau</dt><dd>{liste(f.reseau)}</dd>"
-            if f.services:
-                corps += f"<dt>Services</dt><dd>{liste(f.services)}</dd>"
-            if comptes:
-                corps += f"<dt>Comptes</dt><dd>{comptes}</dd>"
-            plus = ""
-            flux = f.flux_sortants + f.flux_entrants
-            if flux:
-                plus += f"<details><summary>Flux ouverts sur le pare-feu ({len(flux)})</summary>{liste(flux)}</details>"
-            if f.notes:
-                plus += f"<details><summary>À savoir</summary>{liste(f.notes)}</details>"
-            cartes.append(f"<article class='fiche'><div class='titre'><div><b>{_e(f.nom)}</b><span>{_e(f.systeme)}</span>"
-                          f"</div>{badge}</div><dl>{corps}</dl>{plus}</article>")
-        return f"<div class='grille'>{''.join(cartes)}</div>"
-
-    def _zones(self, topo, plan) -> str:
-        lignes = ""
-        for nom, zone in topo.zones.items():
-            reseau = f"10.{topo.site.id}.{zone.vlan}"
-            machines = ", ".join(m.nom for m in topo.machines if m.zone == nom) or "-"
-            dhcp = ""
-            if zone.dhcp:
-                dhcp = f"DHCP .{zone.dhcp.plage[0]} à .{zone.dhcp.plage[1]}"
-            lignes += (f"<tr><td><b>{_e(nom)}</b></td><td>{zone.vlan}</td><td class='mono'>{reseau}.0/24</td>"
-                       f"<td class='mono'>{reseau}.254</td><td>{_e(machines)}</td><td>{_e(dhcp or '-')}</td></tr>")
-        flux = "".join(f"<tr><td class='mono'>{_e(s)}</td><td class='mono'>{_e(d)}</td><td>{_e(p)} {_e(port)}</td>"
-                       f"<td>{_e(motif)}</td></tr>" for s, d, p, port, motif in plan.flux)
-        sortie = ("<table><tr><th>Zone</th><th>VLAN</th><th>Réseau</th><th>Passerelle</th><th>Machines</th>"
-                  f"<th>Adressage</th></tr>{lignes}</table>")
-        politique = topo.pare_feu.regles
-        sortie += (f"<p class='discret'>Pare-feu OPNsense : politique « {_e(politique)} », refus par défaut"
-                   + (" ; les flux de service ci-dessous sont ouverts en plus entre les zones.</p>" if flux else ".</p>"))
-        if flux:
-            sortie += ("<details><summary>Flux de service ouverts (" + str(len(plan.flux)) + ")</summary>"
-                       "<table><tr><th>Source</th><th>Destination</th><th>Port</th><th>Pour</th></tr>"
-                       f"{flux}</table></details>")
-        return sortie
-
-    # Pages ---------------------------------------------------------------------------------------
-    def _accueil(self) -> str:
-        from forgewright.coffre import Coffre
-
-        params = self.app.params
-        hyps = catalogue.hyperviseurs()
-        modeles = catalogue.modeles(params)
-        labs = self.app.labs()
-        coffre = Coffre(params.coffre).existe()
-        cartes = ""
-        for cle, info in hyps.items():
-            if cle == "proxmox":
-                etat, classe = "ligne de commande", ""
-            else:
-                etat, classe = ("installé", "ok") if info["present"] else ("absent", "ko")
-            prets = sum(1 for m in modeles if (m[cle]["pret"] if cle in catalogue.LOCAUX else False))
-            detail = (f"{prets} modèle(s) de VM prêt(s)" if cle in catalogue.LOCAUX and info["present"]
-                      else info["detail"])
-            cartes += (f"<div class='carte'><div class='entre'><h3>{_e(LIBELLES[cle])}</h3>{self._badge(etat, classe)}</div>"
-                       f"<p>{_e(detail)}</p></div>")
-        etapes = []
-        if not coffre:
-            etapes.append("<div class='panneau formulaire'><h3>1. Créer le coffre de secrets</h3>"
-                          "<p class='discret'>Il chiffre les mots de passe des labs et la clé SSH des modèles. "
-                          "Le mot de passe maître (12 caractères minimum) n'est enregistré nulle part : ne le perdez pas.</p>"
-                          "<form method='post' action='/coffre/creer' class='formulaire'>"
-                          "<div class='ligne'><label>Mot de passe maître<br><input type='password' name='maitre' required "
-                          "minlength='12' autocomplete='new-password'></label><label>Confirmation<br><input type='password' "
-                          "name='confirmation' required minlength='12' autocomplete='new-password'></label></div>"
-                          "<div><button>Créer le coffre</button></div></form></div>")
-        if not any(m[h]["pret"] for m in modeles for h in catalogue.LOCAUX):
-            etapes.append("<div class='panneau'><h3>Construire les modèles de VM</h3><p class='discret'>Un modèle est "
-                          "une machine installée une fois pour toutes ; chaque lab en fait des clones en quelques "
-                          "secondes.</p><p><a class='bouton' href='/modeles'>Voir les modèles</a></p></div>")
-        etapes.append("<div class='panneau'><h3>Choisir une infrastructure</h3><p class='discret'>Zones réseau, "
-                      "machines, services : le plan et la fiche de chaque machine avant de déployer.</p>"
-                      "<p><a class='bouton' href='/infras'>Ouvrir le catalogue</a></p></div>")
-        if labs:
-            lignes = "".join(
-                f"<tr><td><a href='/lab/{l['hyperviseur']}/{_e(_q(l['nom']))}'>{_e(l['nom'])}</a></td>"
-                f"<td>{_e(LIBELLES[l['hyperviseur']])}</td><td>{l['machines']}</td>"
-                f"<td class='discret'>{_e(Path(l['fichier']).name if l['fichier'] else '-')}</td></tr>" for l in labs)
-            tableau = ("<table><tr><th>Lab</th><th>Hyperviseur</th><th>Machines</th><th>Topologie</th></tr>"
-                       f"{lignes}</table>")
-        else:
-            tableau = "<p class='discret'>Aucun lab déployé pour l'instant.</p>"
-        contenu = (
-            "<h1>Forge ton lab. <em>Entraîne-toi.</em></h1>"
-            "<p class='intro'>Choisissez une infrastructure, un hyperviseur, et ForgeWright déploie puis vérifie "
-            "les machines, le pare-feu et les services. Tout reste sur ce PC.</p>"
-            f"<h2>Hyperviseurs</h2><div class='grille'>{cartes}</div>"
-            f"<h2>Pour commencer</h2><div class='grille'>{''.join(etapes)}</div>"
-            f"<h2>Labs déployés</h2>{tableau}")
-        return self._page("Accueil", contenu, "accueil")
-
-    def _modeles(self) -> str:
-        params = self.app.params
-        hyps = catalogue.hyperviseurs()
-        lignes = ""
-        for m in catalogue.modeles(params):
-            iso = (self._badge("ISO présent", "ok") if m["iso"] else
-                   self._badge("téléchargé au besoin", "") if m["iso_auto"] else self._badge("ISO à fournir", "attention"))
-            vmware = (self._badge(m["vmware"]["etat"], "ok") if m["vmware"]["pret"] else self._badge("à construire"))
-            if not m["virtualbox"]["pris_en_charge"]:
-                vbox = self._badge("pas encore pris en charge", "ko")
-            else:
-                vbox = self._badge(f"prêt ({m['virtualbox']['version']})", "ok") if m["virtualbox"]["pret"] else \
-                    self._badge("à construire")
-            liens = []
-            for h in catalogue.LOCAUX:
-                if hyps[h]["present"] and (h == "vmware" or m["virtualbox"]["pris_en_charge"]):
-                    action = "Reconstruire" if m[h]["pret"] else "Construire"
-                    liens.append(f"<a class='bouton secondaire' href='/modele/{h}/{_e(m['nom'])}'>{action} "
-                                 f"({_e(LIBELLES[h].split()[0])})</a>")
-            reglages = ("<details><summary>Réglages imposés</summary><ul>" +
-                        "".join(f"<li>{_e(r)}</li>" for r in m["reglages"]) + "</ul></details>") if m["reglages"] else ""
-            lignes += (f"<tr><td><b>{_e(m['nom'])}</b><br><span class='discret'>{_e(m['description'])}</span>{reglages}</td>"
-                       f"<td>{iso}</td><td>{vmware}</td><td>{vbox}</td><td><div class='ligne'>{''.join(liens) or '-'}</div></td></tr>")
-        windows = (
-            "<div class='panneau formulaire'><h3>Ajouter un ISO Windows</h3><p class='discret'>Les ISO Debian et "
-            "OPNsense sont téléchargés et vérifiés automatiquement. Ceux de Windows Server 2025 et Windows 11 "
-            "(versions d'évaluation gratuites) se téléchargent sur le site de Microsoft (Evaluation Center), "
-            "puis s'enregistrent ici : ForgeWright les copie dans son dépôt.</p>"
-            "<form method='post' action='/depot/enregistrer' class='ligne'><label>Chemin du fichier ISO<br>"
-            "<input type='text' name='chemin' required placeholder='C:\\Users\\...\\Downloads\\...iso' size='60'></label>"
-            "<button>Enregistrer l'ISO</button></form></div>")
-        contenu = ("<h1>Modèles <em>de VM</em></h1><p class='intro'>Chaque modèle s'installe une seule fois, sans "
-                   "intervention ; les labs en font ensuite des clones liés en quelques secondes. Un modèle est "
-                   "propre à son hyperviseur.</p><h2>Catalogue</h2>"
-                   "<table><tr><th>Modèle</th><th>ISO</th><th>VMware</th><th>VirtualBox</th><th>Action</th></tr>"
-                   f"{lignes}</table><h2>Installation de Windows</h2>{windows}")
-        return self._page("Modèles de VM", contenu, "modeles")
-
-    def _modele(self, hyperviseur: str, nom: str) -> str:
-        if hyperviseur not in catalogue.LOCAUX:
-            raise ValueError(f"hyperviseur inconnu : {hyperviseur}")
-        modele = next((m for m in catalogue.modeles(self.app.params) if m["nom"] == nom), None)
-        if not modele:
-            raise ValueError(f"modèle inconnu : {nom}")
-        arguments = ["modele", "construire", nom] if hyperviseur == "vmware" else ["virtualbox", "modele", nom]
-        avertissement = ""
-        if not modele["iso"] and not modele["iso_auto"]:
-            avertissement = ("<p class='alerte'>ISO absent : enregistrez d'abord l'ISO d'évaluation depuis la page "
-                             "des modèles.</p>")
-        reglages = "".join(f"<li>{_e(r)}</li>" for r in modele["reglages"])
-        contenu = (
-            f"<div class='fil'><a href='/modeles'>Modèles de VM</a> / {_e(nom)}</div>"
-            f"<h1>{_e(nom)} <em>{_e(LIBELLES[hyperviseur])}</em></h1><p class='intro'>{_e(modele['description'])}</p>"
-            "<div class='grille'><div class='panneau formulaire'>"
-            f"<h3>Construire le modèle</h3><p class='discret'>Durée indicative : {_e(DUREES.get(nom, '15 à 40 min'))}, "
-            "sans intervention. Le PC ne se met pas en veille pendant la construction. La version précédente est "
-            "remplacée une fois la nouvelle prête et testée.</p>" + avertissement +
-            f"<form method='post' action='/modele/{hyperviseur}/{_e(nom)}/construire' class='formulaire'>"
-            f"{self._champ_maitre()}<div><button>Lancer la construction</button></div></form>"
-            f"<p class='discret'>Commande équivalente :</p><pre class='commande'>forgewright {_e(' '.join(arguments))}</pre></div>"
-            + (f"<div class='panneau'><h3>Réglages imposés au modèle</h3><ul>{reglages}</ul></div>" if reglages else "")
-            + "</div>")
-        return self._page(f"Modèle {nom}", contenu, "modeles")
-
-    def _infras(self) -> str:
-        params = self.app.params
-        hyps = catalogue.hyperviseurs()
-        prets = {h: catalogue.modeles_prets(params, h) for h in catalogue.LOCAUX}
-        sections = {"deployables": [], "modifs": [], "proxmox": [], "invalides": []}
-        for infra in catalogue.infras(params):
-            if infra.erreurs:
-                sections["invalides"].append(infra)
-            elif infra.modification:
-                sections["modifs"].append(infra)
-            elif infra.proxmox:
-                sections["proxmox"].append(infra)
-            else:
-                sections["deployables"].append(infra)
-
-        def carte(infra, deployable: bool) -> str:
-            r = catalogue.resume(infra)
-            badges = ""
-            if deployable:
-                for h in catalogue.LOCAUX:
-                    ok, raisons = catalogue.compatibilite(params, infra, h, prets[h])
-                    if not hyps[h]["present"]:
-                        badges += self._badge(f"{LIBELLES[h].split()[0]} absent")
-                    elif ok:
-                        badges += self._badge(f"{LIBELLES[h].split()[0]} prêt", "ok")
-                    elif all("à construire" in x for x in raisons):
-                        badges += self._badge(f"{LIBELLES[h].split()[0]} : modèles à construire", "attention")
-                    else:
-                        badges += self._badge(f"{LIBELLES[h].split()[0]} non pris en charge", "ko")
-            origine = self._badge("mon infra", "attention") if infra.origine == "perso" else ""
-            description = infra.description if len(infra.description) < 230 else infra.description[:227] + "..."
-            services = ", ".join(r["services"]) or "réseau seul"
-            return (f"<a class='carte' href='/infra/{_e(_q(infra.nom))}'><div class='entre'><h3>{_e(infra.nom)}</h3>"
-                    f"{origine}</div><p>{_e(description or 'Sans description.')}</p>"
-                    f"<p class='discret'>{len(r['machines'])} machine(s) + pare-feu, {len(r['zones'])} zone(s) : "
-                    f"{_e(services)}</p><div class='ligne'>{badges}</div></a>")
-
-        contenu = ("<h1>Infra<em>structures</em></h1><p class='intro'>Chaque infrastructure est un fichier de "
-                   "topologie : zones réseau, machines, rôles et services. Ouvrez-en une pour voir son plan "
-                   "d'adressage, la fiche de chaque machine et la déployer. Vos propres fichiers vont dans "
-                   f"<code>{_e(catalogue.dossier_infras(params))}</code>.</p>")
-        titres = {"deployables": "Prêtes à déployer", "modifs": "Sujets de modification (état cible d'un lab déployé)",
-                  "proxmox": "Pour Proxmox VE (ligne de commande)", "invalides": "Fichiers à corriger"}
-        for cle, titre in titres.items():
-            if sections[cle]:
-                contenu += f"<h2>{_e(titre)}</h2><div class='grille'>{''.join(carte(i, cle == 'deployables') for i in sections[cle])}</div>"
-        return self._page("Infrastructures", contenu, "infras")
-
-    def _infra(self, nom: str) -> str:
-        params = self.app.params
-        infra = catalogue.trouver(params, nom)
-        fil = f"<div class='fil'><a href='/infras'>Infrastructures</a> / {_e(infra.nom)}</div>"
-        if infra.erreurs or not infra.topo:
-            return self._page(nom, f"<h1>{_e(nom)}</h1><div class='alerte'><ul>" +
-                              "".join(f"<li>{_e(x)}</li>" for x in infra.erreurs) + "</ul></div>", "infras", fil)
-        topo, plan = self.app.plan(infra.fichier)
-        hyps = catalogue.hyperviseurs()
-        deployes = {(l["hyperviseur"], l["nom"]) for l in self.app.labs()}
-        options = ""
-        premier = True
-        for h in catalogue.LOCAUX:
-            ok, raisons = catalogue.compatibilite(params, infra, h)
-            if not hyps[h]["present"]:
-                ok, raisons = False, [f"{LIBELLES[h]} n'est pas installé sur ce PC"]
-            deja = (h, topo.lab) in deployes
-            texte = ("déployable" + (" - déjà déployé : relancer complète les machines manquantes" if deja else "")
-                     if ok else "; ".join(raisons))
-            coche = " checked" if ok and premier else ""
-            premier = premier and not ok
-            options += (f"<label class='option{'' if ok else ' inactif'}'><input type='radio' name='hyperviseur' "
-                        f"value='{h}'{coche}{'' if ok else ' disabled'}><div><b>{_e(LIBELLES[h])}</b>"
-                        f"<span>{_e(texte)}</span></div></label>")
-        possible = "checked" in options
-        if infra.modification:
-            deploiement = ("<div class='panneau'><h3>Sujet de modification</h3><p class='discret'>Ce fichier décrit "
-                           f"l'état cible du lab {_e(topo.lab)} après une demande type jury. Sur un lab VMware déployé :</p>"
-                           f"<pre class='commande'>forgewright lab plan-modif {_e(infra.fichier.name)}\n"
-                           f"forgewright lab appliquer {_e(infra.fichier.name)}</pre></div>")
-        elif infra.proxmox:
-            deploiement = ("<div class='panneau'><h3>Proxmox VE</h3><p class='discret'>Ce lab se déploie sur un "
-                           "serveur Proxmox VE, en ligne de commande :</p><pre class='commande'>" +
-                           _e("\n".join(infra.commandes) or f"forgewright proxmox deployer <lab hôte> {infra.fichier.name}")
-                           + "</pre></div>")
-        else:
-            copie = ("" if infra.origine == "perso" else
-                     f"<p class='discret'>L'exemple est d'abord recopié dans <code>{_e(catalogue.dossier_infras(params))}</code> : "
-                     "vous pourrez le modifier, et le lab garde son fichier même après une mise à jour.</p>")
-            deploiement = (
-                "<div class='panneau formulaire'><h3>Déployer</h3>"
-                f"<form method='post' action='/infra/{_e(_q(infra.nom))}/deployer' class='formulaire'>"
-                f"<div class='choix'>{options}</div>{self._champ_maitre()}"
-                f"<div><button{'' if possible else ' disabled'}>Déployer le lab {_e(topo.lab)}</button></div></form>"
-                f"{copie}<p class='discret'>Commande équivalente :</p><pre class='commande'>"
-                f"forgewright lab deployer {_e(infra.fichier.name)}          (VMware)\n"
-                f"forgewright virtualbox deployer {_e(infra.fichier.name)}   (VirtualBox)</pre></div>")
-        chiffres = (
-            f"<div class='grille'><div class='carte'><span class='chiffre'>{len(plan.vms)}</span><p>machines, pare-feu "
-            f"compris</p></div><div class='carte'><span class='chiffre'>{len(topo.zones)}</span><p>zones réseau "
-            f"(VLAN), plan 10.{topo.site.id}.x.x</p></div><div class='carte'><span class='chiffre'>"
-            f"{plan.memoire_totale / 1024:.0f} Go</span><p>de mémoire pour les VM (profil {_e(topo.profil)})</p></div>"
-            f"<div class='carte'><span class='chiffre'>{_e(topo.mode.capitalize())}</span><p>"
-            + ("mots de passe simples, comme demandé à l'épreuve" if topo.mode == "examen" else
-               "mots de passe forts, gardés dans le coffre") +
-            f"</p></div></div>")
-        domaine = (f"<p class='discret'>Domaine {_e(plan.domaine)} (NetBIOS {_e(plan.netbios)}).</p>"
-                   if plan.domaine else "")
-        avertissements = "".join(f"<p class='note'>{_e(a)}</p>" for a in plan.avertissements)
-        contenu = (f"<h1>{_e(infra.nom)}</h1><p class='intro'>{_e(infra.description)}</p>"
-                   f"<h2>En bref</h2>{chiffres}{domaine}{avertissements}"
-                   f"<h2>Déploiement</h2>{deploiement}"
-                   f"<h2>Plan réseau</h2>{self._zones(topo, plan)}"
-                   "<h2>Fiche de chaque machine</h2><p class='discret'>Les mots de passe sont générés au déploiement "
-                   "et gardés dans le coffre ; la page du lab les affiche à la demande.</p>"
-                   f"{self._fiches(plan)}")
-        return self._page(infra.nom, contenu, "infras", fil)
-
-    def _lab(self, hyperviseur: str, nom: str, secrets_lab: dict | None = None) -> str:
-        params = self.app.params
-        lab = self.app.lab(hyperviseur, nom)
-        fil = "<div class='fil'><a href='/'>Accueil</a> / Labs / " + _e(nom) + "</div>"
-        try:
-            if hyperviseur == "vmware":
-                from forgewright import lab as labs_vmware
-                etats = labs_vmware.etat_lab(params, nom)
-            else:
-                from forgewright import virtualbox_lab as vl
-                etats = vl.etat_lab(params, nom)
-            avertissement = ""
-        except Exception as exc:  # noqa: BLE001 - hyperviseur absent ou qui ne répond pas : la page reste lisible
-            etats = []
-            avertissement = f"<p class='alerte'>État des machines indisponible : {_e(exc)}</p>"
-        lignes = ""
-        for m in etats:
-            if not m["existe"]:
-                texte, classe = "absente", "ko"
-            elif m["allumee"]:
-                texte, classe = ("allumée" if m["pret"] else "allumée, premier démarrage en cours"), "ok"
-            else:
-                texte, classe = "éteinte", ""
-            lignes += (f"<tr><td><b>{_e(m['nom'])}</b></td><td>{_e(m['modele'])}</td><td class='mono'>{_e(m['adresse'])}</td>"
-                       f"<td class='mono'>{_e(m.get('vue') or '-')}</td><td>{self._badge(texte, classe)}</td></tr>")
-        q = _q(nom)
-        base = f"/lab/{hyperviseur}/{_e(q)}"
-        verifier = "lab verifier <topologie>" if hyperviseur == "vmware" else f"virtualbox controler {nom}"
-        actions = (
-            "<div class='grille'>"
-            f"<div class='panneau formulaire'><h3>Vérifier</h3><p class='discret'>Réseau, flux autorisés et bloqués, "
-            f"services et publication HTTPS, depuis chaque machine.</p><form method='post' action='{base}/verifier' "
-            f"class='formulaire'>{self._champ_maitre()}<div><button>Lancer les contrôles</button></div></form>"
-            f"<pre class='commande'>forgewright {_e(verifier)}</pre></div>"
-            "<div class='panneau formulaire'><h3>Allumer ou éteindre</h3><p class='discret'>Aucune VM ne doit tourner "
-            "sans servir : éteignez le lab à la fin du TP, il se rallume dans le même état.</p><div class='ligne'>"
-            f"<form method='post' action='{base}/demarrer'><button class='secondaire'>Démarrer</button></form>"
-            f"<form method='post' action='{base}/arreter'><button class='secondaire'>Arrêter</button></form></div></div>"
-            "<div class='panneau formulaire'><h3>Détruire</h3><p class='discret'>Supprime les machines du lab et ses "
-            "secrets. Les modèles restent.</p>"
-            f"<form method='post' action='{base}/detruire' class='formulaire'>{self._champ_maitre()}"
-            f"<label>Tapez le nom du lab pour confirmer<br><input type='text' name='confirmer' required "
-            f"autocomplete='off' placeholder='{_e(nom)}'></label><div><button class='danger'>Détruire le lab</button>"
-            "</div></form></div></div>")
-        contenu = (f"<div class='entre'><h1>Lab <em>{_e(nom)}</em></h1>{self._badge(LIBELLES[hyperviseur])}</div>"
-                   "<h2>Machines</h2><table><tr><th>Machine</th><th>Modèle</th><th>Adresse prévue</th><th>Adresse vue</th>"
-                   f"<th>État</th></tr>{lignes}</table>{avertissement}<h2>Actions</h2>{actions}")
-        try:
-            topo, plan = self.app.plan(lab["fichier"], hyperviseur)
-            contenu += self._acces(hyperviseur, plan)
-            if secrets_lab is None:
-                demande = (f"<form method='post' action='{base}/secrets' class='ligne'>{self._champ_maitre()}"
-                           "<button class='secondaire'>Afficher les mots de passe</button></form>")
-            else:
-                demande = ("<p class='note'>Mots de passe affichés sur cette page seulement (elle n'est pas gardée en "
-                           f"cache). <a href='{base}'>Les masquer</a>.</p>")
-            contenu += (f"<h2>Fiche de chaque machine</h2>{demande}"
-                        f"{self._fiches(plan, secrets_lab, {e['nom']: e for e in etats})}")
-            contenu += f"<h2>Plan réseau</h2>{self._zones(topo, plan)}"
-        except Exception as exc:  # noqa: BLE001 - la fiche est un plus : son absence n'empêche pas la page
-            contenu += f"<h2>Fiche du lab</h2><p class='discret'>Indisponible : {_e(exc)}</p>"
-        journaux = self.app.journaux(nom)
-        if journaux:
-            contenu += "<h2>Derniers journaux</h2><ul>" + "".join(
-                f"<li><a href='/journal/{_e(_q(j.name))}'>{_e(j.name)}</a></li>" for j in journaux) + "</ul>"
-        return self._page(f"Lab {nom}", contenu, "accueil", fil)
-
-    def _acces(self, hyperviseur: str, plan) -> str:
-        """Services publiés par le lab et ce qu'il faut sur le PC pour les ouvrir."""
-        if not plan.publies:
-            return ""
-        params = self.app.params
-        try:
-            if hyperviseur == "virtualbox":
-                from forgewright import virtualbox_lab as vl
-                infos = vl.acces(params, plan)
-                port = infos["ports"].get("https") if infos["ports"] else None
-                cible = "127.0.0.1"
-                suffixe = "" if port in (None, 443) else f":{port}"
-            else:
-                from forgewright import lab as labs_vmware
-                infos = labs_vmware.acces(params, plan)
-                cible, suffixe = infos["adresse"] or "<adresse WAN du pare-feu>", ""
-        except Exception as exc:  # noqa: BLE001
-            return f"<h2>Accès depuis ce PC</h2><p class='discret'>Indisponible : {_e(exc)}</p>"
-        liens = "".join(f"<li><a href='https://{_e(n)}{_e(suffixe)}' target='_blank' rel='noopener'>https://{_e(n)}{_e(suffixe)}"
-                        "</a></li>" for n in infos["noms"])
-        noms = " ".join(infos["noms"])
-        etapes = (f"<p class='discret'>1. Résolution des noms vers {_e(cible)} (PowerShell en administrateur, une fois "
-                  "par lab) :</p><pre class='commande'>Add-Content -Path $env:SystemRoot\\System32\\drivers\\etc\\hosts "
-                  f"-Value \"{_e(cible)} {_e(noms)}  # forgewright {_e(plan.lab)}\"</pre>")
-        if infos["ac"].exists():
-            etapes += ("<p class='discret'>2. Confiance dans l'autorité de certification du lab (PowerShell normal, "
-                       "Windows demande confirmation) :</p><pre class='commande'>Import-Certificate -FilePath "
-                       f"\"{_e(infos['ac'])}\" -CertStoreLocation Cert:\\CurrentUser\\Root</pre>")
-        return (f"<h2>Accès depuis ce PC</h2><div class='panneau'><h3>Services publiés en HTTPS</h3><ul>{liens}</ul>"
-                f"{etapes}</div>")
-
-    def _taches(self) -> str:
-        if not self.app.taches:
-            return self._page("Tâches", "<h1>Tâches</h1><p class='discret'>Aucune tâche lancée depuis l'ouverture "
-                                        "de l'interface.</p>", "taches")
-        lignes = ""
-        for t in reversed(list(self.app.taches.values())):
-            etat = (self._badge("en cours", "attention") if not t.fin else
-                    self._badge("réussie", "ok") if t.fin == "réussie" else self._badge("échec", "ko"))
-            lignes += (f"<tr><td><a href='/tache/{t.id}'>{_e(t.titre)}</a></td><td>{_e(t.cible)}</td>"
-                       f"<td>{t.debut:%H:%M}</td><td>{etat}</td></tr>")
-        return self._page("Tâches", "<h1>Tâches</h1><table><tr><th>Tâche</th><th>Cible</th><th>Début</th>"
-                                    f"<th>État</th></tr>{lignes}</table>", "taches")
-
-    def _tache(self, tache: Tache) -> str:
-        if tache.fin == "réussie":
-            etat = "<p class='note ok'>Terminée avec succès.</p>"
-        elif tache.fin:
-            etat = f"<p class='alerte'>{_e(tache.fin)}</p>"
-        else:
-            etat = (f"<div class='entre'><p class='discret'>En cours depuis {tache.debut:%H:%M}... les lignes "
-                    "arrivent toutes seules ; vous pouvez quitter cette page, la tâche continue.</p>"
-                    f"<form method='post' action='/tache/{tache.id}/interrompre'><button class='danger petit'>"
-                    "Interrompre</button></form></div><noscript><meta http-equiv='refresh' content='4'></noscript>")
-        journal = _e("\n".join(tache.lignes))
-        contenu = (f"<h1>{_e(tache.titre)}</h1>{etat}<pre class='commande'>{_e(tache.commande)}</pre><h2>Journal</h2>"
-                   f"<pre class='journal' id='journal' data-source='/tache/{tache.id}/lignes' "
-                   f"data-lignes='{len(tache.lignes)}'>{journal}</pre>"
-                   f"<p><a class='bouton secondaire' href='{_e(tache.retour)}'>Retour</a></p>")
-        return self._page(tache.titre, contenu, "taches", script=not tache.fin)
-
-    def _journal(self, nom: str) -> str:
-        chemin = self.app.params.journaux / Path(nom).name  # jamais de chemin hors du dossier des journaux
-        if Path(nom).name != nom or chemin.suffix != ".log" or not chemin.is_file():
-            raise ValueError("journal introuvable")
-        texte = chemin.read_text(encoding="utf-8", errors="replace")
-        return self._page(nom, f"<h1>Journal</h1><p class='discret'>{_e(nom)}</p><pre class='journal'>{_e(texte)}</pre>")
+        _, plan = self.app.plan(assistant.chemin(self.app.params, nom) if assistant.existe(self.app.params, nom)
+                                else catalogue.trouver(self.app.params, nom).fichier)
+        texte = fiche.markdown(plan, fiche.fiches(plan))
+        self._envoyer(200, texte, {"Content-Disposition": f'attachment; filename="{nom}-fiches.md"'},
+                      type_contenu="text/markdown; charset=utf-8")
 
     # POST ----------------------------------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
@@ -778,9 +382,9 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         try:
             annoncee = max(0, int(self.headers.get("Content-Length", "0") or 0))
         except ValueError:  # longueur illisible : rien n'est lu, la connexion ne sera pas réutilisée
-            annoncee = 4097
-        corps = self.rfile.read(min(annoncee, 4096)) if annoncee <= 4096 else b""
-        if annoncee > 4096:
+            annoncee = 16385
+        corps = self.rfile.read(min(annoncee, 16384)) if annoncee <= 16384 else b""
+        if annoncee > 16384:
             self.close_connection = True
         if not self._hote_valide() or not self._session_valide():
             return self._refuser()
@@ -791,13 +395,26 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         locales = (f"http://127.0.0.1:{self.app.port}", f"http://localhost:{self.app.port}")
         if origine not in locales and not (origine in ("", "null") and site == "same-origin"):
             return self._refuser("Origine du formulaire non autorisée.")
+        self.app.derniere_visite = time.monotonic()
         m = [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(self.path).path.strip("/").split("/") if x]
-        champs = urllib.parse.parse_qs(corps.decode("utf-8", errors="replace"))
-        champ = lambda nom: champs.get(nom, [""])[0]  # noqa: E731
+        champs = urllib.parse.parse_qs(corps.decode("utf-8", errors="replace"), keep_blank_values=True)
+        champ = lambda nom: champs.get(nom, [""])[0].strip()  # noqa: E731
         retour = "/"
         try:
             if m == ["quitter"]:
                 return self._quitter()
+            if m == ["reglages"]:
+                reglages.ecrire(self.app.params, vm_visibles=champ("vm_visibles") == "1")
+                return self._rediriger(champ("retour") or "/")
+            if m == ["creer"]:
+                retour = "/creer"
+                return self._rediriger(self._creer(champ))
+            if m and m[0] == "infra" and len(m) >= 3:
+                retour = f"/infra/{_q(m[1])}"
+                resultat = self._assistant(m[1], m[2:], champs, champ)
+                if isinstance(resultat, Tache):
+                    return self._rediriger(f"/tache/{resultat.id}")
+                return self._rediriger(resultat)
             if m == ["coffre", "creer"]:
                 if champ("maitre") != champ("confirmation"):
                     raise ValueError("les deux mots de passe sont différents")
@@ -807,7 +424,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                                         champ("maitre"), verifier=False)
             elif m == ["depot", "enregistrer"]:
                 retour = "/modeles"
-                chemin = champ("chemin").strip().strip('"')
+                chemin = champ("chemin").strip('"')
                 if not chemin.lower().endswith(".iso") or not Path(chemin).is_file():
                     raise ValueError(f"fichier ISO introuvable : {chemin}")
                 tache = self.app.lancer(f"Enregistrement de {Path(chemin).name}", "depot",
@@ -820,14 +437,14 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 arguments = ["modele", "construire", nom] if hyperviseur == "vmware" else ["virtualbox", "modele", nom]
                 tache = self.app.lancer(f"Construction du modèle {nom} ({LIBELLES[hyperviseur]})",
                                         f"modele-{hyperviseur}-{nom}", arguments, "/modeles", champ("maitre"))
-            elif len(m) == 3 and m[0] == "infra" and m[2] == "deployer":
-                retour = f"/infra/{_q(m[1])}"
-                tache = self._deployer(m[1], champ("hyperviseur"), champ("maitre"))
-            elif len(m) == 4 and m[0] == "lab":
+            elif len(m) >= 4 and m[0] == "lab":
                 retour = f"/lab/{m[1]}/{_q(m[2])}"
                 if m[3] == "secrets":
-                    return self._envoyer(200, self._lab(m[1], m[2], self._secrets(m[1], m[2], champ("maitre"))))
-                tache = self._action_lab(m[1], m[2], m[3], champ("maitre"), champ("confirmer"))
+                    return self._envoyer(200, self._vues().lab(m[1], m[2], self._secrets(m[1], m[2], champ("maitre"))))
+                if m[3] == "vm" and len(m) == 6:
+                    tache = self._action_vm(m[1], m[2], m[4], m[5])
+                else:
+                    tache = self._action_lab(m[1], m[2], m[3], champ("maitre"), champ("confirmer"))
             elif len(m) == 3 and m[0] == "tache" and m[2] == "interrompre" and m[1] in self.app.taches:
                 self.app.interrompre(self.app.taches[m[1]])
                 return self._rediriger(f"/tache/{m[1]}")
@@ -839,24 +456,89 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             champs.clear()   # le mot de passe ne reste que dans la tâche lancée
         self._rediriger(f"/tache/{tache.id}")
 
-    def _deployer(self, nom: str, hyperviseur: str, maitre: str) -> Tache:
+    # Assistant -----------------------------------------------------------------------------------
+    def _creer(self, champ) -> str:
         params = self.app.params
-        infra = catalogue.trouver(params, nom)
-        if hyperviseur not in catalogue.LOCAUX:
+        nom = champ("nom").lower()
+        hyperviseur = champ("hyperviseur")
+        if hyperviseur not in LIBELLES:
             raise ValueError("choisissez un hyperviseur")
+        if champ("exemple"):
+            assistant.depuis_exemple(params, champ("exemple"), nom, hyperviseur)
+        else:
+            assistant.nouvelle(params, nom, hyperviseur, champ("description"))
+        return f"/infra/{_q(nom)}?etape=ressources"
+
+    def _assistant(self, nom: str, action: list[str], champs: dict, champ) -> str | Tache:
+        params = self.app.params
+        donnees = assistant.lire(params, nom)
+        texte = assistant.description(params, nom)
+        base = f"/infra/{_q(nom)}"
+        if action == ["hyperviseur"]:
+            if champ("hyperviseur") not in LIBELLES:
+                raise ValueError("choisissez un hyperviseur")
+            donnees["hyperviseur"] = champ("hyperviseur")
+            assistant.ecrire(params, donnees, texte)
+            return f"{base}?etape=ressources"
+        if action == ["identite"]:
+            assistant.regler_identite(donnees, champ("domaine"), champ("netbios"), int(champ("site") or 1),
+                                      champ("profil") or "16go", champ("mode") or "examen")
+            assistant.ecrire(params, donnees, champ("description"))
+            return f"{base}?etape=zones"
+        if action == ["zone", "ajouter"]:
+            assistant.ajouter_zone(donnees, champ("zone"), int(champ("vlan") or 0), champ("dhcp") == "1")
+            assistant.ecrire(params, donnees, texte)
+            return f"{base}?etape=zones"
+        if len(action) == 3 and action[0] == "zone" and action[2] in ("retirer", "dhcp"):
+            if action[2] == "retirer":
+                assistant.retirer_zone(donnees, action[1])
+            else:
+                assistant.regler_dhcp(donnees, action[1], champ("actif") == "1")
+            assistant.ecrire(params, donnees, texte)
+            return f"{base}?etape=zones"
+        if action == ["machine", "enregistrer"]:
+            machine = assistant.machine_depuis_formulaire(champs, donnees)
+            assistant.enregistrer_machine(donnees, machine, champ("ancien") or None)
+            assistant.ecrire(params, donnees, texte)
+            return f"{base}?etape=machines"
+        if len(action) == 3 and action[0] == "machine" and action[2] == "retirer":
+            assistant.retirer_machine(donnees, action[1])
+            assistant.ecrire(params, donnees, texte)
+            return f"{base}?etape=machines"
+        if action == ["supprimer"]:
+            if self.app.deploiement(nom):
+                raise ValueError("cette infrastructure est déployée : détruisez d'abord le lab (page Mes infras)")
+            if champ("confirmer") != nom:
+                raise ValueError("confirmation incorrecte : tapez exactement le nom de l'infrastructure")
+            assistant.chemin(params, nom).unlink()
+            return "/gestion"
+        if action in (["deployer"], ["appliquer"]):
+            return self._deployer(nom, donnees, action[0], champ("maitre"))
+        raise ValueError("action inconnue")
+
+    def _deployer(self, nom: str, donnees: dict, action: str, maitre: str) -> Tache:
+        params = self.app.params
+        hyperviseur = donnees.get("hyperviseur") or "vmware"
+        if hyperviseur not in catalogue.LOCAUX:
+            raise ValueError("Proxmox VE : déploiement en ligne de commande (forgewright proxmox deployer)")
         if not catalogue.hyperviseurs()[hyperviseur]["present"]:
             raise ValueError(f"{LIBELLES[hyperviseur]} n'est pas installé sur ce PC")
-        ok, raisons = catalogue.compatibilite(params, infra, hyperviseur)
-        if not ok:
-            raise ValueError("; ".join(raisons))
+        verdict = assistant.bilan(params, nom)
+        if verdict.erreurs:
+            raise ValueError("à corriger d'abord : " + " ; ".join(verdict.erreurs))
+        fichier = str(assistant.chemin(params, nom))
         self.app.verifier_maitre(maitre)
-        fichier = catalogue.copier_infra(params, infra)
-        arguments = (["lab", "deployer", str(fichier)] if hyperviseur == "vmware"
-                     else ["virtualbox", "deployer", str(fichier)])
-        lab = infra.lab
-        return self.app.lancer(f"Déploiement du lab {lab} ({LIBELLES[hyperviseur]})", f"lab-{lab}", arguments,
-                               f"/lab/{hyperviseur}/{_q(lab)}", maitre, verifier=False)
+        if action == "appliquer":
+            arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", "appliquer", fichier, "--oui"]
+            titre = f"Modification du lab {nom} ({LIBELLES[hyperviseur]})"
+        else:
+            arguments = (["lab", "deployer", fichier] if hyperviseur == "vmware"
+                         else ["virtualbox", "deployer", fichier])
+            titre = f"Déploiement du lab {nom} ({LIBELLES[hyperviseur]})"
+        return self.app.lancer(titre, f"lab-{nom}", arguments, f"/lab/{hyperviseur}/{_q(nom)}", maitre,
+                               verifier=False)
 
+    # Labs déployés -------------------------------------------------------------------------------
     def _action_lab(self, hyperviseur: str, nom: str, action: str, maitre: str, confirmer: str) -> Tache:
         lab = self.app.lab(hyperviseur, nom)
         vmware = hyperviseur == "vmware"
@@ -871,13 +553,23 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 raise ValueError("confirmation incorrecte : tapez exactement le nom du lab")
             arguments = ["lab" if vmware else "virtualbox", "detruire", nom, "--oui"]
             titre, avec_maitre = "Destruction", True
+        elif action == "instantane" and vmware:
+            arguments, titre, avec_maitre = ["lab", "instantane", nom], "Instantané", False
         else:
             raise ValueError(f"action inconnue : {action}")
         if vmware and action == "verifier" and not lab["fichier"]:
             raise ValueError("fichier de topologie du lab introuvable")
-        retour = "/" if action == "detruire" else f"/lab/{hyperviseur}/{_q(nom)}"
+        retour = "/gestion" if action == "detruire" else f"/lab/{hyperviseur}/{_q(nom)}"
         return self.app.lancer(f"{titre} du lab {nom} ({LIBELLES[hyperviseur]})", f"lab-{nom}", arguments, retour,
                                maitre if avec_maitre else None)
+
+    def _action_vm(self, hyperviseur: str, nom: str, machine: str, action: str) -> Tache:
+        self.app.lab(hyperviseur, nom)
+        if action not in ("demarrer", "arreter", "console"):
+            raise ValueError(f"action inconnue : {action}")
+        libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Ouverture"}[action]
+        return self.app.lancer(f"{libelle} de {machine} ({nom})", f"vm-{nom}-{machine}",
+                               ["machine", action, nom, machine], f"/lab/{hyperviseur}/{_q(nom)}")
 
     def _secrets(self, hyperviseur: str, nom: str, maitre: str) -> dict:
         from forgewright import fiche as fiches_vm
@@ -898,8 +590,5 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         if self.app.en_cours():
             return self._erreur(400, "Fermeture impossible", "Une tâche est en cours : attendez sa fin ou "
                                                              "interrompez-la avant de quitter.", "/taches")
-        self._envoyer(200, "<!DOCTYPE html><html lang='fr'><meta charset='utf-8'><title>ForgeWright fermé</title>"
-                           "<link rel='stylesheet' href='/static/style.css'><main><h1>ForgeWright est fermé</h1>"
-                           "<p class='intro'>Vous pouvez fermer cet onglet. Pour revenir : raccourci ForgeWright, "
-                           "ou commande « forgewright web ».</p></main>")
+        self._envoyer(200, self._vues().fermee())
         threading.Thread(target=self.app.serveur.shutdown, daemon=True).start()

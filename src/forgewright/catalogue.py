@@ -63,7 +63,7 @@ def _entete(fichier: Path) -> tuple[str, list[str]]:
         contenu = ligne.lstrip("#").strip()
         if contenu.startswith("forgewright "):
             commandes.append(contenu.split("  (")[0].strip())
-        elif contenu and not contenu.startswith(("Vérification :", "Après déploiement :")):
+        elif contenu and not contenu.startswith(("Vérification :", "Après déploiement :", "Infrastructure décrite avec")):
             texte.append(contenu)
     return " ".join(texte), commandes
 

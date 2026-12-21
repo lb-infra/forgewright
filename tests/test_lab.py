@@ -30,7 +30,7 @@ class FausseVMware:
         from forgewright.vmware import VMware
         VMware.definir_guestinfo(vmx, valeurs)
 
-    def demarrer(self, vmx):
+    def demarrer(self, vmx, interface=False):
         self.demarrees.append(vmx)
 
     def lire_variable_invite(self, vmx, nom):
@@ -297,7 +297,7 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
         def restaurer_instantane(self, v, nom):
             actions.append(("restaurer", nom))
 
-        def demarrer(self, v):
+        def demarrer(self, v, interface=False):
             actions.append(("demarrer", v.name))
 
     with pytest.raises(lab.ErreurLab, match="invalide"):

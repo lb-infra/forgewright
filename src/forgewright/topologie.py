@@ -56,6 +56,12 @@ class Machine(BaseModel):
     roles: list[str] = []
     services: list[str | dict] = []
     domaine: bool = False
+    memoire: int | None = Field(default=None, ge=512, le=65536)    # Mo ; sinon la valeur du profil pour ce modèle
+    processeurs: int | None = Field(default=None, ge=1, le=16)
+    paquets: list[str] = []          # paquets Debian installés en plus (apt)
+    script: str | None = None        # script à exécuter sur la machine (chemin relatif au fichier de topologie)
+    iso: str | None = None           # modèle « libre » : ISO à monter, installation faite par l'utilisateur
+    disque: int | None = Field(default=None, ge=8, le=2048)        # modèle « libre » : taille du disque en Go
 
 
 class Topologie(BaseModel):
@@ -68,6 +74,7 @@ class Topologie(BaseModel):
     pare_feu: PareFeu = Field(default_factory=PareFeu, alias="pare-feu")
     machines: list[Machine]
     utilisateurs: str | None = None
+    hyperviseur: Literal["vmware", "virtualbox", "proxmox"] | None = None   # choisi dans l'assistant
 
     def adresse(self, machine: Machine) -> str:
         """Adresse IPv4 d'une machine selon le plan 10.<site>.<VLAN>.<hôte>."""
@@ -194,6 +201,16 @@ def valider(topo: Topologie) -> list[str]:
                     erreurs.append(f"{m.nom} ({service}) et {serveur.nom} : pas de flux de base de données depuis "
                                    f"ou vers la zone {ZONE_EXPOSEE}.")
 
+    # Règle 7 : machine libre (ISO de l'utilisateur, installée à la main) ; paquets et script sur Debian
+    for m in topo.machines:
+        if m.modele == "libre":
+            if not m.iso:
+                erreurs.append(f"{m.nom} : une machine libre a besoin d'un fichier ISO (champ iso).")
+            if m.roles or m.services or m.domaine:
+                erreurs.append(f"{m.nom} : machine libre installée à la main, sans rôle, service ni jonction automatiques.")
+        if (m.paquets or m.script) and not m.modele.startswith("debian"):
+            erreurs.append(f"{m.nom} : paquets et script supplémentaires seulement sur une machine Debian.")
+
     return erreurs
 
 
@@ -236,4 +253,11 @@ def charger(chemin: Path) -> tuple[Topologie | None, list[str]]:
         if not [m for m in topo.machines if "ad-foret" in m.roles]:
             erreurs.append("utilisateurs : un fichier d'utilisateurs exige un contrôleur de domaine (rôle ad-foret).")
         erreurs += annuaire.lire(csv_utilisateurs)[1]
+    for m in topo.machines:   # script et ISO : chemins relatifs au fichier de topologie
+        if m.script:
+            m.script = str((chemin.parent / m.script).resolve())
+            if not Path(m.script).is_file():
+                erreurs.append(f"{m.nom} : script introuvable ({m.script}).")
+        if m.iso:
+            m.iso = str((chemin.parent / m.iso).resolve())
     return topo, erreurs
