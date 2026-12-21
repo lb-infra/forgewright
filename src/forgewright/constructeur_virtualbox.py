@@ -36,7 +36,7 @@ from forgewright.virtualbox import ErreurVirtualBox, VirtualBox, iso_guest_addit
 
 IP_PC_VUE_DU_NAT = "10.0.2.2"  # le PC, vu d'une VM en NAT VirtualBox (redirigé vers 127.0.0.1)
 PORT_DISQUE, PORT_ISO, PORT_CONFIG, PORT_ADDITIONS = 0, 1, 2, 3  # ports SATA
-TYPES_OS = {"debian13": "Debian12_64", "winserver2025-core": "Windows2022_64",
+TYPES_OS = {"debian13": "Debian12_64", "opnsense": "FreeBSD_64", "winserver2025-core": "Windows2022_64",
             "winserver2025-gui": "Windows2022_64", "win11": "Windows11_64"}
 
 
@@ -59,7 +59,7 @@ def port_local_libre() -> int:
 
 
 # Modèles construits et déployables sous VirtualBox (Windows 11 mis de côté : voir cli.MODELES_VIRTUALBOX_EN_ATTENTE).
-MODELES_PRIS_EN_CHARGE = ("debian13", "winserver2025-core", "winserver2025-gui")
+MODELES_PRIS_EN_CHARGE = ("debian13", "opnsense", "winserver2025-core", "winserver2025-gui")
 
 
 def verifier_vmware_arrete() -> None:
@@ -259,6 +259,137 @@ def construire_debian(params: Parametres, vbox: VirtualBox, iso: Path, empreinte
         raise erreur from None
 
 
+# --- OPNsense -----------------------------------------------------------------------------------------------------
+#
+# Installateur interactif piloté au clavier virtuel (mêmes écrans que sous VMware, voir constructeur.construire_opnsense),
+# avec une capture de chaque étape. Le système installé télécharge ensuite son script de préparation depuis le petit
+# serveur web de ForgeWright (10.0.2.2 vu du NAT), renvoie son journal puis s'éteint.
+
+def construire_opnsense(params: Parametres, vbox: VirtualBox, iso: Path, empreinte: str, mot_de_passe: str,
+                        journal, afficher=print) -> Path:
+    chantier = Chantier(params, vbox, "opnsense", journal, afficher)
+    suivre = chantier.suivre
+    captures = params.journaux / f"captures-virtualbox-opnsense-{chantier.version}"
+    gabarits = DOSSIER_GABARITS / "opnsense" / "scripts"
+    fichiers = {"/preparation.sh": (gabarits / "preparation-virtualbox.sh").read_bytes(),
+                "/forgewright-premier-demarrage.py": (gabarits / "forgewright-premier-demarrage.py").read_bytes()}
+    serveur = demarrer_serveur("127.0.0.1", fichiers)
+    url = f"http://{IP_PC_VUE_DU_NAT}:{serveur.server_port}"
+    numero = [0]
+
+    def etape(nom: str, actions: list, attente: float = 3) -> None:
+        vbox.jouer(chantier.nom, actions)
+        time.sleep(attente)
+        numero[0] += 1
+        try:
+            vbox.capturer(chantier.nom, captures / f"{numero[0]:02d}-{nom}.png")
+        except ErreurVirtualBox:  # une capture manquée ne doit pas arrêter la construction
+            pass
+
+    journal.info("Modèle VirtualBox opnsense : construction de la version %s depuis %s", chantier.version, iso.name)
+    try:
+        # 3 Go pendant la construction (l'installateur avertit en dessous) ; les clones reçoivent la mémoire du plan.
+        chantier.creer(3072, 12288, "virtio", windows=False)
+        vbox.attacher_dvd(chantier.nom, iso, port=PORT_ISO)
+        suivre("==> Démarrage du système d'installation (environ 2 minutes)")
+        vbox.demarrer(chantier.nom)
+        time.sleep(120)
+        etape("connexion-installateur", [("texte", "installer"), ("touche", "entree"), ("attente", 2),
+                                         ("texte", "opnsense"), ("touche", "entree")], attente=8)
+        suivre("==> Installateur : clavier, puis installation sur disque (UFS)")
+        etape("menu-taches", [("touche", "entree")])
+        etape("liste-disques", [("touche", "bas"), ("touche", "entree")], attente=5)
+        etape("derniere-chance", [("touche", "entree")], attente=5)
+        etape("copie", [("touche", "entree")], attente=30)
+        suivre("==> Copie du système sur le disque (quelques minutes)")
+        for minute in range(1, 5):
+            time.sleep(60)
+            etape(f"copie-{minute}min", [], attente=0)
+        etape("mot-de-passe-root", [("touche", "entree"), ("attente", 2),
+                                    ("texte", mot_de_passe), ("touche", "entree"), ("attente", 2),
+                                    ("texte", mot_de_passe), ("touche", "entree")], attente=5)
+        etape("terminer", [("touche", "bas"), ("touche", "entree")], attente=10)
+
+        suivre("==> Redémarrage sur le disque, sans le CD")
+        vbox.arreter(chantier.nom, force=True)
+        vbox.attendre_arret(chantier.nom, 60)
+        vbox.attacher_dvd(chantier.nom, None, port=PORT_ISO)
+        vbox.demarrer(chantier.nom)
+        time.sleep(150)
+        etape("connexion-root", [("texte", "root"), ("touche", "entree"), ("attente", 2),
+                                 ("texte", mot_de_passe), ("touche", "entree")], attente=6)
+        etape("shell", [("texte", "8"), ("touche", "entree")], attente=3)
+        suivre("==> Préparation (Guest Additions, configuration au premier démarrage)")
+        etape("preparation", [
+            # Tout passe par sh -c : le shell de la console peut être csh, dont la syntaxe diffère.
+            ("texte", f"sh -c 'dhclient vtnet0; fetch -o /tmp/p.sh {url}/preparation.sh && env FORGEWRIGHT_URL={url} "
+                      f"sh /tmp/p.sh > /tmp/p.log 2>&1; curl -s -T /tmp/p.log {url}/journal; "
+                      "grep -q FORGEWRIGHT-OK /tmp/p.log && shutdown -p now'"),
+            ("touche", "entree")], attente=10)
+
+        limite = horloge.secondes() + 1800
+        while "/journal" not in fichiers:
+            if horloge.secondes() > limite:
+                raise ErreurConstruction(f"La préparation d'OPNsense n'a pas répondu en 30 minutes (captures dans {captures}).")
+            time.sleep(10)
+        for ligne in fichiers["/journal"].decode("utf-8", errors="replace").splitlines():
+            suivre("    " + ligne)
+        if "FORGEWRIGHT-OK" not in fichiers["/journal"].decode("utf-8", errors="replace"):
+            raise ErreurConstruction("Échec de la préparation d'OPNsense (journal ci-dessus).")
+        serveur.shutdown()
+        suivre("==> Attente de l'arrêt")
+        vbox.attendre_arret(chantier.nom, 600)
+        return chantier.finir(iso, empreinte, {"systeme": "opnsense", "utilisateur": "root"})
+    except BaseException as exc:
+        serveur.shutdown()
+        etape("echec", [], attente=0)
+        erreur = chantier.echec(exc)
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        raise erreur from None
+
+
+def tester_opnsense(params: Parametres, vbox: VirtualBox, dossier: Path, journal, afficher=print) -> list[str]:
+    """Pare-feu : pas de SSH ni de commandes ; le clone doit démarrer, exécuter son script de premier démarrage
+    (signal « pret » par propriété invitée) et faire tourner ses Guest Additions (adresse publiée)."""
+    infos = json.loads((dossier / "modele.json").read_text(encoding="utf-8"))
+    modele, essai = infos["vm"], f"essai-opnsense-{datetime.now():%Y%m%d-%H%M%S}"
+    echecs = []
+    verifier_vmware_arrete()
+    afficher(f"Clone lié d'essai : {essai}")
+    vbox.cloner(modele, essai, dossier_essais(params))
+    try:
+        vbox.demarrer(essai)
+        afficher("Démarrage du pare-feu...")
+        debut = horloge.secondes()
+        etat = ""
+        while horloge.secondes() - debut < 600 and etat != "pret" and not etat.startswith("erreur"):
+            time.sleep(10)
+            etat = vbox.lire_propriete(essai, "etat")
+        reussi = etat == "pret"
+        afficher(f"  [{' ok ' if reussi else 'ÉCHEC'}] premier démarrage ForgeWright : "
+                 + (f"signalé en {horloge.secondes() - debut:.0f} s" if reussi else (etat or "aucun signal en 10 min")))
+        if not reussi:
+            echecs.append("premier démarrage ForgeWright")
+        adresse, limite = "", horloge.secondes() + 120
+        while not adresse and horloge.secondes() < limite:
+            sortie = vbox.vbox("guestproperty", "get", essai, "/VirtualBox/GuestInfo/Net/0/V4/IP", accepter_echec=True)
+            adresse = sortie.split("Value:", 1)[1].strip() if sortie.startswith("Value:") else ""
+            if not adresse:
+                time.sleep(5)
+        afficher(f"  [{' ok ' if adresse else 'ÉCHEC'}] Guest Additions actives : {adresse or 'aucune adresse publiée'}")
+        if not adresse:
+            echecs.append("Guest Additions actives")
+    finally:
+        afficher("Suppression du clone d'essai...")
+        try:
+            vbox.supprimer(essai)
+        except ErreurVirtualBox as exc:
+            afficher(f"  suppression impossible : {exc}")
+    journal.info("Test du modèle VirtualBox %s : %s", modele, "réussi" if not echecs else f"échecs : {echecs}")
+    return echecs
+
+
 # --- Windows ------------------------------------------------------------------------------------------------------
 
 DISQUE_FIGE_APRES = 180      # s sans écriture du journal de la VM après « Port 0 reset »
@@ -419,6 +550,8 @@ def tester(params: Parametres, vbox: VirtualBox, dossier: Path, journal, affiche
     from forgewright.coffre import generer_mot_de_passe
 
     infos = json.loads((dossier / "modele.json").read_text(encoding="utf-8"))
+    if infos.get("systeme") == "opnsense":
+        return tester_opnsense(params, vbox, dossier, journal, afficher)
     windows = infos.get("systeme") == "windows"
     modele, essai = infos["vm"], f"essai-{infos['modele']}-{datetime.now():%Y%m%d-%H%M%S}"
     utilisateur = infos.get("utilisateur", "forgewright")

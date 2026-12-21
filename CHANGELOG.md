@@ -24,6 +24,10 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - Labs sous VirtualBox : `forgewright virtualbox deployer <fichier>` (clones liés des modèles, un réseau interne
   par zone, configuration par les propriétés invitées, contrôle par pings depuis chaque machine), `etat`,
   `controler`, `arreter`, `demarrer`, `detruire`. Pare-feu, rôles et services pas encore pris en charge.
+- Modèle OPNsense sous VirtualBox (`forgewright virtualbox modele opnsense`) : installateur piloté au clavier
+  virtuel avec captures, Guest Additions par le greffon officiel os-virtualbox, configuration des clones par les
+  propriétés invitées. Dans un lab VirtualBox, le pare-feu relie les zones (réseaux internes) et les mène à
+  Internet par sa carte NAT ; contrôle de la passerelle, d'Internet et de la politique « base » entre zones.
 - Windows 11 mis de côté sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque
   invisible pour l'installation sur NVMe (même avec ICH9) et LSI Logic SAS. Postes Windows 11 : VMware ou Proxmox.
 

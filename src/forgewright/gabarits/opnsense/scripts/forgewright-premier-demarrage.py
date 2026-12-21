@@ -1,7 +1,8 @@
 #!/usr/local/bin/python3
 """Premier démarrage d'un clone OPNsense ForgeWright (crochet « early », avant la configuration).
 
-ForgeWright transmet par guestinfo (VMware) ou par /conf/forgewright/config.json déposé par l'agent invité (Proxmox) :
+ForgeWright transmet par guestinfo (VMware), par les propriétés invitées /ForgeWright/* (VirtualBox) ou par
+/conf/forgewright/config.json déposé par l'agent invité (Proxmox) :
   forgewright.cartes  « MAC=zone=adresse/masque;... » (zone « wan » en DHCP)
   forgewright.lan     nom de la zone d'administration (interface LAN d'OPNsense)
   forgewright.nom     nom d'hôte, forgewright.domaine, forgewright.mdp (mot de passe root)
@@ -24,6 +25,8 @@ JOURNAL = Path("/var/log/forgewright-premier-demarrage.log")
 
 
 RPCTOOL = Path("/usr/local/bin/vmware-rpctool")
+# VirtualBox : propriétés invitées /ForgeWright/<nom>, par VBoxControl des Guest Additions (greffon os-virtualbox).
+VBOXCONTROL = Path("/usr/local/sbin/forgewright-vboxcontrol")
 # Proxmox (et tout hyperviseur sans guestinfo) : ForgeWright dépose les mêmes valeurs dans un fichier JSON par
 # l'agent invité QEMU, et relit l'état par le même chemin.
 CONFIG_AGENT = Path("/conf/forgewright/config.json")
@@ -41,10 +44,17 @@ def _valeurs_agent():
 def lire(nom):
     if CONFIG_AGENT.exists():
         return str(_valeurs_agent().get(nom, "")).strip()
-    if not RPCTOOL.exists():
-        return ""
-    resultat = subprocess.run([str(RPCTOOL), f"info-get guestinfo.forgewright.{nom}"], capture_output=True, text=True)
-    return resultat.stdout.strip() if resultat.returncode == 0 else ""
+    if RPCTOOL.exists():
+        resultat = subprocess.run([str(RPCTOOL), f"info-get guestinfo.forgewright.{nom}"], capture_output=True,
+                                  text=True)
+        return resultat.stdout.strip() if resultat.returncode == 0 else ""
+    if VBOXCONTROL.exists():
+        resultat = subprocess.run([str(VBOXCONTROL), "--nologo", "guestproperty", "get", f"/ForgeWright/{nom}"],
+                                  capture_output=True, text=True)
+        for ligne in resultat.stdout.splitlines():
+            if ligne.startswith("Value: "):
+                return ligne[len("Value: "):].strip()
+    return ""
 
 
 def effacer_mdp():
@@ -56,6 +66,8 @@ def effacer_mdp():
         CONFIG_AGENT.write_text(json.dumps(valeurs), encoding="utf-8")
     elif RPCTOOL.exists():
         subprocess.run([str(RPCTOOL), "info-set guestinfo.forgewright.mdp "])
+    elif VBOXCONTROL.exists():
+        subprocess.run([str(VBOXCONTROL), "--nologo", "guestproperty", "delete", "/ForgeWright/mdp"])
 
 
 def signaler(texte):
@@ -63,10 +75,12 @@ def signaler(texte):
     ETAT_AGENT.write_text(texte, encoding="utf-8")
     if RPCTOOL.exists():
         subprocess.run([str(RPCTOOL), f"info-set guestinfo.forgewright.etat {texte}"])
+    elif VBOXCONTROL.exists():
+        subprocess.run([str(VBOXCONTROL), "--nologo", "guestproperty", "set", "/ForgeWright/etat", texte])
 
 
 def cartes_par_mac():
-    """MAC -> nom d'interface FreeBSD (vmx0... sous VMware, vtnet0... sous Proxmox)."""
+    """MAC -> nom d'interface FreeBSD (vmx0... sous VMware, vtnet0... sous Proxmox et VirtualBox)."""
     sortie = subprocess.run(["ifconfig", "-a", "ether"], capture_output=True, text=True).stdout
     noms, courant = {}, None
     for ligne in sortie.splitlines():
