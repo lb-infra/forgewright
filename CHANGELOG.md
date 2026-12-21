@@ -3,9 +3,11 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## En cours (2.2.0)
+## 2.2.0 - 21/12/2026
 
-### VirtualBox (premier fournisseur, en construction)
+Troisième hyperviseur : Oracle VirtualBox 7 (libre et gratuit), sans Extension Pack.
+
+### VirtualBox
 
 - `forgewright virtualbox verifier` : VBoxManage, version, virtualisation matérielle, CD des Guest Additions.
 - `forgewright virtualbox modele-debian` : modèle Debian 13 construit dans VirtualBox (préconfiguration servie au
@@ -23,7 +25,7 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
   se fige ou n'est jamais écrit, avec capture d'écran).
 - Labs sous VirtualBox : `forgewright virtualbox deployer <fichier>` (clones liés des modèles, un réseau interne
   par zone, configuration par les propriétés invitées, contrôle par pings depuis chaque machine), `etat`,
-  `controler`, `arreter`, `demarrer`, `detruire`. Pare-feu, rôles et services pas encore pris en charge.
+  `controler`, `arreter`, `demarrer`, `detruire`.
 - Modèle OPNsense sous VirtualBox (`forgewright virtualbox modele opnsense`) : installateur piloté au clavier
   virtuel avec captures, Guest Additions par le greffon officiel os-virtualbox, configuration des clones par les
   propriétés invitées. Dans un lab VirtualBox, le pare-feu relie les zones (réseaux internes) et les mène à
