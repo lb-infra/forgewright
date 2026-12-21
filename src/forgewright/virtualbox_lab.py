@@ -72,6 +72,43 @@ def systeme(modele: str) -> str:
     return {"debian13": "linux", "opnsense": "opnsense"}.get(modele, "windows")
 
 
+PORTS_HTTPS = (443, 8443, 9443, 10443, 11443)
+PORTS_HTTP = (80, 8080, 9080, 10080, 11080)
+
+
+def port_libre(candidats: tuple[int, ...], pris: set[int]) -> int:
+    """Premier port de candidats libre sur 127.0.0.1 (et pas déjà réservé par un autre lab VirtualBox)."""
+    import socket
+    for port in candidats:
+        if port in pris:
+            continue
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as essai:
+            try:
+                essai.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise ErreurLab(f"Aucun port libre sur ce PC parmi {', '.join(map(str, candidats))} pour publier le lab.")
+
+
+def ports_publication(params: Parametres, lab: str) -> dict[str, int]:
+    """Ports du PC (127.0.0.1) redirigés vers le WAN du pare-feu pour les services publiés par le reverse proxy :
+    443 et 80 si libres, sinon les suivants. Réservés une fois pour toutes dans l'état du lab."""
+    etat = lire_etat(params, lab)
+    if etat.get("acces"):
+        return etat["acces"]
+    pris = {port for autre in labs_deployes(params) if autre != lab
+            for port in lire_etat(params, autre).get("acces", {}).values()}
+    return {"https": port_libre(PORTS_HTTPS, pris), "http": port_libre(PORTS_HTTP, pris)}
+
+
+def options_publication(ports: dict[str, int]) -> list[str]:
+    """Redirections de la carte NAT (WAN) du pare-feu : le PC joint le reverse proxy par la publication
+    80/443 déjà faite sur le WAN d'OPNsense."""
+    return ["--natpf1", f"https,tcp,127.0.0.1,{ports['https']},,443",
+            "--natpf1", f"http,tcp,127.0.0.1,{ports['http']},,80"]
+
+
 def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
     """Mémoire, processeurs et une carte par réseau du plan (réseau interne de la zone ou NAT)."""
     options = ["--memory", str(vm.memoire), "--cpus", str(vm.processeurs), "--groups", f"/ForgeWright/{lab}"]
@@ -227,7 +264,14 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         debut = horloge.secondes()
         vbox.assurer_instantane_base(modele)
         vbox.cloner(modele, nom, dossier_lab(params, plan.lab))
-        vbox.regler(nom, *options_vm(vm, plan.lab))
+        options = options_vm(vm, plan.lab)
+        if vm.modele == "opnsense" and plan.proxy:
+            etat["acces"] = ports_publication(params, plan.lab)
+            options += options_publication(etat["acces"])
+            afficher(f"  ! publication web : https://<service>.{plan.domaine}"
+                     f"{'' if etat['acces']['https'] == 443 else ':' + str(etat['acces']['https'])} depuis ce PC "
+                     f"(forgewright virtualbox acces {plan.lab})")
+        vbox.regler(nom, *options)
         vbox.definir_proprietes(nom, proprietes(vm, mot_de_passe, plan))
         etat["machines"][vm.nom] = {
             "vm": nom, "modele": vm.modele, "version": version.name, "systeme": systeme(vm.modele),
@@ -429,3 +473,12 @@ def detruire(params: Parametres, journal: Logger, lab: str, maitre: str | None =
                 pass
     journal.info("Lab VirtualBox %s détruit (%d machine(s))", lab, nombre)
     return nombre
+
+
+def acces(params: Parametres, plan: Plan) -> dict:
+    """Ce qu'il faut sur le PC pour ouvrir les services publiés : noms à résoudre vers 127.0.0.1 (redirection de la
+    carte NAT du pare-feu), ports utilisés, certificat de l'AC du lab à approuver."""
+    from forgewright.lab import fichier_ac
+    etat = lire_etat(params, plan.lab)
+    return {"ports": etat.get("acces", {}), "noms": [f"{service}.{plan.domaine}" for service, _, _ in plan.publies],
+            "ac": fichier_ac(params, plan.lab), "sujet": f"AC ForgeWright {plan.lab}"}

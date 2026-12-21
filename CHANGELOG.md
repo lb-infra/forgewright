@@ -32,6 +32,9 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
   scripts que sous VMware, déposés et lancés par `VBoxManage guestcontrol` (copyto, copyfrom, run ; compte du
   domaine passé en --domain). Un rôle qui redémarre la machine s'arrête tout de suite si son journal contient
   déjà une erreur. Service Proxmox imbriqué pas encore pris en charge.
+- Accès depuis le PC aux services publiés par un lab VirtualBox : redirection de la carte NAT du pare-feu
+  (127.0.0.1:443 et 80, ou les ports libres suivants) vers la publication 80/443 du reverse proxy ;
+  `forgewright virtualbox acces <fichier>` donne la ligne hosts et l'import de l'AC du lab.
 - Windows 11 mis de côté sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque
   invisible pour l'installation sur NVMe (même avec ICH9) et LSI Logic SAS. Postes Windows 11 : VMware ou Proxmox.
 

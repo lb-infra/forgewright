@@ -148,3 +148,19 @@ def test_executant_virtualbox_roles(tmp_path, monkeypatch):
         executant.script("ad-foret", redemarre=True)
     hote.journal = "==> Promotion\n"
     executant.script("ad-foret", redemarre=True)  # pas d'erreur écrite : on laisse attendre() juger
+
+
+def test_publication_web_par_le_nat_du_pare_feu(tmp_path, monkeypatch):
+    params, _, vbox = preparer(tmp_path, monkeypatch, ("debian13", "winserver2025-core", "opnsense"))
+    topo, _ = charger(EXEMPLES / "essai-https-modif.yml")
+    plan = plans.planifier(topo, {"debian13", "winserver2025-core", "opnsense"})
+    assert plan.proxy
+    monkeypatch.setattr(vl, "port_libre", lambda candidats, pris: candidats[1])  # 443 et 80 pris sur ce PC
+    from forgewright import roles
+    monkeypatch.setattr(roles, "appliquer", lambda *a, **k: None)  # rôles testés ailleurs
+    vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-https-modif.yml", "maitre", True,
+                vbox=vbox, afficher=lambda _: None)
+    options = vbox.reglages["essai-https-FW-01"]
+    assert "https,tcp,127.0.0.1,8443,,443" in options and "http,tcp,127.0.0.1,8080,,80" in options
+    infos = vl.acces(params, plan)
+    assert infos["ports"] == {"https": 8443, "http": 8080} and infos["noms"]
