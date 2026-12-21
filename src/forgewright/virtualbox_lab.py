@@ -369,8 +369,17 @@ def joignable(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str, ci
     return code == 0
 
 
+def lancer(vbox: VirtualBox, machine: dict, mot_de_passe: str, programme: str, *arguments: str,
+           delai: int = 60) -> bool:
+    try:
+        code, _ = vbox.executer(machine["vm"], utilisateur(machine), mot_de_passe, programme, *arguments, delai=delai)
+    except ErreurVirtualBox:
+        return False
+    return code == 0
+
+
 def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None = None,
-             afficher=print) -> list[dict]:
+             afficher=print, plan: Plan | None = None) -> list[dict]:
     """Depuis chaque machine (sauf le pare-feu) : passerelle et Internet quand le pare-feu est là, puis les autres
     machines, joignables ou non selon la politique « base » du pare-feu (sans pare-feu : seulement la même zone)."""
     from forgewright.topologie import flux_autorise
@@ -405,6 +414,70 @@ def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None 
                 attendu = depuis["segment"] == vers["segment"]
             controle(source, f"{cible} ({vers.get('zone') or vers['segment']}, {adresse}, "
                              f"{'SSH' if windows else 'ping'})", adresse, windows, attendu)
+    if plan is not None:
+        resultats += verifier_services(params, plan, etat, mot_de_passe, vbox, afficher)
+    return resultats
+
+
+def verifier_services(params: Parametres, plan: Plan, etat: dict, mot_de_passe: str, vbox: VirtualBox,
+                      afficher=print) -> list[dict]:
+    """Les mêmes contrôles de service que « forgewright lab verifier » sous VMware : chaque flux de service
+    TCP passe et un port témoin vers la même cible reste bloqué, GLPI et Nextcloud répondent, et les services
+    publiés s'ouvrent en HTTPS depuis ce PC (127.0.0.1, redirection NAT du pare-feu, AC du lab)."""
+    from forgewright.lab import fichier_ac, port_temoin, requete_https
+
+    machines = {nom: m for nom, m in etat["machines"].items() if m.get("systeme") != "opnsense"}
+    par_adresse = {m["adresse"].split("/")[0]: (nom, m) for nom, m in machines.items()}
+    vms = {vm.nom: vm for vm in plan.vms}
+    resultats = []
+
+    def noter(source: str, description: str, attendu: bool, obtenu: bool, detail: str = "") -> None:
+        resultats.append({"source": source, "cible": description, "attendu": attendu, "obtenu": obtenu,
+                          "ok": attendu == obtenu})
+        afficher(f"  [{' ok ' if attendu == obtenu else 'ÉCART'}] {source:<12} {description[:40]:<40} "
+                 f"{detail or ('passe' if obtenu else 'bloqué')}"
+                 f"{'' if detail else ' (attendu : ' + ('passe' if attendu else 'bloqué') + ')'}")
+
+    temoins = set()
+    for source_ip, cible_ip, protocole, port, motif in plan.flux:
+        if source_ip not in par_adresse:
+            continue
+        source, depuis = par_adresse[source_ip]
+        if depuis.get("systeme") != "linux":
+            continue
+        essais = []
+        if "tcp" in protocole and "-" not in port:
+            essais.append((port, True, motif.split(" : ", 1)[-1]))
+        if (source_ip, cible_ip) not in temoins:
+            temoins.add((source_ip, cible_ip))
+            cible = par_adresse.get(cible_ip)
+            port_ferme, libelle_ferme = port_temoin(vms.get(cible[0]) if cible else None)
+            essais.append((port_ferme, False, libelle_ferme))
+        for numero, attendu, libelle in essais:
+            obtenu = lancer(vbox, depuis, mot_de_passe, "/bin/bash", "-c",
+                            f"timeout 4 bash -c '</dev/tcp/{cible_ip}/{numero}' 2>/dev/null")
+            nom_cible = par_adresse[cible_ip][0] if cible_ip in par_adresse else cible_ip
+            noter(source, f"{nom_cible} port {numero} ({libelle})", attendu, obtenu)
+
+    for nom, machine in machines.items():
+        vm = vms.get(nom)
+        if not vm or machine.get("systeme") != "linux":
+            continue
+        if "glpi" in vm.services:
+            obtenu = lancer(vbox, machine, mot_de_passe, "/usr/bin/curl", "-fsS", "-o", "/dev/null", "http://localhost/")
+            noter(nom, "GLPI répond (HTTP)", True, obtenu, "oui" if obtenu else "non")
+        if "nextcloud" in vm.services:
+            obtenu = lancer(vbox, machine, mot_de_passe, "/bin/sh", "-c",
+                            "curl -fsS http://localhost/status.php | grep -q installed..true")
+            noter(nom, "Nextcloud répond (status.php)", True, obtenu, "oui" if obtenu else "non")
+
+    if plan.proxy and etat.get("acces"):
+        port = etat["acces"]["https"]
+        for service, _, _ in plan.publies:
+            nom = f"{service}.{plan.domaine}"
+            statut = requete_https("127.0.0.1", nom, fichier_ac(params, plan.lab), port=port)
+            noter("PC", f"https://{nom}{'' if port == 443 else ':' + str(port)}", True, statut[:1] in ("2", "3"),
+                  statut or "pas de réponse")
     return resultats
 
 

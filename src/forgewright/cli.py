@@ -1881,14 +1881,14 @@ def virtualbox_deployer(fichier: Path = typer.Argument(..., exists=True, readabl
     debut = horloge.secondes()
     try:
         vl.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
-        suivre("Contrôle du réseau (pings depuis chaque machine) :")
-        resultats = vl.verifier(params, plan.lab, maitre, afficher=suivre)
+        suivre("Contrôle du réseau et des services (depuis chaque machine et depuis ce PC) :")
+        resultats = vl.verifier(params, plan.lab, maitre, afficher=suivre, plan=plan)
         mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
     except (labs.ErreurLab, ErreurVirtualBox, ErreurConstruction, ErreurCoffre) as exc:
         suivre(f"ÉCHEC : {exc}")
         _erreur(exc)
     echecs = [r for r in resultats if not r["ok"]]
-    suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min, contrôle réseau : "
+    suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min, contrôles : "
            f"{len(resultats) - len(echecs)}/{len(resultats)}.")
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
@@ -1922,11 +1922,15 @@ def virtualbox_etat(lab: str = typer.Argument("", help="Nom du lab (vide : liste
 
 @virtualbox_app.command("controler")
 def virtualbox_controler(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
-    """Contrôle le réseau d'un lab VirtualBox : pings depuis chaque machine vers les autres."""
+    """Contrôle un lab VirtualBox : réseau depuis chaque machine, flux de service, services web, publication."""
     from forgewright import virtualbox_lab as vl
 
     params, _ = _contexte()
-    resultats = vl.verifier(params, lab, _maitre(), afficher=typer.echo)
+    fichier = vl.lire_etat(params, lab).get("fichier")
+    plan = _plan_virtualbox(Path(fichier), params)[1] if fichier and Path(fichier).exists() else None
+    if plan is None:
+        typer.echo("Fichier du lab introuvable : contrôle du réseau seulement (pas des services).")
+    resultats = vl.verifier(params, lab, _maitre(), afficher=typer.echo, plan=plan)
     echecs = [r for r in resultats if not r["ok"]]
     typer.secho(f"{len(resultats) - len(echecs)}/{len(resultats)} contrôles conformes.",
                 fg=typer.colors.RED if echecs else typer.colors.GREEN)

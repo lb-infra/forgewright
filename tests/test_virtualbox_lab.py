@@ -164,3 +164,34 @@ def test_publication_web_par_le_nat_du_pare_feu(tmp_path, monkeypatch):
     assert "https,tcp,127.0.0.1,8443,,443" in options and "http,tcp,127.0.0.1,8080,,80" in options
     infos = vl.acces(params, plan)
     assert infos["ports"] == {"https": 8443, "http": 8080} and infos["noms"]
+
+
+def test_verification_des_services(tmp_path, monkeypatch):
+    params, _, vbox = preparer(tmp_path, monkeypatch, ("debian13", "winserver2025-core", "opnsense"))
+    topo, _ = charger(EXEMPLES / "essai-https-modif.yml")
+    plan = plans.planifier(topo, {"debian13", "winserver2025-core", "opnsense"})
+    monkeypatch.setattr(vl, "port_libre", lambda candidats, pris: candidats[0])
+    from forgewright import lab as labs_vmware
+    from forgewright import roles
+    monkeypatch.setattr(roles, "appliquer", lambda *a, **k: None)
+    vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-https-modif.yml", "maitre", True,
+                vbox=vbox, afficher=lambda _: None)
+    ouverts = {f"{ip}:{port}" for _, ip, _, port, _ in plan.flux if "-" not in port}
+    temoins = []
+
+    def executer(vm, utilisateur, mdp, programme, *arguments, delai=300):
+        commande = " ".join(arguments)
+        if "/dev/tcp/" in commande:
+            cible = commande.split("/dev/tcp/")[1].split("'")[0].replace("/", ":")
+            if cible not in ouverts:
+                temoins.append(cible)
+                return 1, ""  # port témoin : bloqué par le pare-feu
+        return 0, ""
+
+    vbox.executer = executer
+    monkeypatch.setattr(labs_vmware, "requete_https", lambda adresse, nom, ac, port=443: "302 Found")
+    lignes = []
+    resultats = vl.verifier_services(params, plan, vl.lire_etat(params, plan.lab), "Mdp", vbox, lignes.append)
+    assert all(r["ok"] for r in resultats), lignes
+    assert any(r["cible"] == "GLPI répond (HTTP)" for r in resultats)  # (pas de flux de service dans ce lab)
+    assert any(r["source"] == "PC" and r["cible"].startswith("https://glpi.") for r in resultats)
