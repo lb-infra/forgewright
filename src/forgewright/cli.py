@@ -1974,3 +1974,41 @@ def virtualbox_detruire(
         typer.confirm(f"Détruire le lab VirtualBox {lab} ?", abort=True)
     nombre = vl.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
     typer.secho(f"Lab VirtualBox {lab} détruit ({nombre} machine(s)).", fg=typer.colors.GREEN)
+
+
+@virtualbox_app.command("acces")
+def virtualbox_acces(fichier: Path = typer.Argument(..., exists=True, readable=True,
+                                                    help="Fichier de topologie YAML")) -> None:
+    """Indique comment ouvrir depuis ce PC les services publiés par un lab VirtualBox (rien n'est modifié)."""
+    from forgewright import virtualbox_lab as vl
+
+    params, _ = _contexte()
+    _, plan = _plan_virtualbox(fichier, params)
+    infos = vl.acces(params, plan)
+    if not infos["noms"]:
+        typer.echo(f"Le lab {plan.lab} ne publie aucun service web (pas de machine avec le service reverse-proxy).")
+        return
+    if not infos["ports"]:
+        _erreur(f"Le lab VirtualBox {plan.lab} n'a pas de publication : déployez-le d'abord "
+                f"(forgewright virtualbox deployer {fichier}).")
+    https = infos["ports"]["https"]
+    suffixe = "" if https == 443 else f":{https}"
+    noms = " ".join(infos["noms"])
+    typer.secho(f"Services publiés par le lab VirtualBox {plan.lab} (pare-feu joint par 127.0.0.1)", bold=True)
+    for nom in infos["noms"]:
+        typer.echo(f"  https://{nom}{suffixe}")
+    typer.echo("")
+    typer.secho("1. Résolution des noms (PowerShell administrateur, une seule fois par lab) :", bold=True)
+    typer.echo(f"   Add-Content -Path $env:SystemRoot\\System32\\drivers\\etc\\hosts -Value \"127.0.0.1 {noms}  # forgewright {plan.lab}\"")
+    typer.echo("   Retrait :")
+    typer.echo(f"   $h = \"$env:SystemRoot\\System32\\drivers\\etc\\hosts\"; "
+               f"[System.IO.File]::WriteAllLines($h, [string[]]@(Get-Content $h | "
+               f"Where-Object {{ $_ -notmatch '# forgewright {plan.lab}$' }}))")
+    typer.echo("")
+    if infos["ac"].exists():
+        typer.secho("2. Confiance dans l'AC du lab (PowerShell normal, magasin de l'utilisateur ; Windows demande confirmation) :", bold=True)
+        typer.echo(f"   Import-Certificate -FilePath \"{infos['ac']}\" -CertStoreLocation Cert:\\CurrentUser\\Root")
+        typer.echo("   Retrait (à faire en détruisant le lab) :")
+        typer.echo(f"   Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object Subject -like '*CN={infos['sujet']}*' | Remove-Item")
+    else:
+        typer.echo("2. Le certificat de l'AC n'existe pas encore : le reverse proxy n'a pas été déployé.")
