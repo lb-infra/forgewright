@@ -270,7 +270,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             options += options_publication(etat["acces"])
             afficher(f"  ! publication web : https://<service>.{plan.domaine}"
                      f"{'' if etat['acces']['https'] == 443 else ':' + str(etat['acces']['https'])} depuis ce PC "
-                     f"(forgewright virtualbox acces {plan.lab})")
+                     f"(forgewright virtualbox acces {fichier})")
         vbox.regler(nom, *options)
         vbox.definir_proprietes(nom, proprietes(vm, mot_de_passe, plan))
         etat["machines"][vm.nom] = {

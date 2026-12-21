@@ -330,9 +330,13 @@ n'est pas disponible. Il reprend les mêmes fichiers de lab et le même principe
 
 Disponible aujourd'hui : modèles Debian 13, Windows Server 2025 Core et GUI, OPNsense ; labs avec pare-feu
 (il relie les zones et les mène à Internet par sa carte NAT), rôles et services (annuaire, DNS, DHCP, LDAPS, GLPI...),
-avec les mêmes scripts que sous VMware. Pas encore : accès aux services depuis le PC (les réseaux internes de
-VirtualBox sont isolés du PC), service Proxmox imbriqué, Windows 11 (installation bloquée par le disque virtuel sous
-VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes Windows 11).
+avec les mêmes scripts que sous VMware, et accès depuis le PC aux services publiés par le reverse proxy. Pas encore :
+service Proxmox imbriqué, Windows 11 (installation bloquée par le disque virtuel sous VirtualBox 7.2 : utiliser VMware
+ou Proxmox pour les postes Windows 11).
+
+Accès depuis le PC : les réseaux internes de VirtualBox sont isolés du PC ; ForgeWright redirige les ports 443 et 80 de
+`127.0.0.1` (ou les suivants s'ils sont pris : 8443, 8080...) vers la carte NAT du pare-feu, qui publie déjà le reverse
+proxy. `forgewright virtualbox acces <fichier>` donne la ligne du fichier hosts (vers 127.0.0.1) et l'import de l'AC.
 
 VirtualBox et VMware ne peuvent pas faire tourner de VM en même temps (la virtualisation du processeur sert à
 un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu'une VM VMware est allumée.
@@ -344,6 +348,7 @@ un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu
 | `forgewright virtualbox deployer exemples\essai-reseau.yml` | déploie le lab, attend les machines, contrôle le réseau |
 | `forgewright virtualbox etat <lab>` | machines du lab et leur état (sans nom : liste des labs) |
 | `forgewright virtualbox controler <lab>` | contrôle depuis chaque machine : passerelle, Internet, autres machines (ping, ou port SSH vers un Windows) |
+| `forgewright virtualbox acces <fichier>` | ouvrir depuis le PC les services publiés (hosts, AC du lab) |
 | `forgewright virtualbox arreter <lab>` / `demarrer <lab>` | éteint proprement / rallume le lab |
 | `forgewright virtualbox detruire <lab>` | supprime les machines du lab (les modèles restent) |
 

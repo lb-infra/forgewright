@@ -101,7 +101,7 @@ description d'un lab, commandes, Proxmox, sobriété et dépannage.
 |---|---|
 | VMware Workstation Pro | disponible |
 | Proxmox VE 9 (VM imbriquée ou serveur réel) | disponible |
-| Oracle VirtualBox 7 : modèles, clones liés, réseaux internes, pilotage par les Guest Additions | en cours : Debian 13, Server 2025, OPNsense, labs avec pare-feu, rôles ; à venir : accès depuis le PC |
+| Oracle VirtualBox 7 : modèles, clones liés, réseaux internes, pilotage par les Guest Additions | Debian 13, Server 2025, OPNsense, labs avec pare-feu, rôles, accès depuis le PC ; Windows 11 mis de côté |
 | Connexion à un Proxmox distant (mini-PC de l'épreuve E6) | prévue |
 | Installation complète sous Linux | prévue |
 
