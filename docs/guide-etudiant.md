@@ -328,9 +328,10 @@ n'est pas disponible. Il reprend les mêmes fichiers de lab et le même principe
 | Configuration des machines | propriétés invitées `/ForgeWright/*`, lues dans la VM par les Guest Additions |
 | Contrôle | commandes lancées dans les machines par `VBoxManage guestcontrol` |
 
-Disponible aujourd'hui : modèles Debian 13, Windows Server 2025 Core et GUI ; labs sans pare-feu ni rôles.
-Pas encore : pare-feu OPNsense (zones sans Internet en attendant), rôles et services, Windows 11 (installation
-bloquée par le disque virtuel sous VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes Windows 11).
+Disponible aujourd'hui : modèles Debian 13, Windows Server 2025 Core et GUI, OPNsense ; labs avec pare-feu
+(il relie les zones et les mène à Internet par sa carte NAT), sans rôles. Pas encore : rôles et services, Windows 11
+(installation bloquée par le disque virtuel sous VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes
+Windows 11).
 
 VirtualBox et VMware ne peuvent pas faire tourner de VM en même temps (la virtualisation du processeur sert à
 un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu'une VM VMware est allumée.
@@ -338,10 +339,10 @@ un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu
 | Commande | Rôle |
 |---|---|
 | `forgewright virtualbox verifier` | vérifie VirtualBox (version, virtualisation, CD des Guest Additions) |
-| `forgewright virtualbox modele debian13 winserver2025-core` | construit puis teste les modèles demandés |
+| `forgewright virtualbox modele debian13 opnsense winserver2025-core` | construit puis teste les modèles demandés |
 | `forgewright virtualbox deployer exemples\essai-reseau.yml` | déploie le lab, attend les machines, contrôle le réseau |
 | `forgewright virtualbox etat <lab>` | machines du lab et leur état (sans nom : liste des labs) |
-| `forgewright virtualbox controler <lab>` | contrôle le réseau depuis chaque machine (ping, ou port SSH vers un Windows) |
+| `forgewright virtualbox controler <lab>` | contrôle depuis chaque machine : passerelle, Internet, autres machines (ping, ou port SSH vers un Windows) |
 | `forgewright virtualbox arreter <lab>` / `demarrer <lab>` | éteint proprement / rallume le lab |
 | `forgewright virtualbox detruire <lab>` | supprime les machines du lab (les modèles restent) |
 
