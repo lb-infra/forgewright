@@ -3,6 +3,12 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## En cours (2.3.0)
+
+- `forgewright virtualbox controler` et le déploiement VirtualBox contrôlent aussi les services, comme
+  `forgewright lab verifier` : flux de service et port témoin, GLPI et Nextcloud qui répondent, services publiés
+  ouverts en HTTPS depuis ce PC (127.0.0.1, certificat vérifié avec l'AC du lab).
+
 ## 2.2.0 - 21/12/2026
 
 Troisième hyperviseur : Oracle VirtualBox 7 (libre et gratuit), sans Extension Pack.
