@@ -64,6 +64,11 @@ class Fiche:
     notes: list[str] = field(default_factory=list)
 
 
+def plan_simple(plan: Plan) -> bool:
+    """Lab sans pare-feu : machines branchées directement sur le réseau du PC."""
+    return not plan.pare_feu and not plan.segments
+
+
 def _ip(adresse: str) -> str:
     return adresse.split("/")[0]
 
@@ -91,6 +96,12 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
 
     # Réseau
     for carte in vm.cartes:
+        if carte.reseau == "pont":
+            fiche.reseau.append("bridge : même réseau que le PC, adresse donnée par la box ou le routeur")
+            continue
+        if carte.reseau == "nat" and plan_simple(plan):
+            fiche.reseau.append("NAT de l'hyperviseur : Internet à travers le PC, adresse automatique")
+            continue
         if carte.reseau == "nat":
             role = "WAN" if systeme == "opnsense" else "administration"
             fiche.reseau.append(f"{role} : NAT de l'hyperviseur (joignable depuis le PC), adresse donnée par son DHCP")
@@ -110,6 +121,7 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
     if vm.script:
         fiche.services.append(f"script personnalisé exécuté : {vm.script.replace(chr(92), '/').split('/')[-1]}")
     ip = _ip(vm.cartes[0].adresse)
+    hote = "<adresse de la machine>" if ip == "dhcp" else ip
     if (vm.domaine or "ad-foret" in vm.roles) and plan.domaine:
         fiche.reseau.append(f"nom complet : {vm.nom.lower()}.{plan.domaine}")
 
@@ -149,7 +161,7 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
         fiche.services.append(f"DHCP zone {zone} : {debut} à {fin}, passerelle {passerelle}{relais}")
     if "glpi" in vm.services:
         public = f", publié en https://glpi.{plan.domaine}" if plan.proxy else ""
-        fiche.services.append(f"GLPI : http://{ip}{public}")
+        fiche.services.append(f"GLPI : http://{hote}{public}")
         fiche.acces.append(Acces("GLPI, super-administrateur local", "glpi", admin,
                                  "comptes tech, normal et post-only désactivés"))
         if controleur:
@@ -163,7 +175,7 @@ def _fiche(plan: Plan, vm: VMPlanifiee, adresses: dict[str, str], controleur: VM
             fiche.notes.append("base glpi locale (MariaDB sur la même machine)")
     if "nextcloud" in vm.services:
         public = f", publié en https://nextcloud.{plan.domaine}" if plan.proxy else ""
-        fiche.services.append(f"Nextcloud : http://{ip}{public}")
+        fiche.services.append(f"Nextcloud : http://{hote}{public}")
         fiche.acces.append(Acces("Nextcloud, administrateur local", "admin", admin, "groupe admin de Nextcloud"))
         if controleur:
             fiche.acces.append(Acces("Nextcloud, comptes du domaine (LDAPS)", "prenom.nom", None,

@@ -137,7 +137,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
                          "/var/lib/forgewright/premier-demarrage.fait"):
             raise ErreurLab(f"{nom} : préparation du déplacement impossible (compte forgewright refusé).")
         machine["pret"] = False
-        _redemarrer(vbox, machine["vm"], vl.options_vm(vm, plan.lab), vl.proprietes(vm, mot_de_passe, plan))
+        _redemarrer(vbox, machine["vm"], vl.options_vm(vm, plan.lab, vl.interface_pont(vbox) if vm.cartes[0].reseau == "pont" else ""), vl.proprietes(vm, mot_de_passe, plan))
         vl.attendre_prets(vbox, etat, [nom], afficher, delai=600)
         machine.update(adresse=vm.cartes[0].adresse, segment=vm.cartes[0].reseau, zone=vm.cartes[0].zone,
                        passerelle=vm.passerelle)

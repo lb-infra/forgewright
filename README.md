@@ -73,7 +73,7 @@ pour Windows et pour Linux. Sous Windows, dans un PowerShell normal (pas en admi
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.4.0/forgewright-2.4.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.5.0/forgewright-2.5.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -96,10 +96,10 @@ En ligne de commande, ForgeWright se lance par `python -m forgewright` (noté `f
 
 ## Premier lab
 
-**Avec l'application** (icône ForgeWright) : l'accueil vérifie l'hyperviseur, crée le coffre et montre les
-ressources du PC ; **Créer une infra** guide en cinq étapes (hyperviseur, ressources, domaine et adressage, pare-feu
-et zones, machines pré-remplies, récapitulatif) puis déploie, avec l'avancement visible en permanence ; **Mes infras**
-gère ensuite chaque VM (état, démarrage, arrêt, écran, modifications, destruction).
+**Avec l'application** (icône ForgeWright) : choisir son mot de passe maître au premier lancement, puis cliquer sur
+**Créer mon lab**. Une seule page : une VM seule ou une infra (zones, machines et fonctionnalités à cocher, valeurs par
+défaut dans les champs vides), un résumé en direct, un bouton Créer. **Mes VMs**, en bas de la même page, gère ensuite
+chaque VM (état, démarrage, arrêt, écran, instantané, suppression). Un guide complet est intégré.
 
 **En ligne de commande :**
 

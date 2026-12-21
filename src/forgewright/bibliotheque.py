@@ -99,6 +99,13 @@ class Bibliotheque:
         return {self._champ(n, "DisplayName"): n for n in self.entrees
                 if self._champ(n, "Type") == "2" and self._champ(n, "ParentID") == str(parent)}
 
+    def machines(self) -> list[dict]:
+        """VM de la bibliothèque : fichier .vmx, nom affiché et dossier qui les contient (« » à la racine)."""
+        dossiers = {str(n): self._champ(n, "DisplayName") for n in self.entrees if self._champ(n, "Type") == "2"}
+        return [{"ref": self._champ(n, "config"), "nom": self._champ(n, "DisplayName") or
+                 PureWindowsPath(self._champ(n, "config")).stem, "groupe": dossiers.get(self._champ(n, "ParentID"), "")}
+                for n in sorted(self.entrees) if self._champ(n, "config").lower().endswith(".vmx")]
+
     def vm(self, vmx: str | Path) -> int | None:
         cible = _cle(vmx)
         return next((n for n in self.entrees

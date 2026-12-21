@@ -43,7 +43,7 @@ class Site(BaseModel):
 
 class PareFeu(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["opnsense"] = "opnsense"
+    type: Literal["opnsense", "aucun"] = "opnsense"   # « aucun » : VM branchées sur le réseau du PC (nat ou pont)
     regles: str = "base"
 
 
@@ -70,11 +70,15 @@ class Topologie(BaseModel):
     profil: Literal["16go", "32go"] = "16go"
     mode: Literal["examen", "standard"] = "standard"
     site: Site
-    zones: dict[str, Zone]
+    zones: dict[str, Zone] = {}
     pare_feu: PareFeu = Field(default_factory=PareFeu, alias="pare-feu")
     machines: list[Machine]
     utilisateurs: str | None = None
     hyperviseur: Literal["vmware", "virtualbox", "proxmox"] | None = None   # choisi dans l'assistant
+
+    @property
+    def sans_pare_feu(self) -> bool:
+        return self.pare_feu.type == "aucun"
 
     def adresse(self, machine: Machine) -> str:
         """Adresse IPv4 d'une machine selon le plan 10.<site>.<VLAN>.<hôte>."""
@@ -102,6 +106,13 @@ APPLICATIONS_ANNUAIRE = ("glpi", "nextcloud")
 # Zone spéciale : la carte de la machine est sur le réseau NAT de VMware (hors pare-feu du lab), pour
 # qu'un hyperviseur imbriqué (Proxmox) soit administrable depuis le PC, comme un serveur physique.
 ZONE_HOTE = "nat"
+ZONE_PONT = "pont"
+# Sans pare-feu, une machine est branchée directement sur le réseau du PC : « nat » (Internet à travers le PC)
+# ou « pont » (bridge : la VM est sur le même réseau que le PC, comme un ordinateur de plus sur la box).
+RESEAUX_SIMPLES = {ZONE_HOTE: "NAT", ZONE_PONT: "Bridge"}
+# Ce qui exige des adresses fixes, donc les zones du pare-feu.
+BESOIN_ZONES = {"ad-foret": "Active Directory", "dns": "DNS", "dhcp": "DHCP", "mariadb": "MariaDB à part",
+                "reverse-proxy": "reverse proxy HTTPS", "proxmox": "Proxmox VE"}
 # Zone exposée : aucun flux de service vers l'intérieur (seul le reverse proxy y joint ce qu'il publie).
 ZONE_EXPOSEE = "dmz"
 
@@ -143,7 +154,21 @@ def valider(topo: Topologie) -> list[str]:
 
     # Règle 3 : zone existante, IP dans la plage et unique, .254 réservée
     ips: dict[tuple[str, int], str] = {}
+    if topo.sans_pare_feu and topo.zones:
+        erreurs.append("Sans pare-feu, il n'y a pas de zones : cocher le pare-feu OPNsense ou retirer les zones.")
+    if not topo.sans_pare_feu and not topo.zones:
+        erreurs.append("Le pare-feu a besoin d'au moins une zone.")
     for m in topo.machines:
+        if topo.sans_pare_feu:
+            if m.zone not in RESEAUX_SIMPLES:
+                erreurs.append(f"{m.nom} : sans pare-feu, le réseau est « nat » ou « pont » (pas « {m.zone} »).")
+            elif m.ip != "dhcp":
+                erreurs.append(f"{m.nom} : sans pare-feu, l'adresse est donnée automatiquement (ip: dhcp).")
+            besoins = [BESOIN_ZONES[b] for b in m.roles + noms_services(m) if b in BESOIN_ZONES]
+            if besoins:
+                erreurs.append(f"{m.nom} : besoin d'adresses fixes ({', '.join(besoins)}) : cocher le pare-feu "
+                               "OPNsense et ses zones.")
+            continue
         if m.zone == ZONE_HOTE:
             # Réseau NAT de VMware, joignable depuis le PC : réservé à un hyperviseur (Proxmox) à administrer.
             if m.ip != "dhcp" or "proxmox" not in noms_services(m):
@@ -238,6 +263,11 @@ def charger(chemin: Path) -> tuple[Topologie | None, list[str]]:
         donnees = yaml.safe_load(chemin.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         return None, [f"Lecture impossible : {exc}"]
+    return charger_donnees(donnees, chemin.parent)
+
+
+def charger_donnees(donnees: dict, dossier: Path) -> tuple[Topologie | None, list[str]]:
+    """Topologie déjà lue (ou décrite dans l'interface) ; dossier : base des chemins relatifs qu'elle cite."""
     try:
         topo = Topologie.model_validate(donnees)
     except ValidationError as exc:
@@ -248,16 +278,16 @@ def charger(chemin: Path) -> tuple[Topologie | None, list[str]]:
     if topo.utilisateurs:
         # Fichier CSV des utilisateurs : chemin relatif au fichier de topologie.
         from forgewright import annuaire
-        csv_utilisateurs = (chemin.parent / topo.utilisateurs).resolve()
+        csv_utilisateurs = (dossier / topo.utilisateurs).resolve()
         topo.utilisateurs = str(csv_utilisateurs)
         if not [m for m in topo.machines if "ad-foret" in m.roles]:
             erreurs.append("utilisateurs : un fichier d'utilisateurs exige un contrôleur de domaine (rôle ad-foret).")
         erreurs += annuaire.lire(csv_utilisateurs)[1]
     for m in topo.machines:   # script et ISO : chemins relatifs au fichier de topologie
         if m.script:
-            m.script = str((chemin.parent / m.script).resolve())
+            m.script = str((dossier / m.script).resolve())
             if not Path(m.script).is_file():
                 erreurs.append(f"{m.nom} : script introuvable ({m.script}).")
         if m.iso:
-            m.iso = str((chemin.parent / m.iso).resolve())
+            m.iso = str((dossier / m.iso).resolve())
     return topo, erreurs

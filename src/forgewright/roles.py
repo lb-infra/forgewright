@@ -361,7 +361,9 @@ def appliquer(plan: Plan, etat: dict, mot_de_passe: str, dossier: Path, journal:
         parametres = dossier / vm.nom / "role-nextcloud.env"
         parametres.parent.mkdir(parents=True, exist_ok=True)
         valeurs = {"VERSION": version, "ARCHIVE": f"/tmp/{archive.name}", "MDP_ADMIN": mot_de_passe,
-                   "NOM_WEB": f"nextcloud.{plan.domaine}", "ADRESSE": vm.cartes[0].adresse.split("/")[0],
+                   "NOM_WEB": f"nextcloud.{plan.domaine}",
+                   # Sans pare-feu, l'adresse est donnée par le DHCP : elle n'est pas connue d'avance, tout nom est admis.
+                   "ADRESSE": "*" if vm.cartes[0].adresse == "dhcp" else vm.cartes[0].adresse.split("/")[0],
                    "URL_PUBLIQUE": f"https://nextcloud.{plan.domaine}" if plan.proxy else "", "PROXY": plan.proxy,
                    "BDD_HOTE": plan.bdd[1] if plan.bdd else "", "BDD_MDP": secret("bdd-nextcloud") if plan.bdd else "",
                    "DC": f"{controleur.nom}.{plan.domaine}".lower() if controleur else "", "DOMAINE": plan.domaine,

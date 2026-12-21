@@ -136,8 +136,8 @@ def reglages_vm(vm: VMPlanifiee, segments_ids: dict[str, str], lab: str = "") ->
             reglages[f"{prefixe}.virtualDev"] = "vmxnet3"
         reglages[f"{prefixe}.addressType"] = "static"
         reglages[f"{prefixe}.address"] = adresse_mac(lab, vm.nom, numero)
-        if carte.reseau == "nat":
-            reglages[f"{prefixe}.connectionType"] = "nat"
+        if carte.reseau in ("nat", "pont"):
+            reglages[f"{prefixe}.connectionType"] = "nat" if carte.reseau == "nat" else "bridged"
         else:
             reglages[f"{prefixe}.connectionType"] = "pvn"
             reglages[f"{prefixe}.pvnID"] = segments_ids[carte.reseau]
@@ -504,6 +504,8 @@ def arreter(params: Parametres, lab: str, vmware: VMware | None = None, afficher
                 a_arreter.append((nom, vmx))
         if not a_arreter:
             continue
+        for nom, _ in a_arreter:
+            afficher(f"  > {nom} : arrêt demandé, son système s'éteint...")
         with ThreadPoolExecutor(max_workers=len(a_arreter)) as groupe_taches:
             for (nom, _), resultat in zip(a_arreter, groupe_taches.map(lambda e: _arreter_vm(vmware, e[1]), a_arreter)):
                 afficher(f"  {nom} : {resultat}")
@@ -673,7 +675,7 @@ def acces(params: Parametres, plan: Plan, vmware: VMware | None = None) -> dict:
     adresse = ""
     for machine in etat["machines"].values():
         vmx = Path(machine["vmx"])
-        if CATALOGUE[machine["modele"]].systeme == "opnsense" and vmx in set(vmware.en_marche()):
+        if machine["modele"] == "opnsense" and vmx in set(vmware.en_marche()):
             adresse = vmware.lire_variable_invite(vmx, "ip")
     return {"adresse": adresse, "noms": [f"{service}.{plan.domaine}" for service, _, _ in plan.publies],
             "ac": fichier_ac(params, plan.lab), "sujet": f"AC ForgeWright {plan.lab}"}

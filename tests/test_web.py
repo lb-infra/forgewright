@@ -1,11 +1,16 @@
 import http.client
+import json
 import threading
+import time
 
 import pytest
 
 from forgewright import lab
+from forgewright.coffre import Coffre
 from forgewright.config import Parametres
-from forgewright.web import COOKIE, Interface
+from forgewright.web import COOKIE, Interface, Tache
+
+MAITRE = "motdepasse-essai"
 
 
 @pytest.fixture
@@ -18,7 +23,9 @@ def interface(tmp_path, monkeypatch):
     lab.ecrire_etat(params, {"lab": "essai&web'", "profil": "16go", "fichier": str(tmp_path / "absent.yml"),
                              "machines": {}})
     (params.journaux / "verification-essai&web'-20261214-2000.log").write_text("<b>ok</b>", encoding="utf-8")
+    Coffre(params.coffre).creer(MAITRE)
     app = Interface(params)
+    app.deverrouiller(MAITRE)
     fil = threading.Thread(target=app.serveur.serve_forever, daemon=True)
     fil.start()
     yield app
@@ -26,13 +33,15 @@ def interface(tmp_path, monkeypatch):
     app.serveur.server_close()
 
 
-def requete(app, chemin, methode="GET", cookie=None, hote=None, corps=None, origine=None, site=None):
+def requete(app, chemin, methode="GET", cookie=None, hote=None, corps=None, origine=None, site=None, script=False):
     c = http.client.HTTPConnection("127.0.0.1", app.port, timeout=10)
     entetes = {"Host": hote or f"127.0.0.1:{app.port}"}
     if cookie:
         entetes["Cookie"] = f"{COOKIE}={cookie}"
     if origine:
         entetes["Origin"] = origine
+    if script:
+        entetes["X-ForgeWright"] = "1"
     if site:
         entetes["Sec-Fetch-Site"] = site
     if corps is not None:
@@ -42,14 +51,84 @@ def requete(app, chemin, methode="GET", cookie=None, hote=None, corps=None, orig
     return r.status, dict(r.getheaders()), r.read().decode("utf-8", errors="replace")
 
 
+def poster(app, chemin, corps="", script=True):
+    return requete(app, chemin, "POST", app.session, corps=corps, origine=f"http://127.0.0.1:{app.port}", script=script)
+
+
+def attendre(tache, delai=60):
+    fin = time.time() + delai
+    while not tache.fin and time.time() < fin:
+        time.sleep(0.1)
+    return tache.fin
+
+
+@pytest.fixture
+def virtualbox(monkeypatch):
+    """VirtualBox « installé », modèles Debian et OPNsense prêts ; aucune commande n'est lancée pour de vrai."""
+    from forgewright import adoption, catalogue
+    from forgewright import virtualbox_lab as vl
+
+    presents = {"vmware": {"present": False, "detail": ""}, "virtualbox": {"present": True, "detail": ""},
+                "proxmox": {"present": False, "detail": ""}}
+    monkeypatch.setattr(catalogue, "hyperviseurs", lambda: presents)
+    monkeypatch.setattr(catalogue, "modeles_prets", lambda params, h: {"debian13", "opnsense"} if h == "virtualbox" else set())
+    monkeypatch.setattr(vl, "etat_lab", lambda params, nom: [
+        {"nom": n, "modele": m["modele"], "adresse": m["adresse"], "vue": "", "existe": True, "allumee": True, "pret": True}
+        for n, m in vl.lire_etat(params, nom)["machines"].items()])
+    parc = [{"ref": "uuid-1", "nom": "R1", "groupe": "TP Routage", "allumee": True},
+            {"ref": "uuid-2", "nom": "R2", "groupe": "TP Routage", "allumee": False},
+            {"ref": "uuid-3", "nom": "Kali", "groupe": "", "allumee": False}]
+    monkeypatch.setattr(adoption, "inventaire", lambda params, h: [dict(v) for v in parc] if h == "virtualbox" else [])
+    monkeypatch.setattr(adoption, "_groupe_virtualbox", lambda uuid: next(v["groupe"] for v in parc if v["ref"] == uuid))
+
+
+@pytest.fixture
+def lancements(interface, monkeypatch):
+    """Remplace le lancement des commandes : note ce qui serait lancé, la tâche reste « en cours »."""
+    notes = []
+
+    def lancer(titre, cible, arguments, retour, avec_maitre=False, action="", lab="", hyperviseur="", apres=None):
+        if interface.occupe(cible):
+            raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
+        tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur)
+        interface.taches[tache.id] = tache
+        notes.append((arguments, avec_maitre))
+        return tache
+    monkeypatch.setattr(interface, "lancer", lancer)
+    return notes
+
+
+def lab_glpi(interface, complet=True):
+    """Lab test-assistant (pare-feu et GLPI) déployé sous VirtualBox, tel que l'écrit ForgeWright."""
+    from forgewright import assistant, plan as plans
+    from forgewright import virtualbox_lab as vl
+    from forgewright.modifications import resume_plan
+    from forgewright.topologie import charger
+
+    fichier = assistant.ecrire(interface.params, {
+        "lab": "test-assistant", "hyperviseur": "virtualbox", "profil": "16go", "mode": "examen",
+        "site": {"id": 4, "domaine": "test.internal", "netbios": "TEST"}, "zones": {"serveurs": {"vlan": 10}, "admin": {"vlan": 99}},
+        "machines": [{"nom": "SRV-GLPI", "modele": "debian13", "zone": "serveurs", "ip": 10, "services": ["glpi"]},
+                     {"nom": "SRV-LNX01", "modele": "debian13", "zone": "serveurs", "ip": 11}]})
+    plan = plans.planifier(charger(fichier)[0])
+    etat = {"lab": "test-assistant", "hyperviseur": "virtualbox", "fichier": str(fichier), "segments": plan.segments,
+            "machines": {vm.nom: {"vm": f"test-assistant-{vm.nom}", "modele": vm.modele, "adresse": vm.cartes[0].adresse} for vm in plan.vms}}
+    if complet:
+        etat["plan"] = resume_plan(plan)
+    vl.ecrire_etat(interface.params, etat)
+    return fichier
+
+
+# Sécurité ------------------------------------------------------------------------------------------------
+
 def test_jeton_puis_cookie(interface):
     assert requete(interface, "/")[0] == 403
     assert requete(interface, "/?jeton=faux")[0] == 403
     statut, entetes, _ = requete(interface, f"/?jeton={interface.jeton}")
     assert statut == 303 and "HttpOnly" in entetes["Set-Cookie"] and "SameSite=Strict" in entetes["Set-Cookie"]
-    statut, entetes, page = requete(interface, "/", cookie=interface.session)
+    statut, entetes, page = requete(interface, "/fragment/mes-vms", cookie=interface.session)
     assert statut == 200 and "essai&amp;web&#x27;" in page and "essai&web'" not in page
-    assert "default-src 'none'" in entetes["Content-Security-Policy"]
+    assert "default-src 'none'" in entetes["Content-Security-Policy"] and "unsafe-inline" not in entetes["Content-Security-Policy"]
 
 
 def test_hote_etranger_refuse(interface):
@@ -57,202 +136,244 @@ def test_hote_etranger_refuse(interface):
     assert requete(interface, f"/?jeton={interface.jeton}", hote=f"piege.exemple:{interface.port}")[0] == 403
 
 
-def test_page_du_lab_et_journal_echappes(interface):
-    statut, _, page = requete(interface, "/lab/vmware/essai%26web%27", cookie=interface.session)
-    assert statut == 200 and "Indisponible" in page and "Mot de passe maître" in page and "Détruire le lab" in page and "Tout arrêter" in page
-    statut, _, page = requete(interface, "/journal/verification-essai%26web%27-20261214-2000.log",
-                              cookie=interface.session)
-    assert statut == 200 and "&lt;b&gt;ok&lt;/b&gt;" in page
-    assert requete(interface, "/journal/..%2F..%2Fcoffre.log", cookie=interface.session)[0] == 400
+def test_origine_des_envois(interface):
+    chemin = "/lab/vmware/essai%26web%27/action-inconnue"
+    assert requete(interface, chemin, "POST", interface.session, corps="")[0] == 403                       # sans origine
+    assert requete(interface, chemin, "POST", interface.session, corps="", origine="null", site="cross-site")[0] == 403
+    assert requete(interface, chemin, "POST", None, corps="", origine=f"http://127.0.0.1:{interface.port}")[0] == 403
+    # Edge : « Origin: null » mais Sec-Fetch-Site same-origin -> accepté (puis refusé : action inconnue).
+    assert requete(interface, chemin, "POST", interface.session, corps="", origine="null", site="same-origin")[0] == 400
 
 
-def test_envoi_de_formulaire_controle(interface):
-    origine = f"http://127.0.0.1:{interface.port}"
-    # Sans origine (formulaire d'un autre site) : refusé.
-    assert requete(interface, "/lab/vmware/essai%26web%27/verifier", "POST", interface.session, corps="maitre=x")[0] == 403
-    # Mot de passe maître faux (coffre absent) : refusé avant toute tâche.
-    statut, _, page = requete(interface, "/lab/vmware/essai%26web%27/verifier", "POST", interface.session,
-                              corps="maitre=faux", origine=origine)
-    assert statut == 400 and "Action impossible" in page and not interface.taches
-    # Edge : « Origin: null » mais Sec-Fetch-Site same-origin -> accepté (refusé ensuite pour le mot de passe).
-    assert requete(interface, "/lab/vmware/essai%26web%27/verifier", "POST", interface.session, corps="maitre=faux",
-                   origine="null", site="same-origin")[0] == 400
-    # Autre site : refusé.
-    assert requete(interface, "/lab/vmware/essai%26web%27/verifier", "POST", interface.session, corps="maitre=faux",
-                   origine="null", site="cross-site")[0] == 403
+def test_rien_n_est_servi_tant_que_verrouille(interface, lancements):
+    interface.verrouiller()
+    for chemin in ("/", "/creer", "/modeles", "/guide", "/lab/vmware/essai%26web%27", "/journal/x.log"):
+        statut, _, page = requete(interface, chemin, cookie=interface.session)
+        assert statut == 200 and "Déverrouiller" in page and "essai&amp;web" not in page.replace("%26", "")
+    for chemin in ("/activite", "/fragment/mes-vms", "/fragment/autres"):
+        assert requete(interface, chemin, cookie=interface.session)[0] == 423
+    for chemin in ("/creer", "/creer/apercu", "/lab/vmware/essai%26web%27/demarrer", "/adopter/virtualbox", "/modele/vmware/debian13/construire"):
+        assert poster(interface, chemin)[0] == 423
+    assert not lancements
+    statut, _, page = poster(interface, "/deverrouiller", "maitre=mauvais-mot-de-passe&retour=/guide", script=False)
+    assert statut == 400 and "incorrect" in page and not interface.deverrouille
+    statut, entetes, _ = poster(interface, "/deverrouiller", f"maitre={MAITRE}&retour=/guide", script=False)
+    assert statut == 303 and entetes["Location"] == "/guide" and interface.deverrouille
+    for piege in ("//piege.exemple", "https://piege.exemple", "/%5Cpiege.exemple"):   # jamais vers un autre site
+        assert poster(interface, "/deverrouiller", f"maitre={MAITRE}&retour={piege}", script=False)[1]["Location"] == "/"
 
 
-def attendre(tache, delai=60):
-    import time
-    fin = time.time() + delai
-    while not tache.fin and time.time() < fin:
-        time.sleep(0.2)
-    return tache.fin
+def test_premier_lancement_choisit_son_mot_de_passe(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "neuf"))
+    params = Parametres.charger()
+    params.initialiser()
+    app = Interface(params)
+    threading.Thread(target=app.serveur.serve_forever, daemon=True).start()
+    try:
+        assert "Bienvenue" in requete(app, "/", cookie=app.session)[2]
+        statut, _, page = poster(app, "/coffre/creer", "maitre=court&confirmation=court", script=False)
+        assert statut == 400 and "12 caractères" in page
+        assert poster(app, "/coffre/creer", f"maitre={MAITRE}&confirmation=autre-chose-xx", script=False)[0] == 400
+        assert not app.coffre_existe()
+        assert poster(app, "/coffre/creer", f"maitre={MAITRE}&confirmation={MAITRE}", script=False)[0] == 303
+        Coffre(params.coffre).ouvrir(MAITRE)
+        assert "Premiers pas" in requete(app, "/", cookie=app.session)[2]
+    finally:
+        app.serveur.shutdown()
+        app.serveur.server_close()
 
 
-def test_ressources_statiques_et_politique(interface):
+def test_ressources_statiques(interface):
     statut, entetes, css = requete(interface, "/static/style.css", cookie=interface.session)
     assert statut == 200 and entetes["Content-Type"].startswith("text/css") and "--or" in css
     assert requete(interface, "/static/polices/montserrat-latin-800-normal.woff2", cookie=interface.session)[0] == 200
     assert requete(interface, "/static/..%2F..%2Fweb.py", cookie=interface.session)[0] == 404
     assert requete(interface, "/static/style.css")[0] == 403   # sans session
-    _, entetes, _ = requete(interface, "/", cookie=interface.session)
-    assert "script-src 'self'" in entetes["Content-Security-Policy"] and "unsafe-inline" not in entetes["Content-Security-Policy"]
 
 
-def test_exemples_modeles_et_activite(interface):
-    statut, _, page = requete(interface, "/exemples", cookie=interface.session)
-    assert statut == 200 and "essai-glpi" in page and "pve-ad" not in page
-    statut, _, page = requete(interface, "/exemple/essai-glpi", cookie=interface.session)
-    assert statut == 200 and "SRV-GLPI" in page and "10.6.10.0/24" in page and "Utiliser cet exemple" in page
-    statut, _, page = requete(interface, "/modeles", cookie=interface.session)
-    assert statut == 200 and "winserver2025-core" in page and "ISO à fournir" in page
-    statut, entetes, corps = requete(interface, "/activite", cookie=interface.session)
-    assert statut == 200 and entetes["Content-Type"].startswith("application/json") and '"en_cours": 0' in corps
-    assert requete(interface, "/exemple/inconnue", cookie=interface.session)[0] == 400
-    statut, _, page = requete(interface, "/", cookie=interface.session)
-    assert "Premiers pas" in page and "ACTIVITÉ" in page and "class='braises'" in page
+# Pages ---------------------------------------------------------------------------------------------------
+
+def test_accueil_guide_et_modeles(interface, virtualbox):
+    page = requete(interface, "/", cookie=interface.session)[2]
+    assert "Premiers pas" in page and "Ce PC" in page and "class='fleche' href='/creer'" in page and "Comment ça marche" in page
+    guide = requete(interface, "/guide", cookie=interface.session)[2]
+    creer = requete(interface, "/creer", cookie=interface.session)[2]
+    import re
+    for ancre in set(re.findall(r"href='/guide#([a-z]+)'", creer)):   # chaque « ? » mène à une vraie section
+        assert f"id='{ancre}'" in guide, ancre
+    modeles = requete(interface, "/modeles", cookie=interface.session)[2]
+    assert "Windows Server, sans bureau" in modeles and "ISO à fournir" in modeles and "name='maitre'" not in modeles
+    assert requete(interface, "/gestion", cookie=interface.session)[1]["Location"] == "/creer#mes-vms"
+    assert requete(interface, "/nulle-part", cookie=interface.session)[0] == 404
 
 
-def test_assistant_de_bout_en_bout(interface):
-    """Création guidée : nom, identité, zones, contrôleur de domaine, DHCP des postes, poste client, récapitulatif."""
-    import yaml
+def test_page_du_lab_et_journal_echappes(interface):
+    statut, _, page = requete(interface, "/lab/vmware/essai%26web%27", cookie=interface.session)
+    assert statut == 200 and "Indisponible" in page and "essai&web'" not in page
+    statut, _, page = requete(interface, "/journal/verification-essai%26web%27-20261214-2000.log", cookie=interface.session)
+    assert statut == 200 and "&lt;b&gt;ok&lt;/b&gt;" in page
+    assert requete(interface, "/journal/..%2F..%2Fcoffre.log", cookie=interface.session)[0] == 400
+
+
+# Création --------------------------------------------------------------------------------------------------
+
+def test_apercu_puis_creation_d_une_vm(interface, virtualbox, lancements):
     from forgewright import assistant
 
-    origine = f"http://127.0.0.1:{interface.port}"
-    envoyer = lambda chemin, corps: requete(interface, chemin, "POST", interface.session, corps=corps, origine=origine)  # noqa: E731
-    statut, entetes, _ = envoyer("/creer", "nom=tp-durand&hyperviseur=vmware&description=TP+de+test&exemple=")
-    assert statut == 303 and entetes["Location"] == "/infra/tp-durand?etape=ressources"
-    assert assistant.existe(interface.params, "tp-durand")
-    assert envoyer("/creer", "nom=tp-durand&hyperviseur=vmware&exemple=")[0] == 400   # nom déjà pris
-    for etape in assistant.ETAPES:
-        statut, _, page = requete(interface, f"/infra/tp-durand?etape={etape}", cookie=interface.session)
-        assert statut == 200, etape
-    statut, entetes, _ = envoyer("/infra/tp-durand/identite",
-                                 "description=TP&domaine=tp-durand.internal&netbios=&site=12&profil=16go&mode=examen")
-    assert statut == 303 and entetes["Location"].endswith("etape=recapitulatif")
-    assert envoyer("/infra/tp-durand/zone/ajouter", "zone=clients&vlan=20")[0] == 303
-    assert envoyer("/infra/tp-durand/zone/ajouter", "zone=autre&vlan=20")[0] == 400       # VLAN déjà pris
-    statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=dc", cookie=interface.session)
-    assert statut == 200 and "SRV-DC01" in page and "Active Directory" in page and "Domaine Active Directory à créer" in page
-    corps = ("ancien=&nom=SRV-DC01&modele=winserver2025-core&zone=serveurs&adressage=fixe&ip=1&roles=ad-foret&roles=dhcp"
-             "&memoire=&processeurs=&domaine_ad=durand.internal&netbios=")
-    assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
-    statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=poste", cookie=interface.session)
-    assert "CLI-W11-01" in page and "Joindre la machine au domaine durand.internal" in page
-    corps = "ancien=&nom=CLI-W11-01&modele=win11&zone=clients&adressage=dhcp&ip=&domaine=1&memoire=4096&processeurs="
-    assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
-    donnees = yaml.safe_load(assistant.chemin(interface.params, "tp-durand").read_text(encoding="utf-8"))
-    assert donnees["site"] == {"id": 12, "domaine": "durand.internal", "netbios": "DURAND"}
-    assert donnees["zones"]["clients"] == {"vlan": 20, "dhcp": {"plage": [100, 200], "serveur": "SRV-DC01"}}
-    assert donnees["machines"][0]["roles"] == ["ad-foret", "dns", "dhcp"]
-    assert donnees["machines"][1] == {"nom": "CLI-W11-01", "modele": "win11", "zone": "clients", "ip": "dhcp",
-                                      "domaine": True, "memoire": 4096}
-    assert not assistant.bilan(interface.params, "tp-durand").erreurs
-    statut, _, page = requete(interface, "/infra/tp-durand?etape=recapitulatif", cookie=interface.session)
-    assert statut == 200 and "Déployer l'infrastructure" in page and "10.12.20.0/24" in page
-    statut, entetes, texte = requete(interface, "/infra/tp-durand/documentation", cookie=interface.session)
-    assert statut == 200 and "CLI-W11-01" in texte and "attachment" in entetes["Content-Disposition"]
-    # Le contrôleur de domaine ne peut pas quitter l'infra tant qu'il sert le DHCP : retirer la zone d'abord ? non,
-    # retirer la machine retire le DHCP qu'elle assurait.
-    assert envoyer("/infra/tp-durand/machine/SRV-DC01/retirer", "")[0] == 303
-    donnees = yaml.safe_load(assistant.chemin(interface.params, "tp-durand").read_text(encoding="utf-8"))
-    assert "dhcp" not in donnees["zones"]["clients"]
-    assert envoyer("/infra/tp-durand/supprimer", "confirmer=autre")[0] == 400
-    assert envoyer("/infra/tp-durand/supprimer", "confirmer=tp-durand")[0] == 303
-    assert not assistant.existe(interface.params, "tp-durand")
+    formulaire = "onglet=vm&hyperviseur=virtualbox&v_modele=debian13&v_nom=&v_zone=nat"
+    statut, _, corps = poster(interface, "/creer/apercu", formulaire)
+    apercu = json.loads(corps)
+    assert statut == 200 and apercu["lignes"]["v"]["nom"] == "SRV-LNX01" and "<b>1</b><span>VM" in apercu["resume"]
+    assert not assistant.existe(interface.params, "srv-lnx01")   # l'aperçu n'écrit rien
+    statut, _, corps = poster(interface, "/creer", formulaire)
+    assert statut == 200 and json.loads(corps)["page"].startswith("/creer?suivi=")
+    arguments, avec_maitre = lancements[0]
+    assert arguments[:2] == ["virtualbox", "deployer"] and arguments[2].endswith("srv-lnx01.yml") and avec_maitre
+    assert assistant.lire(interface.params, "srv-lnx01")["pare-feu"] == {"type": "aucun"}
+    page = requete(interface, json.loads(corps)["page"], cookie=interface.session)[2]
+    assert "Création de srv-lnx01" in page and MAITRE not in page
 
 
-def test_depuis_un_exemple(interface):
+def test_creation_refusee_sans_rien_ecrire(interface, virtualbox, lancements, monkeypatch):
     from forgewright import assistant
 
-    origine = f"http://127.0.0.1:{interface.port}"
-    statut, _, _ = requete(interface, "/creer", "POST", interface.session,
-                           corps="nom=ma-glpi&hyperviseur=virtualbox&exemple=essai-web", origine=origine)
-    assert statut == 303
-    texte = assistant.chemin(interface.params, "ma-glpi").read_text(encoding="utf-8")
-    assert "lab: ma-glpi" in texte and "hyperviseur: virtualbox" in texte and "SRV-RP" in texte
-    assert (assistant.chemin(interface.params, "ma-glpi").parent / "utilisateurs-essai.csv").is_file()
-    assert not assistant.bilan(interface.params, "ma-glpi").erreurs
+    statut, _, corps = poster(interface, "/creer", "onglet=vm&hyperviseur=virtualbox&v_modele=winserver2025-core&v_zone=nat")
+    assert statut == 400 and "préparer d'abord" in json.loads(corps)["erreur"]
+    statut, _, corps = poster(interface, "/creer", "onglet=infra&hyperviseur=virtualbox&pare_feu=1&nom=Mon Lab!&zone=serveurs&ligne=m0")
+    assert statut == 400 and "minuscules" in json.loads(corps)["erreur"]
+    monkeypatch.setattr(interface, "lancer", lambda *a, **k: (_ for _ in ()).throw(ValueError("refus")))
+    assert poster(interface, "/creer", "onglet=vm&hyperviseur=virtualbox&v_modele=debian13")[0] == 400
+    assert not assistant.existe(interface.params, "srv-lnx01") and not lancements
 
 
-def test_deploiement_refuse_sans_hyperviseur_ni_coffre(interface):
-    origine = f"http://127.0.0.1:{interface.port}"
-    requete(interface, "/creer", "POST", interface.session, corps="nom=essai-x&hyperviseur=vmware&exemple=essai-glpi",
-            origine=origine)
-    statut, _, page = requete(interface, "/infra/essai-x/deployer", "POST", interface.session,
-                              corps="maitre=x", origine=origine)
-    assert statut == 400 and "Action impossible" in page and not interface.taches
+def test_infra_en_place_modifiee(interface, virtualbox, lancements):
+    lab_glpi(interface)
+    page = requete(interface, "/creer?infra=test-assistant", cookie=interface.session)[2]
+    assert "Modifier <em>test-assistant" in page and "value='SRV-GLPI'" in page
+    formulaire = ("onglet=infra&infra=test-assistant&nom=test-assistant&hyperviseur=virtualbox&taille=16go&pare_feu=1&zone=serveurs&zone=admin"
+                  "&vlan_serveurs=10&vlan_admin=99&ligne=m0&m0_modele=debian13&m0_nom=SRV-GLPI&m0_ancien=SRV-GLPI&m0_zone=serveurs&m0_ip=10"
+                  "&m0_f=glpi&m0_memoire=2,5&ligne=m1&m1_modele=debian13&m1_nom=SRV-LNX01&m1_ancien=SRV-LNX01&m1_zone=serveurs&m1_ip=11")
+    resume = json.loads(poster(interface, "/creer/apercu", formulaire)[2])["resume"]
+    assert "2560 Mo" in resume and "Appliquer les modifications" in resume
+    assert poster(interface, "/creer", formulaire)[0] == 200
+    assert lancements[0][0][1] == "appliquer" and "--oui" in lancements[0][0]
 
 
-def test_tache_reelle_et_mot_de_passe_par_tube(interface):
-    # Création du coffre par la commande « forgewright coffre creer » lancée en sous-processus : le mot de passe
-    # passe par l'entrée standard (aucune invite interactive possible), puis le coffre s'ouvre avec lui.
-    from forgewright.coffre import Coffre
-
-    origine = f"http://127.0.0.1:{interface.port}"
-    statut, entetes, _ = requete(interface, "/coffre/creer", "POST", interface.session,
-                                 corps="maitre=motdepasse-essai&confirmation=motdepasse-essai", origine=origine)
-    assert statut == 303 and entetes["Location"].startswith("/tache/")
-    tache = next(iter(interface.taches.values()))
-    assert attendre(tache) == "réussie", tache.lignes
-    Coffre(interface.params.coffre).ouvrir("motdepasse-essai")
-    statut, _, page = requete(interface, entetes["Location"], cookie=interface.session)
-    assert statut == 200 and "forgewright coffre creer" in page and "Terminée avec succès" in page
-    statut, _, suite = requete(interface, entetes["Location"] + "/lignes?depuis=0", cookie=interface.session)
-    assert statut == 200 and '"fin": true' in suite
-    # Confirmation différente : refusé sans tâche.
-    statut, _, _ = requete(interface, "/coffre/creer", "POST", interface.session,
-                           corps="maitre=motdepasse-essai&confirmation=autre-chose-xx", origine=origine)
-    assert statut == 400 and len(interface.taches) == 1
-
-
-def test_quitter_refuse_pendant_une_tache(interface):
-    from forgewright.web import Tache
-
-    origine = f"http://127.0.0.1:{interface.port}"
-    tache = Tache("Essai", "essai", ["version"], "/")
+def test_ton_lab_est_pret(interface, virtualbox):
+    lab_glpi(interface)
+    Coffre(interface.params.coffre).definir(MAITRE, "labs/test-assistant/admin", "Lab1234!")
+    tache = Tache("Création de test-assistant", "lab-test-assistant", [], "/", "deployer", "test-assistant", "virtualbox")
     interface.taches[tache.id] = tache
-    statut, _, page = requete(interface, "/quitter", "POST", interface.session, corps="", origine=origine)
-    assert statut == 400 and "Fermeture impossible" in page
+    adresse = f"/fragment/suivi/{tache.id}"
+    tache.afficher("[étape 2/5] Démarrage des machines")
+    assert "Étape 2 sur 5" in requete(interface, adresse, cookie=interface.session)[2]
+    tache.fin = "réussie"
+    page = requete(interface, adresse, cookie=interface.session)[2]
+    assert "Ton lab est prêt" in page and "Lab1234!" in page and "Voir mes VMs" in page
+    tache.fin = "échec (code 1)"
+    tache.afficher("SRV-GLPI signale une erreur <au premier démarrage>")
+    page = requete(interface, adresse, cookie=interface.session)[2]
+    assert "&lt;au premier démarrage&gt;" in page and "Réessayer" in page
 
 
-def test_mots_de_passe_du_lab_a_la_demande(interface, tmp_path):
-    from forgewright import virtualbox_lab as vl
-    from forgewright.coffre import Coffre
-    from forgewright.topologie import EXEMPLES
+# Mes VMs -----------------------------------------------------------------------------------------------------
 
-    params = interface.params
-    coffre = Coffre(params.coffre)
-    coffre.creer("motdepasse-essai")
-    coffre.definir("motdepasse-essai", "labs/essai-glpi/admin", "Secret-Du-Lab-42")
-    vl.ecrire_etat(params, {"lab": "essai-glpi", "hyperviseur": "virtualbox",
-                            "fichier": str(EXEMPLES / "essai-glpi.yml"), "machines": {}})
-    origine = f"http://127.0.0.1:{interface.port}"
-    statut, _, page = requete(interface, "/lab/virtualbox/essai-glpi", cookie=interface.session)
-    assert statut == 200 and "Secret-Du-Lab-42" not in page and "Afficher les mots de passe" in page
-    statut, _, page = requete(interface, "/lab/virtualbox/essai-glpi/secrets", "POST", interface.session,
-                              corps="maitre=faux-mot-de-passe", origine=origine)
-    assert statut == 400 and "Secret-Du-Lab-42" not in page
-    statut, entetes, page = requete(interface, "/lab/virtualbox/essai-glpi/secrets", "POST", interface.session,
-                                    corps="maitre=motdepasse-essai", origine=origine)
+def test_action_sur_une_vm_sans_changer_de_page(interface, virtualbox, lancements):
+    lab_glpi(interface)
+    base = "/lab/virtualbox/test-assistant"
+    statut, _, corps = poster(interface, f"{base}/vm/SRV-GLPI/arreter")
+    tache = interface.taches[json.loads(corps)["tache"]]
+    assert statut == 200 and lancements == [(["machine", "arreter", "test-assistant", "SRV-GLPI"], False)]
+    assert "Arrêt en cours" in requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    # Une infra et ses VM ne changent pas en même temps.
+    assert poster(interface, f"{base}/vm/SRV-GLPI/demarrer")[0] == 400
+    assert poster(interface, f"{base}/arreter")[0] == 400
+    tache.afficher("VBoxManage controlvm : <erreur>")
+    tache.fin = "échec (code 1)"
+    page = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert "pas réussi" in page and "VBoxManage controlvm : &lt;erreur&gt;" in page
+    assert poster(interface, f"/tache/{tache.id}/vu")[0] == 200
+    assert "pas réussi" not in requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert poster(interface, f"{base}/vm/SRV-GLPI/formater")[0] == 400
+    # Suppression : seulement confirmée.
+    assert poster(interface, f"{base}/vm/SRV-GLPI/supprimer")[0] == 400
+    assert poster(interface, f"{base}/detruire", "confirmer=autre")[0] == 400
+    assert poster(interface, f"{base}/detruire", "confirmer=test-assistant")[0] == 200
+    assert lancements[-1] == (["virtualbox", "detruire", "test-assistant", "--oui"], True)
+
+
+def test_infra_pas_terminee_se_reprend(interface, virtualbox, lancements):
+    lab_glpi(interface, complet=False)
+    page = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert "création pas terminée" in page and "Reprendre la création" in page
+    assert poster(interface, "/infra/test-assistant/reprendre")[0] == 200
+    assert lancements[0][0][:2] == ["virtualbox", "deployer"]
+
+
+def test_adoption_groupee_et_retour(interface, virtualbox, lancements):
+    from forgewright import adoption
+
+    page = requete(interface, "/fragment/autres", cookie=interface.session)[2]
+    assert "TP Routage" in page and "Kali" in page
+    assert poster(interface, "/adopter/virtualbox", "ref=C:\\pirate.vmx")[0] == 400   # seulement une VM de l'hyperviseur
+    assert poster(interface, "/adopter/virtualbox", "ref=uuid-1&ref=uuid-2")[0] == 200
+    assert "TP Routage" not in requete(interface, "/fragment/autres", cookie=interface.session)[2]
+    page = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert "TP Routage" in page and "1 sur 2 en marche" in page
+    assert poster(interface, "/lab/virtualbox/@virtualbox/vm/uuid-2/demarrer")[0] == 200
+    assert lancements == [(["machine", "demarrer", "@virtualbox", "uuid-2"], False)]
+    assert poster(interface, "/lab/virtualbox/@virtualbox/vm/uuid-3/demarrer")[0] == 400   # pas adoptée
+    assert poster(interface, "/lab/virtualbox/@virtualbox/vm/uuid-1/relacher")[0] == 200
+    assert [v["ref"] for v in adoption.adoptees(interface.params)] == ["uuid-2"]
+
+
+def test_mots_de_passe_du_lab_a_la_demande(interface, virtualbox):
+    lab_glpi(interface)
+    Coffre(interface.params.coffre).definir(MAITRE, "labs/test-assistant/admin", "Secret-Du-Lab-42")
+    page = requete(interface, "/lab/virtualbox/test-assistant", cookie=interface.session)[2]
+    assert "Secret-Du-Lab-42" not in page and "Afficher les mots de passe" in page
+    statut, entetes, page = poster(interface, "/lab/virtualbox/test-assistant/secrets", script=False)
     assert statut == 200 and "Secret-Du-Lab-42" in page and entetes["Cache-Control"] == "no-store"
 
 
-def test_assistant_sans_controleur_et_organisation_toute_prete(interface):
-    """Un débutant : GLPI seul, sans domaine demandé ; zones créées par l'organisation « petite entreprise »."""
-    import yaml
-    from forgewright import assistant
+# Tâches et version ----------------------------------------------------------------------------------------------
 
-    origine = f"http://127.0.0.1:{interface.port}"
-    envoyer = lambda chemin, corps: requete(interface, chemin, "POST", interface.session, corps=corps, origine=origine)  # noqa: E731
-    envoyer("/creer", "nom=test-assistant&hyperviseur=virtualbox&exemple=")
-    statut, _, page = requete(interface, "/infra/test-assistant?etape=machines&profil=glpi", cookie=interface.session)
-    assert "ajoutez d'abord un contrôleur de domaine" in page and "name='domaine'" not in page and "DHCP (postes)" not in page
-    corps = "ancien=&nom=SRV-GLPI&modele=debian13&zone=serveurs&adressage=fixe&ip=10&services=glpi&memoire=&processeurs="
-    assert envoyer("/infra/test-assistant/machine/enregistrer", corps)[0] == 303
-    statut, _, page = requete(interface, "/infra/test-assistant?etape=recapitulatif", cookie=interface.session)
-    assert "Vérifications avant déploiement" in page and "Tapez le mot de passe maître" in page
-    assert envoyer("/infra/test-assistant/zones/classique", "")[0] == 303
-    zones = yaml.safe_load(assistant.chemin(interface.params, "test-assistant").read_text(encoding="utf-8"))["zones"]
-    assert set(zones) == {"serveurs", "clients", "dmz", "admin"} and zones["dmz"] == {"vlan": 30}
+def test_vraie_commande_mot_de_passe_par_tube_et_erreur_lisible(interface):
+    """Commandes réelles en sous-processus : le mot de passe passe par l'entrée standard, l'échec se lit en clair."""
+    tache = interface.lancer("Coffre", "essai", ["coffre", "liste"], "/", avec_maitre=True)
+    assert attendre(tache) == "réussie", tache.lignes
+    assert MAITRE not in " ".join(tache.lignes) + tache.commande
+    tache = interface.lancer("Arrêt", "essai", ["machine", "arreter", "inconnu", "SRV-X"], "/")
+    assert attendre(tache).startswith("échec") and "absente du lab inconnu" in tache.erreur()
+    corps = json.loads(requete(interface, "/activite", cookie=interface.session)[2])
+    assert corps == {"taches": [], "en_cours": 0, "finies": 2}
+
+
+def test_quitter_refuse_pendant_une_tache(interface):
+    interface.taches["x"] = Tache("Essai", "essai", ["version"], "/")
+    statut, _, page = poster(interface, "/quitter", script=False)
+    assert statut == 409 and "Fermeture impossible" in page
+
+
+def test_nouvelle_version_signalee_et_ancienne_instance_fermee(interface, monkeypatch):
+    from forgewright import fenetre
+
+    assert fenetre.version_installee() == interface_version() and not interface.nouvelle_version()
+    monkeypatch.setattr(fenetre, "version_installee", lambda: "9.9.9")
+    page = requete(interface, "/", cookie=interface.session)[2]
+    assert "Nouvelle version installée (9.9.9)" in page and "Relancer" in page
+    fenetre.noter(interface.params.racine, interface.port, interface.jeton)
+    adresse, version = fenetre.deja_lancee(interface.params.racine)
+    assert version == interface_version()
+    interface.taches["x"] = Tache("Essai", "essai", ["version"], "/")
+    assert fenetre.fermer(adresse, attente=1) is False   # une tâche tourne : elle n'est pas coupée
+    interface.taches.clear()
+    ferme = []
+    monkeypatch.setattr(interface.serveur, "shutdown", lambda: ferme.append(True))
+    fenetre.fermer(adresse, attente=0.5)
+    assert ferme
+
+
+def interface_version():
+    from forgewright import __version__
+    return __version__

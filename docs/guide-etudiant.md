@@ -50,7 +50,7 @@ donne trois commandes à copier dans un PowerShell normal (pas en administrateur
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.4.0/forgewright-2.4.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.5.0/forgewright-2.5.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -212,7 +212,7 @@ machines:
 | `services` (Debian) | `glpi`, `mariadb`, `nextcloud`, `reverse-proxy`, `proxmox` |
 | `ip` | numéro de l'hôte dans la zone, ou `dhcp` |
 | `domaine` | `true` pour joindre la machine au domaine (Windows ou Debian) |
-| `zone` | une zone du fichier ; `nat` est réservée à un hôte Proxmox, joignable depuis le PC |
+| `zone` | une zone du fichier ; `nat` pour un hôte Proxmox ; `nat` ou `pont` pour toutes les machines d'un lab sans pare-feu |
 
 **Bonnes pratiques reprises par ForgeWright :** un domaine en `.internal` (réservé à cet usage) plutôt qu'en `.local`
 (réservé à mDNS) ; refus par défaut sur le pare-feu, seuls les flux nécessaires sont ouverts ; base de données jamais
@@ -241,22 +241,26 @@ Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, 
 sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `forgewright lab bibliotheque` plus
 tard), car Workstation la réécrit en quittant.
 
-**Interface :** double-clic sur l'icône ForgeWright (ou `forgewright web`) : l'interface s'ouvre dans sa propre
-fenêtre, joignable depuis ce PC seulement. Un panneau **Activité**, en haut de chaque page, montre l'avancement des
-téléchargements, constructions et déploiements.
+**Interface :** double-clic sur l'icône ForgeWright (ou `forgewright web`). Elle s'ouvre dans sa propre fenêtre, joignable
+depuis ce PC seulement. Le mot de passe maître est demandé une fois à l'ouverture, puis gardé en mémoire jusqu'à la
+fermeture (ou « Verrouiller »). Quand une tâche tourne, une pastille en bas à droite montre son avancement.
 
 | Page | Contenu |
 |---|---|
-| Accueil | premiers pas (hyperviseur, coffre, modèles, première infra), ressources du PC, réglage des fenêtres des VM |
-| Créer une infra | nom, hyperviseur, point de départ (vide ou exemple), puis l'assistant en cinq étapes |
-| Assistant | 1 hyperviseur ; 2 ressources du PC ; 3 réseau (organisation toute prête ou zones à la main) ; 4 machines pré-remplies selon leur rôle (le domaine AD se choisit sur le contrôleur de domaine) ; 5 récapitulatif : vérifications, déploiement ou modifications, options |
-| Mes infras | chaque lab : état des VM, démarrer, arrêter, écran, vérifier, modifier, documentation, détruire |
-| Modèles de VM | modèles VMware et VirtualBox, construction, enregistrement d'un ISO Windows |
+| Accueil | premiers pas, ressources du PC, « Comment ça marche », grande flèche vers la création |
+| Créer mon lab | à gauche, l'environnement (hyperviseur, mémoire, disque, pare-feu, coffre) ; à droite, l'onglet « Une VM » ou « Une infra », le résumé et le bouton Créer |
+| Mes VMs (bas de la même page) | VM rangées par infra : démarrer, arrêter, écran, instantané, supprimer ; « Autres VM de l'hyperviseur » pour gérer celles créées sans ForgeWright |
+| Modèles | préparer un modèle, ajouter un ISO Windows |
+| Guide | explication de chaque champ ; les « ? » y mènent |
 
-L'assistant écrit le fichier de l'infrastructure dans `C:\ForgeWright\infras` : on peut le relire, le modifier à
-la main ou le déployer en ligne de commande. Chaque action affiche la commande équivalente. Le mot de passe maître
-est vérifié puis transmis à la commande par un tube, jamais écrit. Une infra déployée se modifie depuis l'assistant
-(étape Machines puis Récapitulatif) : instantané avant, retour arrière automatique si un contrôle échoue.
+Un champ vide prend la valeur écrite en gris. L'interface écrit le fichier de l'infrastructure dans
+`C:\ForgeWright\infras` : on peut le relire, le modifier à la main ou le déployer en ligne de commande. « Modifier », dans
+Mes VMs, rouvre une infra en place : instantané avant, retour arrière automatique si un contrôle échoue.
+
+**VM seule, sans pare-feu :** l'onglet « Une VM » écrit un fichier avec `pare-feu: { type: aucun }`. La machine est en `zone:
+nat` (Internet à travers le PC) ou `zone: pont` (bridge, même réseau que le PC), toujours avec `ip: dhcp`. Active Directory, DHCP,
+MariaDB à part et reverse proxy demandent des adresses fixes, donc le pare-feu. Sous VirtualBox, les VM en NAT ne se voient
+pas entre elles, et le site d'un GLPI ou d'un Nextcloud s'ouvre sur `http://127.0.0.1:<port>`.
 
 **Machine libre :** ForgeWright crée une machine vide dans la zone choisie, avec l'ISO de votre choix ; vous installez
 le système dans sa fenêtre, avec l'adresse indiquée sur sa fiche. Sur une Debian, vous pouvez aussi demander des

@@ -1,21 +1,19 @@
 """Interface locale de ForgeWright : serveur, sécurité, tâches et actions. Les pages sont dans vues.py.
 
-Parcours proposé à l'étudiant : choisir l'hyperviseur, vérifier les ressources du PC, nommer l'infrastructure
-et son domaine, dessiner les zones du pare-feu, ajouter les machines (valeurs pré-remplies), déployer, puis
-gérer l'infrastructure (état des VM, démarrage, arrêt, modifications, suppression).
-
-Les actions longues lancent la commande ForgeWright correspondante dans un processus séparé, affichée sur la
-page (« commande équivalente ») ; leur avancement s'affiche en permanence dans le panneau d'activité.
+Parcours : accueil, puis une seule page « Créer mon lab » (création en haut, « Mes VMs » en bas). Les actions
+longues lancent la commande ForgeWright correspondante dans un processus séparé ; app.js suit leur avancement
+et recharge les morceaux de page concernés, sans changer de page.
 
 Sécurité :
 - écoute sur 127.0.0.1 seulement : rien n'est joignable depuis le réseau ;
 - jeton aléatoire dans l'adresse ouverte au lancement, échangé contre un cookie HttpOnly, SameSite=Strict ;
 - en-tête Host contrôlé (protection contre le DNS rebinding), Origin contrôlé sur chaque envoi de formulaire ;
 - politique de sécurité du contenu stricte : styles, scripts et polices servis par l'interface elle-même ;
-- mot de passe maître tapé dans la page, vérifié, puis transmis à la commande par un tube (entrée standard) :
-  jamais en argument, en variable d'environnement, dans un fichier ou un journal ;
-- les mots de passe d'un lab ne s'affichent qu'à la demande, après le mot de passe maître, sur une page non
-  mise en cache.
+- mot de passe maître demandé une fois à l'ouverture, vérifié, puis gardé en mémoire de ce seul processus jusqu'à
+  sa fermeture (ou « Verrouiller ») ; transmis aux commandes par un tube (entrée standard) : jamais en argument,
+  en variable d'environnement, dans un fichier ou un journal ;
+- aucune page ni action (sauf les fichiers de style) n'est servie tant que ForgeWright est verrouillé ;
+- les mots de passe d'un lab ne s'affichent qu'à la demande, sur une page non mise en cache.
 """
 
 from __future__ import annotations
@@ -35,7 +33,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from forgewright import assistant, catalogue, reglages
+from forgewright import __version__, adoption, assistant, catalogue, creation, fenetre, reglages
 from forgewright.config import Parametres
 
 COOKIE = "forgewright_session"
@@ -65,9 +63,12 @@ def _python() -> str:
 class Tache:
     """Commande ForgeWright lancée depuis la page, suivie ligne par ligne, avec son avancement."""
 
-    def __init__(self, titre: str, cible: str, arguments: list[str], retour: str):
+    def __init__(self, titre: str, cible: str, arguments: list[str], retour: str, action: str = "", lab: str = "",
+                 hyperviseur: str = ""):
         self.id = secrets.token_hex(6)
         self.titre, self.cible, self.arguments, self.retour = titre, cible, arguments, retour
+        self.action, self.lab, self.hyperviseur = action, lab, hyperviseur
+        self.vue = False   # erreur refermée par l'utilisateur
         self.lignes: list[str] = []
         self.fin: str = ""   # vide tant qu'elle tourne, sinon « réussie » ou le message d'échec
         self.debut = datetime.now()
@@ -102,6 +103,14 @@ class Tache:
             return int((self.etape - 1) / self.etapes * 100) + 2
         return None
 
+    def erreur(self) -> str:
+        """Dernière ligne utile de la commande : la raison de l'échec, en clair."""
+        for ligne in reversed(self.lignes):
+            texte = re.sub(r"^\d\d:\d\d:\d\d ", "", ligne).strip(" │╭╰─╮╯\t")
+            if texte and not texte.startswith(("Terminée en", "Aborted")):
+                return re.sub(r"^(ÉCHEC|Échec) : ", "", texte)[:600]
+        return self.fin or "raison inconnue"
+
     def resume(self) -> dict:
         return {"id": self.id, "titre": self.titre, "fin": self.fin, "libelle": self.libelle,
                 "etape": self.etape, "etapes": self.etapes, "avancement": self.avancement(),
@@ -116,6 +125,7 @@ class Interface:
         self.taches: dict[str, Tache] = {}
         self.verrous: dict[str, threading.Lock] = {}
         self.derniere_visite = time.monotonic()
+        self._maitre: str | None = None   # mot de passe maître, en mémoire seulement
         interface = self
 
         class Gestionnaire(_Gestionnaire):
@@ -137,6 +147,39 @@ class Interface:
                     self.serveur.shutdown()
                     return
         threading.Thread(target=boucle, daemon=True).start()
+
+    # Déverrouillage ----------------------------------------------------------------------------
+    @property
+    def deverrouille(self) -> bool:
+        return self._maitre is not None
+
+    def coffre_existe(self) -> bool:
+        from forgewright.coffre import Coffre
+        return Coffre(self.params.coffre).existe()
+
+    def deverrouiller(self, maitre: str) -> None:
+        from forgewright.coffre import Coffre
+        Coffre(self.params.coffre).ouvrir(maitre)   # mot de passe faux : ErreurCoffre
+        self._maitre = maitre
+
+    def creer_coffre(self, maitre: str, confirmation: str) -> None:
+        from forgewright.coffre import Coffre
+        from forgewright.journal import obtenir_journal
+        if maitre != confirmation:
+            raise ValueError("les deux mots de passe sont différents")
+        Coffre(self.params.coffre).creer(maitre)
+        obtenir_journal(self.params).info("Interface web : coffre créé")
+        self._maitre = maitre
+
+    def verrouiller(self) -> None:
+        self._maitre = None
+
+    # Version -----------------------------------------------------------------------------------
+    def nouvelle_version(self) -> str:
+        """Version installée sur le disque si elle n'est plus celle de cette instance (mise à jour faite pendant
+        qu'elle tournait), sinon une chaîne vide."""
+        installee = fenetre.version_installee()
+        return installee if installee and installee != __version__ else ""
 
     # Données -----------------------------------------------------------------------------------
     def labs(self) -> list[dict]:
@@ -173,25 +216,40 @@ class Interface:
     def en_cours(self) -> list[Tache]:
         return [t for t in self.taches.values() if not t.fin]
 
+    def derniere(self, cible: str) -> Tache | None:
+        """Dernière tâche lancée sur cette cible (VM, infra, modèle), finie ou non."""
+        return next((t for t in reversed(list(self.taches.values())) if t.cible == cible), None)
+
+    def secrets(self, hyperviseur: str, nom: str) -> dict:
+        """Mots de passe des machines d'un lab, lus dans le coffre déverrouillé."""
+        from forgewright import fiche as fiches_vm
+        from forgewright.coffre import Coffre
+
+        lab = self.lab(hyperviseur, nom)
+        _, plan = self.plan(lab["fichier"], hyperviseur)
+        presentes = Coffre(self.params.coffre).ouvrir(self._maitre or "")
+        return {a.cle: presentes[a.cle] for f in fiches_vm.fiches(plan) for a in f.acces if a.cle and a.cle in presentes}
+
     # Tâches ------------------------------------------------------------------------------------
-    def verifier_maitre(self, maitre: str) -> None:
-        from forgewright.coffre import Coffre, ErreurCoffre
+    def occupe(self, cible: str) -> bool:
+        """Une infra et ses VM ne changent pas en même temps : l'une attend l'autre."""
+        for t in self.en_cours():
+            if t.cible == cible or (t.lab and cible.startswith(f"vm-{t.lab}-") and t.cible == f"lab-{t.lab}"):
+                return True
+            if t.lab and cible == f"lab-{t.lab}":
+                return True
+        return False
 
-        coffre = Coffre(self.params.coffre)
-        if not coffre.existe():
-            raise ErreurCoffre("le coffre n'existe pas encore : créez-le depuis l'accueil")
-        coffre.ouvrir(maitre)
-
-    def lancer(self, titre: str, cible: str, arguments: list[str], retour: str, maitre: str | None = None,
-               verifier: bool = True) -> Tache:
-        """Lance « forgewright <arguments> » ; le mot de passe maître (vérifié d'abord) passe par un tube."""
+    def lancer(self, titre: str, cible: str, arguments: list[str], retour: str, avec_maitre: bool = False,
+               action: str = "", lab: str = "", hyperviseur: str = "", apres=None) -> Tache:
+        """apres() : appelée si la commande réussit, juste avant d'annoncer la fin. Lance « forgewright <arguments> » ; le mot de passe maître, si la commande en a besoin, passe par un tube."""
+        if self.occupe(cible):
+            raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
         verrou = self.verrous.setdefault(cible, threading.Lock())
         if not verrou.acquire(blocking=False):
-            raise ValueError(f"une tâche tourne déjà sur {cible}")
+            raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
         try:
-            if maitre is not None and verifier:
-                self.verifier_maitre(maitre)
-            tache = Tache(titre, cible, arguments, retour)
+            tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur)
             from forgewright.cli import ENTREE_MAITRE
             environnement = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", NO_COLOR="1",
                                  COLUMNS="160", FORGEWRIGHT_RACINE=str(self.params.racine))
@@ -206,7 +264,7 @@ class Interface:
             verrou.release()
             raise
         try:
-            tache.processus.stdin.write((maitre or "") + "\n")
+            tache.processus.stdin.write(((self._maitre or "") if avec_maitre else "") + "\n")
             tache.processus.stdin.close()
         except OSError:
             pass   # commande déjà terminée (erreur immédiate) : sa sortie le dira
@@ -225,13 +283,15 @@ class Interface:
                         sortie.write(f"{datetime.now():%H:%M:%S} {ligne}\n")
                         sortie.flush()
                     code = tache.processus.wait()
-                    tache.fin = "réussie" if code == 0 else f"échec (code {code}) : voir les dernières lignes"
+                    fin = "réussie" if code == 0 else f"échec (code {code})"
+                    if code == 0 and apres:
+                        apres()
                 except Exception as exc:  # noqa: BLE001 - toute erreur est montrée dans la page
-                    tache.fin = f"échec : {exc}"
-                finally:
-                    duree = (datetime.now() - tache.debut).total_seconds() / 60
-                    sortie.write(f"{datetime.now():%H:%M:%S} Terminée en {duree:.0f} min : {tache.fin}\n")
-                    verrou.release()
+                    fin = f"échec : {exc}"
+                duree = (datetime.now() - tache.debut).total_seconds() / 60
+                sortie.write(f"{datetime.now():%H:%M:%S} Terminée en {duree:.0f} min : {fin}\n")
+            verrou.release()   # avant d'annoncer la fin : l'action suivante peut partir aussitôt
+            tache.fin = fin
 
         threading.Thread(target=suivre, daemon=True).start()
         return tache
@@ -302,7 +362,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         requete = urllib.parse.parse_qs(url.query)
         if url.path == "/sante":   # « l'interface tourne-t-elle ? » (second lancement du raccourci)
-            return self._envoyer(200, b"forgewright", type_contenu="text/plain; charset=utf-8")
+            return self._envoyer(200, f"forgewright {__version__}", type_contenu="text/plain; charset=utf-8")
         jeton = requete.get("jeton", [""])[0]
         if url.path == "/" and jeton:
             if not secrets.compare_digest(jeton, self.app.jeton):
@@ -315,47 +375,57 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         q = lambda cle: requete.get(cle, [""])[0]  # noqa: E731
         vues = self._vues()
         try:
+            if m and m[0] == "static":
+                return self._statique(m[1:])
+            if not self.app.deverrouille:
+                if m and m[0] in ("fragment", "activite", "tache"):   # appelés par app.js : la page se recharge
+                    return self._json(423, {"erreur": "ForgeWright est verrouillé"})
+                return self._envoyer(200, vues.deverrouiller(self._local(self.path)))
             if not m:
                 return self._envoyer(200, vues.accueil())
-            if m[0] == "static":
-                return self._statique(m[1:])
             if m == ["activite"]:
-                corps = json.dumps({"taches": [t.resume() for t in list(self.app.taches.values())[-6:]][::-1],
-                                    "en_cours": len(self.app.en_cours())}, ensure_ascii=False)
-                return self._envoyer(200, corps, type_contenu="application/json; charset=utf-8")
+                taches = list(self.app.taches.values())
+                return self._json(200, {"taches": [t.resume() for t in taches if not t.fin][::-1],
+                                        "en_cours": len(self.app.en_cours()), "finies": sum(1 for t in taches if t.fin)})
             if m == ["creer"]:
-                return self._envoyer(200, vues.creer(q("exemple")))
-            if m == ["exemples"]:
-                return self._envoyer(200, vues.exemples())
-            if m[0] == "exemple" and len(m) == 2:
-                return self._envoyer(200, vues.exemple(m[1]))
+                return self._envoyer(200, vues.creer(q("exemple"), q("infra"), q("suivi"), q("onglet")))
+            if m == ["guide"]:
+                return self._envoyer(200, vues.guide())
+            if m == ["fragment", "mes-vms"]:
+                return self._envoyer(200, vues.mes_vms())
+            if m == ["fragment", "autres"]:
+                return self._envoyer(200, vues.autres())
+            if len(m) == 3 and m[:2] == ["fragment", "suivi"] and m[2] in self.app.taches:
+                return self._envoyer(200, vues.suivi(self.app.taches[m[2]]))
+            if m in (["gestion"], ["taches"]):   # anciennes adresses
+                return self._rediriger("/creer#mes-vms")
             if m[0] == "infra" and len(m) == 2:
-                return self._envoyer(200, vues.assistant(m[1], q("etape"), q("profil"), q("machine")))
+                return self._rediriger(f"/creer?infra={_q(m[1])}")
             if m[0] == "infra" and len(m) == 3 and m[2] == "documentation":
                 return self._documentation(m[1])
-            if m == ["gestion"]:
-                return self._envoyer(200, vues.gestion())
             if m[0] == "lab" and len(m) == 3:
                 return self._envoyer(200, vues.lab(m[1], m[2]))
             if m == ["modeles"]:
                 return self._envoyer(200, vues.modeles())
-            if m[0] == "modele" and len(m) == 3:
-                return self._envoyer(200, vues.modele(m[1], m[2]))
-            if m == ["taches"]:
-                return self._envoyer(200, vues.taches())
             if m[0] == "tache" and len(m) >= 2 and m[1] in self.app.taches:
                 tache = self.app.taches[m[1]]
                 if len(m) == 3 and m[2] == "lignes":
                     depuis = int(q("depuis") or 0)
-                    corps = json.dumps({"lignes": tache.lignes[depuis:], "fin": bool(tache.fin),
-                                        "resume": tache.resume()}, ensure_ascii=False)
-                    return self._envoyer(200, corps, type_contenu="application/json; charset=utf-8")
+                    return self._json(200, {"lignes": tache.lignes[depuis:], "fin": bool(tache.fin), "resume": tache.resume()})
                 return self._envoyer(200, vues.tache(tache))
             if m[0] == "journal" and len(m) == 2:
                 return self._envoyer(200, vues.journal(m[1]))
         except (ValueError, KeyError) as exc:
             return self._erreur(400, "Erreur", str(exc))
         self._erreur(404, "Page introuvable", "Cette page n'existe pas.")
+
+    def _json(self, code: int, donnees: dict) -> None:
+        self._envoyer(code, json.dumps(donnees, ensure_ascii=False), type_contenu="application/json; charset=utf-8")
+
+    @staticmethod
+    def _local(chemin: str) -> str:
+        """Adresse de retour : une page de cette interface, jamais un autre site."""
+        return chemin if re.fullmatch(r"/(?![/\\])[^\r\n]*", chemin) else "/"
 
     def _statique(self, morceaux: list[str]) -> None:
         chemin = RESSOURCES.joinpath(*morceaux) if morceaux else RESSOURCES
@@ -382,9 +452,9 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         try:
             annoncee = max(0, int(self.headers.get("Content-Length", "0") or 0))
         except ValueError:  # longueur illisible : rien n'est lu, la connexion ne sera pas réutilisée
-            annoncee = 16385
-        corps = self.rfile.read(min(annoncee, 16384)) if annoncee <= 16384 else b""
-        if annoncee > 16384:
+            annoncee = 65537
+        corps = self.rfile.read(min(annoncee, 65536)) if annoncee <= 65536 else b""
+        if annoncee > 65536:
             self.close_connection = True
         if not self._hote_valide() or not self._session_valide():
             return self._refuser()
@@ -399,204 +469,224 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         m = [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(self.path).path.strip("/").split("/") if x]
         champs = urllib.parse.parse_qs(corps.decode("utf-8", errors="replace"), keep_blank_values=True)
         champ = lambda nom: champs.get(nom, [""])[0].strip()  # noqa: E731
-        retour = "/"
+        # app.js demande une réponse JSON et reste sur la page ; un envoi classique revient à la page d'origine.
+        self._script = self.headers.get("X-ForgeWright", "") == "1"
         try:
             if m == ["quitter"]:
                 return self._quitter()
+            if m == ["deverrouiller"] or m == ["coffre", "creer"]:
+                return self._ouvrir(m, champs, champ)
+            if not self.app.deverrouille:
+                return self._json(423, {"erreur": "ForgeWright est verrouillé"}) if self._script else self._rediriger("/")
+            if m == ["verrouiller"]:
+                self.app.verrouiller()
+                return self._rediriger("/")
+            if m == ["relancer"]:
+                return self._quitter(relance=True)
             if m == ["reglages"]:
                 reglages.ecrire(self.app.params, vm_visibles=champ("vm_visibles") == "1")
-                return self._rediriger(champ("retour") or "/")
+                return self._rediriger(self._local(champ("retour") or "/"))
+            if m == ["creer", "apercu"]:
+                return self._apercu(champs)
             if m == ["creer"]:
-                retour = "/creer"
-                return self._rediriger(self._creer(champ))
-            if m and m[0] == "infra" and len(m) >= 3:
-                retour = f"/infra/{_q(m[1])}"
-                resultat = self._assistant(m[1], m[2:], champs, champ)
-                if isinstance(resultat, Tache):
-                    return self._rediriger(f"/tache/{resultat.id}")
-                return self._rediriger(resultat)
-            if m == ["coffre", "creer"]:
-                if champ("maitre") != champ("confirmation"):
-                    raise ValueError("les deux mots de passe sont différents")
-                if len(champ("maitre")) < 12:
-                    raise ValueError("12 caractères minimum pour le mot de passe maître")
-                tache = self.app.lancer("Création du coffre", "coffre", ["coffre", "creer"], "/",
-                                        champ("maitre"), verifier=False)
-            elif m == ["depot", "enregistrer"]:
-                retour = "/modeles"
-                chemin = champ("chemin").strip('"')
-                if not chemin.lower().endswith(".iso") or not Path(chemin).is_file():
-                    raise ValueError(f"fichier ISO introuvable : {chemin}")
-                tache = self.app.lancer(f"Enregistrement de {Path(chemin).name}", "depot",
-                                        ["depot", "enregistrer", chemin], "/modeles")
-            elif len(m) == 4 and m[0] == "modele" and m[3] == "construire":
-                hyperviseur, nom = m[1], m[2]
-                retour = f"/modele/{hyperviseur}/{nom}"
-                if hyperviseur not in catalogue.LOCAUX or not any(x["nom"] == nom for x in catalogue.modeles(self.app.params)):
-                    raise ValueError("modèle ou hyperviseur inconnu")
-                arguments = ["modele", "construire", nom] if hyperviseur == "vmware" else ["virtualbox", "modele", nom]
-                tache = self.app.lancer(f"Construction du modèle {nom} ({LIBELLES[hyperviseur]})",
-                                        f"modele-{hyperviseur}-{nom}", arguments, "/modeles", champ("maitre"))
-            elif len(m) >= 4 and m[0] == "lab":
-                retour = f"/lab/{m[1]}/{_q(m[2])}"
-                if m[3] == "secrets":
-                    return self._envoyer(200, self._vues().lab(m[1], m[2], self._secrets(m[1], m[2], champ("maitre"))))
-                if m[3] == "vm" and len(m) == 6:
-                    tache = self._action_vm(m[1], m[2], m[4], m[5])
-                else:
-                    tache = self._action_lab(m[1], m[2], m[3], champ("maitre"), champ("confirmer"))
-            elif len(m) == 3 and m[0] == "tache" and m[2] == "interrompre" and m[1] in self.app.taches:
-                self.app.interrompre(self.app.taches[m[1]])
-                return self._rediriger(f"/tache/{m[1]}")
-            else:
-                return self._erreur(404, "Page introuvable", "Action inconnue.")
-        except Exception as exc:  # noqa: BLE001 - mot de passe faux, tâche déjà en cours, fichier absent
-            return self._erreur(400, "Action impossible", str(exc) or exc.__class__.__name__, retour)
+                return self._creer(champs, champ)
+            if len(m) == 4 and m[0] == "lab" and m[3] == "secrets":
+                return self._envoyer(200, self._vues().lab(m[1], m[2], self._secrets(m[1], m[2])))
+            resultat = self._action(m, champs, champ)
+        except Exception as exc:  # noqa: BLE001 - action refusée : la raison est montrée là où l'on a cliqué
+            message = str(exc) or exc.__class__.__name__
+            if self._script:
+                return self._json(400, {"erreur": message})
+            return self._erreur(400, "Action impossible", message, "/creer")
         finally:
-            champs.clear()   # le mot de passe ne reste que dans la tâche lancée
-        self._rediriger(f"/tache/{tache.id}")
+            champs.clear()
+        if resultat is None:
+            return self._json(404, {"erreur": "action inconnue"}) if self._script else \
+                self._erreur(404, "Page introuvable", "Action inconnue.")
+        if self._script:
+            return self._json(200, {"tache": resultat.id} if isinstance(resultat, Tache) else {"ok": True})
+        self._rediriger(resultat.retour if isinstance(resultat, Tache) else resultat)
 
-    # Assistant -----------------------------------------------------------------------------------
-    def _creer(self, champ) -> str:
+    def _action(self, m: list[str], champs: dict, champ) -> Tache | str | None:
+        """Tâche lancée, ou page à afficher quand l'action est immédiate ; None si elle n'existe pas."""
+        app, params = self.app, self.app.params
+        if m == ["depot", "enregistrer"]:
+            chemin = champ("chemin").strip('"')
+            if not chemin.lower().endswith(".iso") or not Path(chemin).is_file():
+                raise ValueError(f"fichier ISO introuvable : {chemin}")
+            return app.lancer(f"Ajout de {Path(chemin).name}", "depot", ["depot", "enregistrer", chemin], "/modeles")
+        if len(m) == 4 and m[0] == "modele" and m[3] == "construire":
+            hyperviseur, nom = m[1], m[2]
+            if hyperviseur not in catalogue.LOCAUX or not any(x["nom"] == nom for x in catalogue.modeles(params)):
+                raise ValueError("modèle ou hyperviseur inconnu")
+            arguments = ["modele", "construire", nom] if hyperviseur == "vmware" else ["virtualbox", "modele", nom]
+            return app.lancer(f"Préparation du modèle {creation.NOMS_MODELES[nom]}", f"modele-{hyperviseur}-{nom}", arguments,
+                              "/modeles", avec_maitre=True, action="modele", hyperviseur=hyperviseur)
+        if len(m) == 3 and m[0] == "infra" and m[2] == "reprendre":
+            return self._deployer(m[1])
+        if len(m) == 3 and m[0] == "infra" and m[2] == "supprimer":
+            if app.deploiement(m[1]):
+                raise ValueError("cette infra a des VM : supprime-la depuis Mes VMs")
+            if champ("confirmer") != m[1]:
+                raise ValueError("confirmation incorrecte : tape exactement le nom de l'infra")
+            assistant.chemin(params, m[1]).unlink()
+            return "/creer#mes-vms"
+        if len(m) == 2 and m[0] == "adopter" and m[1] in catalogue.LOCAUX:
+            adoption.adopter(params, m[1], champs.get("ref", []))
+            return "/creer#mes-vms"
+        if len(m) == 6 and m[0] == "lab" and m[3] == "vm":
+            return self._action_vm(m[1], m[2], m[4], m[5], champ("confirmer"))
+        if len(m) == 4 and m[0] == "lab":
+            return self._action_lab(m[1], m[2], m[3], champ("confirmer"))
+        if len(m) == 3 and m[0] == "tache" and m[1] in app.taches:
+            tache = app.taches[m[1]]
+            if m[2] == "interrompre":
+                app.interrompre(tache)
+                return f"/tache/{tache.id}"
+            if m[2] == "vu":
+                tache.vue = True
+                return tache.retour
+        return None
+
+    # Déverrouillage ------------------------------------------------------------------------------
+    def _ouvrir(self, m: list[str], champs: dict, champ) -> None:
+        from forgewright.coffre import ErreurCoffre
+
+        retour = self._local(champ("retour") or "/")
+        brut = lambda nom: champs.get(nom, [""])[0]  # noqa: E731 - un mot de passe peut finir par une espace
+        try:
+            if m == ["coffre", "creer"]:
+                self.app.creer_coffre(brut("maitre"), brut("confirmation"))
+            else:
+                self.app.deverrouiller(brut("maitre"))
+        except (ValueError, ErreurCoffre) as exc:
+            return self._envoyer(400, self._vues().deverrouiller(retour, str(exc)))
+        self._rediriger(retour)
+
+    # Création --------------------------------------------------------------------------------------
+    def _apercu(self, champs: dict) -> None:
+        """Valeurs par défaut de chaque champ et résumé, recalculés à chaque changement du formulaire."""
+        vues = self._vues()
+        try:
+            compo = creation.composer(self.app.params, champs)
+        except ValueError as exc:
+            return self._json(200, {"lignes": {}, "resume": vues.resume(None, str(exc))})
+        site = compo.donnees.get("site", {})
+        self._json(200, {"lignes": {l.cle: l.pris for l in compo.lignes}, "lab": compo.lab, "site": site.get("id"),
+                         "domaine": site.get("domaine", ""), "netbios": site.get("netbios", ""), "resume": vues.resume(compo)})
+
+    def _creer(self, champs: dict, champ) -> None:
         params = self.app.params
-        nom = champ("nom").lower()
-        hyperviseur = champ("hyperviseur")
-        if hyperviseur not in LIBELLES:
-            raise ValueError("choisissez un hyperviseur")
-        if champ("exemple"):
-            assistant.depuis_exemple(params, champ("exemple"), nom, hyperviseur)
-        else:
-            assistant.nouvelle(params, nom, hyperviseur, champ("description"))
-        return f"/infra/{_q(nom)}?etape=ressources"
+        compo = creation.composer(params, champs)
+        if compo.erreurs:
+            raise ValueError("à corriger d'abord : " + " ; ".join(compo.erreurs))
+        if compo.manquants:
+            raise ValueError("modèle(s) à préparer d'abord : " + ", ".join(creation.NOMS_MODELES[m] for m in compo.manquants))
+        if self.app.occupe(f"lab-{compo.lab}"):
+            raise ValueError("une action est déjà en cours sur cette infra : attends qu'elle se termine")
+        fichier = assistant.chemin(params, compo.lab)
+        avant = fichier.read_text(encoding="utf-8") if fichier.is_file() else None
+        creation.enregistrer(params, compo, champ("exemple"))
+        try:
+            tache = self._deployer(compo.lab)
+        except Exception:   # rien n'a démarré : la description d'avant est remise en place
+            fichier.write_text(avant, encoding="utf-8") if avant is not None else fichier.unlink(missing_ok=True)
+            raise
+        page = f"/creer?suivi={tache.id}"
+        self._json(200, {"page": page}) if self._script else self._rediriger(page)
 
-    def _assistant(self, nom: str, action: list[str], champs: dict, champ) -> str | Tache:
+    def _deployer(self, nom: str) -> Tache:
+        """Crée une infra décrite, reprend sa création, ou applique ses modifications si elle est déjà en place."""
         params = self.app.params
         donnees = assistant.lire(params, nom)
-        texte = assistant.description(params, nom)
-        base = f"/infra/{_q(nom)}"
-        if action == ["hyperviseur"]:
-            if champ("hyperviseur") not in LIBELLES:
-                raise ValueError("choisissez un hyperviseur")
-            donnees["hyperviseur"] = champ("hyperviseur")
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=ressources"
-        if action == ["identite"]:
-            assistant.regler_identite(donnees, champ("domaine"), champ("netbios"), int(champ("site") or 1),
-                                      champ("profil") or "16go", champ("mode") or "examen")
-            assistant.ecrire(params, donnees, champ("description"))
-            return f"{base}?etape=recapitulatif"
-        if len(action) == 2 and action[0] == "zones" and action[1] in assistant.PRESETS:
-            assistant.appliquer_preset(donnees, action[1])
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=zones"
-        if action == ["zone", "ajouter"]:
-            assistant.ajouter_zone(donnees, champ("zone"), int(champ("vlan") or 0), champ("dhcp") == "1")
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=zones"
-        if len(action) == 3 and action[0] == "zone" and action[2] in ("retirer", "dhcp"):
-            if action[2] == "retirer":
-                assistant.retirer_zone(donnees, action[1])
-            else:
-                assistant.regler_dhcp(donnees, action[1], champ("actif") == "1")
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=zones"
-        if action == ["machine", "enregistrer"]:
-            machine = assistant.machine_depuis_formulaire(champs, donnees)
-            if "ad-foret" in machine.get("roles", []) and champ("domaine_ad"):
-                site = donnees.get("site", {})
-                assistant.regler_identite(donnees, champ("domaine_ad"), champ("netbios"), site.get("id", 1),
-                                          donnees.get("profil", "16go"), donnees.get("mode", "examen"))
-            assistant.enregistrer_machine(donnees, machine, champ("ancien") or None)
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=machines"
-        if len(action) == 3 and action[0] == "machine" and action[2] == "retirer":
-            assistant.retirer_machine(donnees, action[1])
-            assistant.ecrire(params, donnees, texte)
-            return f"{base}?etape=machines"
-        if action == ["supprimer"]:
-            if self.app.deploiement(nom):
-                raise ValueError("cette infrastructure est déployée : détruisez d'abord le lab (page Mes infras)")
-            if champ("confirmer") != nom:
-                raise ValueError("confirmation incorrecte : tapez exactement le nom de l'infrastructure")
-            assistant.chemin(params, nom).unlink()
-            return "/gestion"
-        if action in (["deployer"], ["appliquer"]):
-            return self._deployer(nom, donnees, action[0], champ("maitre"))
-        raise ValueError("action inconnue")
-
-    def _deployer(self, nom: str, donnees: dict, action: str, maitre: str) -> Tache:
-        params = self.app.params
         hyperviseur = donnees.get("hyperviseur") or "vmware"
         if hyperviseur not in catalogue.LOCAUX:
-            raise ValueError("Proxmox VE : déploiement en ligne de commande (forgewright proxmox deployer)")
+            raise ValueError("Proxmox VE : création en ligne de commande (forgewright proxmox deployer)")
         if not catalogue.hyperviseurs()[hyperviseur]["present"]:
             raise ValueError(f"{LIBELLES[hyperviseur]} n'est pas installé sur ce PC")
-        verdict = assistant.bilan(params, nom)
-        if verdict.erreurs:
-            raise ValueError("à corriger d'abord : " + " ; ".join(verdict.erreurs))
-        fichier = str(assistant.chemin(params, nom))
-        self.app.verifier_maitre(maitre)
+        deploye = self.app.deploiement(nom)
+        action = "appliquer" if deploye and deploye["complet"] else "deployer"
+        arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", action, str(assistant.chemin(params, nom))]
         if action == "appliquer":
-            arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", "appliquer", fichier, "--oui"]
-            titre = f"Modification du lab {nom} ({LIBELLES[hyperviseur]})"
-        else:
-            arguments = (["lab", "deployer", fichier] if hyperviseur == "vmware"
-                         else ["virtualbox", "deployer", fichier])
-            titre = f"Déploiement du lab {nom} ({LIBELLES[hyperviseur]})"
-        return self.app.lancer(titre, f"lab-{nom}", arguments, f"/lab/{hyperviseur}/{_q(nom)}", maitre,
-                               verifier=False)
+            arguments.append("--oui")
+        titre = f"{'Modification' if action == 'appliquer' else 'Création'} de {nom}"
+        return self.app.lancer(titre, f"lab-{nom}", arguments, "/creer#mes-vms", avec_maitre=True, action=action, lab=nom,
+                               hyperviseur=hyperviseur)
 
-    # Labs déployés -------------------------------------------------------------------------------
-    def _action_lab(self, hyperviseur: str, nom: str, action: str, maitre: str, confirmer: str) -> Tache:
+    # Labs et VM ------------------------------------------------------------------------------------
+    def _action_lab(self, hyperviseur: str, nom: str, action: str, confirmer: str) -> Tache:
         lab = self.app.lab(hyperviseur, nom)
         vmware = hyperviseur == "vmware"
         if action == "verifier":
+            if not lab["fichier"]:
+                raise ValueError("description de l'infra introuvable")
             arguments = ["lab", "verifier", lab["fichier"]] if vmware else ["virtualbox", "controler", nom]
-            titre, avec_maitre = "Vérification", True
         elif action in ("arreter", "demarrer"):
             arguments = ["lab" if vmware else "virtualbox", action, nom]
-            titre, avec_maitre = ("Arrêt" if action == "arreter" else "Démarrage"), False
         elif action == "detruire":
             if confirmer != nom:
-                raise ValueError("confirmation incorrecte : tapez exactement le nom du lab")
+                raise ValueError("confirmation incorrecte : tape exactement le nom de l'infra")
             arguments = ["lab" if vmware else "virtualbox", "detruire", nom, "--oui"]
-            titre, avec_maitre = "Destruction", True
-        elif action == "instantane" and vmware:
-            arguments, titre, avec_maitre = ["lab", "instantane", nom], "Instantané", False
         else:
             raise ValueError(f"action inconnue : {action}")
-        if vmware and action == "verifier" and not lab["fichier"]:
-            raise ValueError("fichier de topologie du lab introuvable")
-        retour = "/gestion" if action == "detruire" else f"/lab/{hyperviseur}/{_q(nom)}"
-        return self.app.lancer(f"{titre} du lab {nom} ({LIBELLES[hyperviseur]})", f"lab-{nom}", arguments, retour,
-                               maitre if avec_maitre else None)
+        titre = {"verifier": "Contrôle", "arreter": "Arrêt", "demarrer": "Démarrage", "detruire": "Suppression"}[action]
+        return self.app.lancer(f"{titre} de {nom}", f"lab-{nom}", arguments, "/creer#mes-vms",
+                               avec_maitre=action in ("verifier", "detruire"), action=action, lab=nom, hyperviseur=hyperviseur,
+                               apres=(lambda: self._oublier(self.app, nom)) if action == "detruire" else None)
 
-    def _action_vm(self, hyperviseur: str, nom: str, machine: str, action: str) -> Tache:
-        self.app.lab(hyperviseur, nom)
-        if action not in ("demarrer", "arreter", "console"):
+    @staticmethod
+    def _oublier(app: Interface, nom: str) -> None:
+        """Infra supprimée : sa description part avec elle (sinon elle resterait dans la liste, « pas encore créée »)."""
+        if not app.deploiement(nom) and assistant.existe(app.params, nom):
+            assistant.chemin(app.params, nom).unlink()
+
+    def _action_vm(self, hyperviseur: str, nom: str, machine: str, action: str, confirmer: str) -> Tache | str:
+        from forgewright.actions_vm import ACTIONS
+
+        params = self.app.params
+        adoptee = nom.startswith("@")
+        if adoptee:
+            vm = next((v for v in adoption.adoptees(params, hyperviseur) if v["ref"] == machine), None)
+            if nom != f"@{hyperviseur}" or vm is None:
+                raise ValueError("cette VM n'est pas gérée avec ForgeWright")
+            affiche = vm["nom"]
+            if action == "relacher":
+                if self.app.occupe(f"vm-{nom}-{machine}"):
+                    raise ValueError("une action est en cours sur cette VM : attends qu'elle se termine")
+                adoption.relacher(params, hyperviseur, [machine])
+                return "/creer#mes-vms"
+        else:
+            self.app.lab(hyperviseur, nom)
+            affiche = machine
+        if action not in ACTIONS:
             raise ValueError(f"action inconnue : {action}")
-        libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Ouverture"}[action]
-        return self.app.lancer(f"{libelle} de {machine} ({nom})", f"vm-{nom}-{machine}",
-                               ["machine", action, nom, machine], f"/lab/{hyperviseur}/{_q(nom)}")
+        arguments = ["machine", action, nom, machine]
+        if action == "supprimer":
+            if confirmer != machine:
+                raise ValueError("suppression non confirmée")
+            arguments.append("--oui")
+        libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Écran", "instantane": "Instantané",
+                   "supprimer": "Suppression"}[action]
+        return self.app.lancer(f"{libelle} de {affiche}", f"vm-{nom}-{machine}", arguments, "/creer#mes-vms", action=action,
+                               lab="" if adoptee else nom, hyperviseur=hyperviseur)
 
-    def _secrets(self, hyperviseur: str, nom: str, maitre: str) -> dict:
-        from forgewright import fiche as fiches_vm
-        from forgewright.coffre import Coffre
+    def _secrets(self, hyperviseur: str, nom: str) -> dict:
         from forgewright.journal import obtenir_journal
 
-        lab = self.app.lab(hyperviseur, nom)
-        _, plan = self.app.plan(lab["fichier"], hyperviseur)
-        self.app.verifier_maitre(maitre)
-        coffre = Coffre(self.app.params.coffre)
-        presentes = coffre.ouvrir(maitre)
-        cles = {a.cle for f in fiches_vm.fiches(plan) for a in f.acces if a.cle and a.cle in presentes}
-        valeurs = {cle: coffre.lire(maitre, cle) for cle in cles}
+        valeurs = self.app.secrets(hyperviseur, nom)
         obtenir_journal(self.app.params).info("Interface web : mots de passe du lab %s affichés", nom)
         return valeurs
 
-    def _quitter(self) -> None:
+    def _quitter(self, relance: bool = False) -> None:
         if self.app.en_cours():
-            return self._erreur(400, "Fermeture impossible", "Une tâche est en cours : attendez sa fin ou "
-                                                             "interrompez-la avant de quitter.", "/taches")
-        self._envoyer(200, self._vues().fermee())
-        threading.Thread(target=self.app.serveur.shutdown, daemon=True).start()
+            message = "Une tâche est en cours : attends sa fin (ou interromps-la) avant de fermer ForgeWright."
+            return self._json(409, {"erreur": message}) if self._script else \
+                self._erreur(409, "Fermeture impossible", message, "/creer#mes-vms")
+        self.app.verrouiller()
+        self._envoyer(200, self._vues().fermee(relance))
+
+        def fermer() -> None:
+            self.app.serveur.shutdown()
+            if relance:
+                fenetre.relancer(_python())
+        threading.Thread(target=fermer).start()

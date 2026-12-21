@@ -222,12 +222,14 @@ def labs(params: Parametres) -> list[dict]:
     from forgewright import virtualbox_lab as vl
 
     liste = []
-    for nom in lab.labs_deployes(params):
-        etat = lab.lire_etat(params, nom)
-        liste.append({"nom": nom, "hyperviseur": "vmware", "fichier": _fichier(etat),
-                      "machines": len(etat.get("machines", {})), "instantanes": len(etat.get("instantanes", {}))})
-    for nom in vl.labs_deployes(params):
-        etat = vl.lire_etat(params, nom)
-        liste.append({"nom": nom, "hyperviseur": "virtualbox", "fichier": _fichier(etat),
-                      "machines": len(etat.get("machines", {})), "instantanes": 0})
+    for hyperviseur, module in (("vmware", lab), ("virtualbox", vl)):
+        for nom in module.labs_deployes(params):
+            etat = module.lire_etat(params, nom)
+            machines = etat.get("machines", {})
+            pare_feu = any(m.get("modele") == "opnsense" for m in machines.values())
+            liste.append({"nom": nom, "hyperviseur": hyperviseur, "fichier": _fichier(etat), "machines": len(machines),
+                          "instantanes": len(etat.get("instantanes", {})), "pare_feu": pare_feu,
+                          # VM seule : créée par l'onglet « Une VM », sans pare-feu ni zone (machine unique en NAT ou bridge)
+                          "seule": len(machines) == 1 and not etat.get("segments") and not pare_feu,
+                          "complet": "plan" in etat})   # plan mémorisé seulement à la fin de la création
     return liste

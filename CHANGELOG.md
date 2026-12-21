@@ -3,7 +3,29 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.4.0 - 21/12/2026
+## 2.5.0 - 21/12/2026
+
+Interface entièrement repensée pour un étudiant qui débute : une seule page pour créer et gérer ses VM.
+
+- **Accueil** : premiers pas, état du PC et une grande flèche « Créer mon lab ». Guide complet intégré ; chaque « ? » y mène.
+- **Créer mon lab**, sur une seule page. Onglet « Une VM » (NAT, bridge, ou zone d'une infra existante) ou « Une infra »
+  (pare-feu et zones à cocher, une ligne par machine, fonctionnalités à cocher sous chacune, départ d'un exemple). Un champ
+  vide prend la valeur écrite en gris ; résumé en direct : VM, CPU, mémoire demandée face à la mémoire libre, erreurs.
+- **Mes VMs** au bas de la même page, rangées par infra : démarrer, arrêter, écran, instantané, supprimer, sans changer de
+  page ; bouton « en cours » animé, erreur affichée sous la VM.
+- **Autres VM de l'hyperviseur** : « Gérer avec ForgeWright » les ajoute à Mes VMs, par dossier VMware ou groupe
+  VirtualBox, sans toucher à leur contenu.
+- **« Ton lab est prêt »** à la fin d'une création : liens, identifiants, mots de passe à la demande.
+- **Mot de passe maître demandé une seule fois** à l'ouverture, gardé en mémoire jusqu'à la fermeture (bouton Verrouiller).
+- **Activité** : pastille en bas à droite, repliable et refermable, absente quand rien ne tourne.
+- **VM sans pare-feu** : `pare-feu: { type: aucun }` dans un fichier de lab, machines en `zone: nat` ou `zone: pont` (bridge).
+- Commandes `forgewright machine instantane | supprimer <lab> <machine>` ; `@vmware` et `@virtualbox` désignent les VM adoptées.
+- Mise à jour : une ancienne version restée ouverte est fermée au lancement de la nouvelle (sauf si une tâche y tourne), et
+  l'interface signale une nouvelle version installée.
+- Corrections : journal vide pendant l'arrêt d'une VM ; badges trop longs de la page Modèles ; accès aux services d'un lab
+  VMware contenant une machine libre.
+
+## 2.4.0 - 21/12/2026 (non publiée)
 
 Version téléchargeable et application guidée : on construit son infrastructure étape par étape, on la déploie,
 puis on la gère, sans ligne de commande.

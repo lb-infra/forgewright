@@ -1,0 +1,125 @@
+"""Actions sur une VM, suppression d'une machine d'un lab, adoption des VM de l'hyperviseur."""
+
+import pytest
+
+from forgewright import actions_vm, adoption, assistant
+from forgewright import virtualbox, virtualbox_lab as vl
+from forgewright.config import Parametres
+from forgewright.modifications import resume_plan
+from forgewright.plan import planifier
+from forgewright.topologie import charger
+
+
+class FauxVBox:
+    """VirtualBox en mémoire : {nom: {uuid, allumee, groupe}}."""
+    parc: dict = {}
+    appels: list = []
+    vboxmanage = "VBoxManage"
+
+    def vms_uuid(self):
+        return {m["uuid"]: n for n, m in self.parc.items()}
+
+    def en_marche(self):
+        return [n for n, m in self.parc.items() if m["allumee"]]
+
+    def machine(self, ref):
+        return {"groups": next(m["groupe"] for m in self.parc.values() if m["uuid"] == ref)}
+
+    def arreter(self, nom, force=False):
+        self.appels.append(("arreter", nom))
+
+    def attendre_arret(self, nom, delai, eteindre_ensuite=False, afficher=None):
+        afficher(f"  ... {nom} s'éteint encore (15 s)")
+
+    def supprimer(self, nom):
+        del self.parc[nom]
+
+
+@pytest.fixture
+def lab_vbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
+    params = Parametres.charger()
+    params.initialiser()
+    fichier = assistant.ecrire(params, {
+        "lab": "tp", "hyperviseur": "virtualbox", "profil": "16go", "site": {"id": 3, "domaine": "tp.internal", "netbios": "TP"},
+        "zones": {"serveurs": {"vlan": 10}},
+        "machines": [{"nom": "SRV-DC01", "modele": "winserver2025-core", "zone": "serveurs", "ip": 1, "roles": ["ad-foret", "dns"]},
+                     {"nom": "SRV-GLPI", "modele": "debian13", "zone": "serveurs", "ip": 10, "services": ["glpi"]}]})
+    plan = planifier(charger(fichier)[0])
+    vl.ecrire_etat(params, {"lab": "tp", "hyperviseur": "virtualbox", "fichier": str(fichier), "plan": resume_plan(plan),
+                            "machines": {vm.nom: {"vm": f"tp-{vm.nom}", "modele": vm.modele, "adresse": "-"} for vm in plan.vms}})
+    FauxVBox.appels = []
+    FauxVBox.parc = {f"tp-{vm.nom}": {"uuid": f"u-{vm.nom}", "allumee": True, "groupe": "/ForgeWright-tp"} for vm in plan.vms}
+    FauxVBox.parc |= {"R1": {"uuid": "u-r1", "allumee": False, "groupe": "/TP Routage"},
+                      "forgewright-debian13-20261220": {"uuid": "u-modele", "allumee": False, "groupe": "/"}}
+    monkeypatch.setattr(virtualbox, "VirtualBox", FauxVBox)
+    return params
+
+
+def test_arret_annonce_tout_de_suite(lab_vbox):
+    """Le journal ne reste pas vide pendant l'arrêt : annonce, attente, puis fin."""
+    lignes = []
+    actions_vm.arreter(actions_vm.trouver(lab_vbox, "tp", "srv-glpi"), lignes.append)
+    assert "demandé" in lignes[0] and "s'éteint encore" in lignes[1] and lignes[-1] == "SRV-GLPI arrêtée."
+
+
+def test_supprimer_une_machine_du_lab(lab_vbox):
+    with pytest.raises(actions_vm.ErreurAction, match="utilisée par SRV-GLPI"):
+        actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-DC01"))
+    with pytest.raises(actions_vm.ErreurAction, match="pare-feu"):
+        actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "FW-01"))
+    actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-GLPI"))
+    etat = vl.lire_etat(lab_vbox, "tp")
+    assert set(etat["machines"]) == {"FW-01", "SRV-DC01"} and "SRV-GLPI" not in etat["plan"]["vms"]
+    assert [m["nom"] for m in assistant.lire(lab_vbox, "tp")["machines"]] == ["SRV-DC01"]
+    assert "tp-SRV-GLPI" not in FauxVBox.parc
+    with pytest.raises(actions_vm.ErreurAction, match="dernière machine"):
+        actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-DC01"))
+
+
+def test_suppression_echouee_laisse_la_description(lab_vbox, monkeypatch):
+    def panne(self, nom):
+        raise virtualbox.ErreurVirtualBox("disque verrouillé")
+    monkeypatch.setattr(FauxVBox, "supprimer", panne)
+    with pytest.raises(virtualbox.ErreurVirtualBox):
+        actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-GLPI"))
+    assert len(assistant.lire(lab_vbox, "tp")["machines"]) == 2 and "SRV-GLPI" in vl.lire_etat(lab_vbox, "tp")["machines"]
+
+
+def test_adoption_virtualbox(lab_vbox):
+    autres = adoption.autres(lab_vbox, "virtualbox")
+    assert [(v["nom"], v["groupe"]) for v in autres] == [("R1", "TP Routage")]   # ni les labs, ni les modèles
+    with pytest.raises(actions_vm.ErreurAction):
+        actions_vm.trouver(lab_vbox, "@virtualbox", "u-r1")                       # pas encore adoptée
+    with pytest.raises(ValueError):
+        adoption.adopter(lab_vbox, "virtualbox", ["u-SRV-GLPI"])
+    adoption.adopter(lab_vbox, "virtualbox", ["u-r1"])
+    FauxVBox.parc["Routeur"] = FauxVBox.parc.pop("R1")                             # renommée : toujours retrouvée
+    cible = actions_vm.trouver(lab_vbox, "@virtualbox", "u-r1")
+    assert cible.ref == "Routeur"
+    actions_vm.supprimer(lab_vbox, cible)
+    assert "Routeur" not in FauxVBox.parc and not adoption.adoptees(lab_vbox)
+
+
+def test_adoption_vmware_par_dossier(tmp_path, monkeypatch):
+    from forgewright import bibliotheque, vmware
+
+    monkeypatch.setenv("FORGEWRIGHT_RACINE", str(tmp_path / "ForgeWright"))
+    params = Parametres.charger()
+    vmx = {n: tmp_path / d / f"{n}.vmx" for n, d in (("R1", "vms"), ("Seule", "vms"), ("SRV", "ForgeWright/labs/x"))}
+    for chemin in vmx.values():
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        chemin.write_text("", encoding="utf-8")
+    inventaire = tmp_path / "inventory.vmls"
+    entrees = [("1", "folder1", "2", "TP Routage", "0"), ("2", vmx["R1"], "0", "R1", "1"), ("3", vmx["Seule"], "0", "Seule", "0"),
+               ("4", vmx["SRV"], "0", "SRV", "0"), ("5", tmp_path / "effacee.vmx", "0", "Effacée", "0")]
+    inventaire.write_text("".join(f'vmlist{n}.config = "{c}"\nvmlist{n}.Type = "{t}"\nvmlist{n}.DisplayName = "{d}"\n'
+                                  f'vmlist{n}.ParentID = "{p}"\n' for n, c, t, d, p in entrees), encoding="utf-8")
+    monkeypatch.setattr(bibliotheque, "chemin_par_defaut", lambda: inventaire)
+
+    class FauxVMware:
+        def en_marche(self):
+            return [vmx["R1"]]
+    monkeypatch.setattr(vmware, "VMware", FauxVMware)
+    assert {(v["nom"], v["groupe"], v["allumee"]) for v in adoption.autres(params, "vmware")} == {
+        ("R1", "TP Routage", True), ("Seule", "", False)}

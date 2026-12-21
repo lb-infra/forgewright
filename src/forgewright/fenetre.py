@@ -6,13 +6,15 @@ navigateurs, la page s'ouvre dans le navigateur par défaut.
 
 Une seule interface à la fois : son adresse est notée dans le dossier de données (fichier interface.json,
 lisible par l'utilisateur seulement). Un second double-clic sur le raccourci rouvre la fenêtre de l'interface
-déjà lancée au lieu d'en démarrer une autre.
+déjà lancée au lieu d'en démarrer une autre ; si c'est une ancienne version, elle est d'abord fermée (sauf si une
+tâche y tourne).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import urllib.request
@@ -68,14 +70,69 @@ def oublier(racine: Path) -> None:
         pass
 
 
-def deja_lancee(racine: Path) -> str | None:
-    """Adresse (avec jeton) de l'interface déjà lancée et qui répond, sinon None."""
+def deja_lancee(racine: Path) -> tuple[str, str] | None:
+    """(adresse avec jeton, version) de l'interface déjà lancée et qui répond, sinon None."""
     try:
         infos = json.loads((racine / FICHIER).read_text(encoding="utf-8"))
         port, jeton = int(infos["port"]), str(infos["jeton"])
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/sante", timeout=2) as reponse:
-            if reponse.read() != b"forgewright":
-                return None
-        return f"http://127.0.0.1:{port}/?jeton={jeton}"
+            texte = reponse.read(100).decode("utf-8", errors="replace")
+        if not texte.startswith("forgewright"):
+            return None
+        return f"http://127.0.0.1:{port}/?jeton={jeton}", texte.removeprefix("forgewright").strip() or "2.4.0"
     except (OSError, ValueError, KeyError):
         return None
+
+
+def fermer(adresse: str, attente: float = 10) -> bool:
+    """Ferme une interface restée ouverte (après une mise à jour). Faux si elle refuse : une tâche y tourne encore."""
+    import http.client
+    import time
+    import urllib.parse
+
+    url = urllib.parse.urlsplit(adresse)
+    base = f"http://127.0.0.1:{url.port}"
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", url.port, timeout=5)
+        c.request("GET", f"/?{url.query}")
+        reponse = c.getresponse()
+        reponse.read()
+        cookie = (reponse.getheader("Set-Cookie") or "").split(";")[0]
+        c.close()
+        c = http.client.HTTPConnection("127.0.0.1", url.port, timeout=5)
+        c.request("POST", "/quitter", body="", headers={"Cookie": cookie, "Origin": base,
+                                                         "Content-Type": "application/x-www-form-urlencoded"})
+        if c.getresponse().status != 200:
+            return False
+        c.close()
+    except (OSError, http.client.HTTPException):
+        return False
+    limite = time.monotonic() + attente
+    while time.monotonic() < limite:
+        try:
+            urllib.request.urlopen(f"{base}/sante", timeout=1).close()
+        except OSError:
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def version_installee() -> str:
+    """Version écrite sur le disque : elle change dès la mise à jour, même si cette instance tourne encore."""
+    try:
+        texte = (Path(__file__).parent / "__init__.py").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    trouve = re.search(r'__version__\s*=\s*"([^"]+)"', texte)
+    return trouve.group(1) if trouve else ""
+
+
+def relancer(python: str) -> None:
+    """Rouvre ForgeWright dans un nouveau processus, indépendant de celui qui se ferme."""
+    options = {}
+    if os.name == "nt":
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    subprocess.Popen([python, "-m", "forgewright", "web"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, **options)

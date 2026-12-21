@@ -115,7 +115,7 @@ def valider(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichi
     typer.echo(f"{'Machine':<16}{'Zone':<10}{'VLAN':<6}{'Adresse':<16}Rôles et services")
     for m in topo.machines:
         details = ", ".join(m.roles + [s if isinstance(s, str) else next(iter(s)) for s in m.services])
-        vlan = topo.zones[m.zone].vlan
+        vlan = topo.zones[m.zone].vlan if m.zone in topo.zones else "-"
         typer.echo(f"{m.nom:<16}{m.zone:<10}{vlan:<6}{topo.adresse(m):<16}{details}")
 
 
@@ -617,7 +617,15 @@ def web(
     params, journal = _contexte()
     params.initialiser()   # premier lancement depuis le raccourci : dossiers de données créés sans commande
     deja = fenetre.deja_lancee(params.racine)
+    if deja and deja[1] != __version__:   # mise à jour faite pendant que l'ancienne version tournait encore
+        if fenetre.fermer(deja[0]):
+            typer.echo(f"Ancienne version ({deja[1]}) fermée.")
+            deja = None
+        else:
+            typer.secho(f"Nouvelle version installée ({__version__}), mais l'ancienne ({deja[1]}) termine une tâche : "
+                        "ferme-la avec « Quitter » quand elle a fini, puis relance ForgeWright.", fg=typer.colors.YELLOW)
     if deja:   # double-clic alors que l'interface tourne déjà : sa fenêtre est rouverte
+        deja = deja[0]
         if ouvrir:
             webbrowser.open(deja) if navigateur else fenetre.ouvrir(deja)
         typer.echo("ForgeWright est déjà ouvert : fenêtre rouverte.")
@@ -1430,6 +1438,8 @@ def proxmox_deployer(
     topo, erreurs = charger(fichier)
     if erreurs:
         _erreur("Topologie invalide :\n  " + "\n  ".join(erreurs))
+    if topo.sans_pare_feu:
+        _erreur("Un lab dans Proxmox a besoin de son pare-feu OPNsense (pare-feu: aucun n'est pas pris en charge).")
     plan = plans.planifier(topo, set(proxmox_lab.MODELES))
     px, mot_de_passe, journal = _proxmox(lab)
     vlans = {zone: cfg.vlan for zone, cfg in topo.zones.items()}
@@ -2022,8 +2032,14 @@ def virtualbox_arreter(lab: str = typer.Argument(..., help="Nom du lab")) -> Non
     """Arrête proprement les machines d'un lab VirtualBox."""
     from forgewright import virtualbox_lab as vl
 
+    from forgewright.virtualbox import ErreurVirtualBox
+
     params, _ = _contexte()
-    typer.echo(f"{vl.arreter(params, lab, afficher=typer.echo)} machine(s) arrêtée(s).")
+    typer.echo(f"Arrêt du lab {lab}")
+    try:
+        typer.echo(f"{vl.arreter(params, lab, afficher=typer.echo)} machine(s) arrêtée(s).")
+    except ErreurVirtualBox as exc:
+        _erreur(exc)
 
 
 @virtualbox_app.command("demarrer")
@@ -2031,11 +2047,13 @@ def virtualbox_demarrer(lab: str = typer.Argument(..., help="Nom du lab")) -> No
     """Rallume les machines d'un lab VirtualBox."""
     from forgewright import virtualbox_lab as vl
     from forgewright.constructeur import ErreurConstruction
+    from forgewright.virtualbox import ErreurVirtualBox
 
     params, _ = _contexte()
+    typer.echo(f"Démarrage du lab {lab}")
     try:
         typer.echo(f"{vl.demarrer(params, lab, afficher=typer.echo)} machine(s) démarrée(s).")
-    except ErreurConstruction as exc:
+    except (ErreurConstruction, ErreurVirtualBox) as exc:
         _erreur(exc)
 
 
@@ -2055,7 +2073,11 @@ def virtualbox_detruire(
     if not oui:
         typer.echo(f"Machines supprimées définitivement : {', '.join(machines) or 'aucune'}")
         typer.confirm(f"Détruire le lab VirtualBox {lab} ?", abort=True)
-    nombre = vl.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
+    from forgewright.virtualbox import ErreurVirtualBox
+    try:
+        nombre = vl.detruire(params, journal, lab, maitre=_maitre(), afficher=typer.echo)
+    except (ErreurVirtualBox, ErreurCoffre) as exc:
+        _erreur(exc)
     typer.secho(f"Lab VirtualBox {lab} détruit ({nombre} machine(s)).", fg=typer.colors.GREEN)
 
 
@@ -2097,89 +2119,65 @@ def virtualbox_acces(fichier: Path = typer.Argument(..., callback=_topologie,
         typer.echo("2. Le certificat de l'AC n'existe pas encore : le reverse proxy n'a pas été déployé.")
 
 
-# --- Une machine d'un lab (zone de gestion de l'interface) ---------------------------------------------------
-machine_app = typer.Typer(help="Démarrer, arrêter ou afficher une machine d'un lab (VMware ou VirtualBox).",
+# --- Une seule VM : machine d'un lab ou VM adoptée (« Mes VMs » de l'interface) ------------------------------
+machine_app = typer.Typer(help="Démarrer, arrêter, afficher, photographier ou supprimer une VM (lab ou VM adoptée).",
                           no_args_is_help=True)
 app.add_typer(machine_app, name="machine")
+LAB_OU_ADOPTEE = typer.Argument(..., help="Nom du lab, ou @vmware / @virtualbox pour une VM adoptée")
+MACHINE = typer.Argument(..., help="Nom de la machine")
 
 
-def _machine_du_lab(lab: str, machine: str):
-    """(hyperviseur, nom de la machine, entrée de l'état) d'une machine d'un lab déployé."""
-    from forgewright import lab as labs
-    from forgewright import virtualbox_lab as vl
+def _action_vm(action: str, lab: str, machine: str) -> None:
+    from forgewright import actions_vm
+    from forgewright.constructeur import ErreurConstruction
+    from forgewright.lab import ErreurLab
+    from forgewright.virtualbox import ErreurVirtualBox
+    from forgewright.vmware import ErreurVMware
 
-    params, _ = _contexte()
-    for hyperviseur, module in (("vmware", labs), ("virtualbox", vl)):
-        machines = module.lire_etat(params, lab).get("machines", {})
-        nom = next((n for n in machines if n.upper() == machine.upper()), None)
-        if nom:
-            return hyperviseur, nom, machines[nom]
-    _erreur(f"Machine {machine} absente du lab {lab} (lab non déployé ?)")
+    params, journal = _contexte()
+    try:
+        cible = actions_vm.trouver(params, lab, machine)
+        if action == "supprimer":
+            actions_vm.supprimer(params, cible, afficher=typer.echo)
+        else:
+            getattr(actions_vm, action)(cible, afficher=typer.echo)
+    except (actions_vm.ErreurAction, ErreurLab, ErreurVirtualBox, ErreurVMware, ErreurConstruction, OSError) as exc:
+        journal.error("VM %s (%s) : %s impossible : %s", machine, lab, action, exc)
+        _erreur(exc)
+    journal.info("VM %s (%s) : %s", cible.nom, lab, action)
 
 
 @machine_app.command("demarrer")
-def machine_demarrer(lab: str = typer.Argument(..., help="Nom du lab"),
-                     machine: str = typer.Argument(..., help="Nom de la machine")) -> None:
-    """Démarre une machine (fenêtre affichée dans l'hyperviseur si le réglage « fenêtres des VM » est actif)."""
-    from forgewright.reglages import vm_visibles
-
-    hyperviseur, nom, entree = _machine_du_lab(lab, machine)
-    if hyperviseur == "vmware":
-        from forgewright.vmware import VMware
-        VMware().demarrer(Path(entree["vmx"]), interface=vm_visibles())
-    else:
-        from forgewright.virtualbox import VirtualBox
-        VirtualBox().demarrer(entree["vm"], visible=vm_visibles())
-    typer.secho(f"{nom} démarrée.", fg=typer.colors.GREEN)
+def machine_demarrer(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Démarre une VM (fenêtre affichée dans l'hyperviseur si le réglage « fenêtres des VM » est actif)."""
+    _action_vm("demarrer", lab, machine)
 
 
 @machine_app.command("arreter")
-def machine_arreter(lab: str = typer.Argument(..., help="Nom du lab"),
-                    machine: str = typer.Argument(..., help="Nom de la machine")) -> None:
-    """Arrête proprement une machine (bouton d'arrêt envoyé au système, comme un appui court sur le bouton)."""
-    hyperviseur, nom, entree = _machine_du_lab(lab, machine)
-    if hyperviseur == "vmware":
-        from forgewright.vmware import VMware
-        VMware().arreter(Path(entree["vmx"]))
-    else:
-        from forgewright.virtualbox import VirtualBox
-        vbox = VirtualBox()
-        vbox.arreter(entree["vm"])
-        vbox.attendre_arret(entree["vm"], 180, eteindre_ensuite=True)
-    typer.secho(f"{nom} arrêtée.", fg=typer.colors.GREEN)
+def machine_arreter(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Arrête proprement une VM (comme un appui court sur le bouton), de force si elle ne répond pas."""
+    _action_vm("arreter", lab, machine)
 
 
 @machine_app.command("console")
-def machine_console(lab: str = typer.Argument(..., help="Nom du lab"),
-                    machine: str = typer.Argument(..., help="Nom de la machine")) -> None:
-    """Affiche l'écran de la machine dans l'hyperviseur (la démarre d'abord si elle est éteinte)."""
-    import os
-    import subprocess
+def machine_console(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Affiche l'écran de la VM dans l'hyperviseur (la démarre d'abord si elle est éteinte)."""
+    _action_vm("console", lab, machine)
 
-    hyperviseur, nom, entree = _machine_du_lab(lab, machine)
-    if hyperviseur == "vmware":
-        vmx = Path(entree["vmx"])
-        if hasattr(os, "startfile"):
-            os.startfile(vmx)  # noqa: S606 (.vmx associé à VMware Workstation)
-        else:
-            subprocess.Popen(["vmware", str(vmx)])  # noqa: S603,S607
-    else:
-        from forgewright.virtualbox import VirtualBox
-        vbox = VirtualBox()
-        if entree["vm"] not in vbox.en_marche():
-            vbox.demarrer(entree["vm"], visible=True)
-        else:
-            # Fenêtre rattachée à la VM en marche (mode « separate ») ; une VM lancée en arrière-plan
-            # (« headless ») n'a pas d'écran à rattacher : la rallumer avec les fenêtres affichées.
-            dossier = Path(vbox.vboxmanage).parent
-            fenetre = next((dossier / n for n in ("VirtualBoxVM.exe", "VirtualBoxVM", "VirtualBox.exe", "VirtualBox")
-                            if (dossier / n).exists()), None)
-            if fenetre is None:
-                _erreur("Programme d'affichage de VirtualBox introuvable : ouvrez la VM depuis le gestionnaire.")
-            subprocess.Popen([str(fenetre), "--startvm", entree["vm"], "--separate"],  # noqa: S603
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    typer.secho(f"Écran de {nom} ouvert dans {'VMware Workstation' if hyperviseur == 'vmware' else 'VirtualBox'}.",
-                fg=typer.colors.GREEN)
+
+@machine_app.command("instantane")
+def machine_instantane(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Prend un instantané de la VM (pour y revenir : gestionnaire d'instantanés de l'hyperviseur)."""
+    _action_vm("instantane", lab, machine)
+
+
+@machine_app.command("supprimer")
+def machine_supprimer(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE,
+                      oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation")) -> None:
+    """Supprime une VM et ses disques (refusé si une autre machine du lab en dépend)."""
+    if not oui:
+        typer.confirm(f"Supprimer définitivement {machine} et ses disques ?", abort=True)
+    _action_vm("supprimer", lab, machine)
 
 
 @virtualbox_app.command("plan-modif")

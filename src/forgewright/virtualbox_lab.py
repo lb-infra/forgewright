@@ -62,7 +62,7 @@ def labs_deployes(params: Parametres) -> list[str]:
 
 
 def nom_vm(lab: str, machine: str) -> str:
-    return f"{lab}-{machine}"
+    return machine if lab == machine.lower() else f"{lab}-{machine}"   # VM seule : son nom, sans répétition
 
 
 def mac_virtualbox(lab: str, machine: str, numero: int) -> str:
@@ -111,8 +111,43 @@ def options_publication(ports: dict[str, int]) -> list[str]:
             "--natpf1", f"http,tcp,127.0.0.1,{ports['http']},,80"]
 
 
-def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
-    """Mémoire, processeurs et une carte par réseau du plan (réseau interne de la zone ou NAT)."""
+def interface_pont(vbox: VirtualBox) -> str:
+    """Carte réseau du PC utilisée pour le bridge : celle qui mène à Internet, sinon la première active."""
+    import socket
+
+    cartes, courante = [], {}
+    for ligne in vbox.vbox("list", "bridgedifs").splitlines() + ["Name: "]:
+        cle, _, valeur = ligne.partition(":")
+        if cle.strip() == "Name":
+            if courante.get("Name"):
+                cartes.append(courante)
+            courante = {}
+        courante[cle.strip()] = valeur.strip()
+    actives = [c for c in cartes if c.get("Status", "").lower() == "up"
+               and not c.get("IPAddress", "").startswith(("0.", "169.254."))]
+    try:   # adresse du PC vers Internet : aucune donnée n'est envoyée (UDP non émis)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as essai:
+            essai.connect(("1.1.1.1", 53))
+            principale = essai.getsockname()[0]
+    except OSError:
+        principale = ""
+    choisie = next((c for c in actives if c.get("IPAddress") == principale), actives[0] if actives else None)
+    if choisie is None:
+        raise ErreurLab("Bridge impossible : aucune carte réseau active sur ce PC. Choisir le réseau NAT.")
+    return choisie["Name"]
+
+
+def ports_web(params: Parametres) -> int:
+    """Port du PC (127.0.0.1) libre pour ouvrir le site d'une machine en NAT, que le PC ne joint pas directement."""
+    pris = {port for autre in labs_deployes(params) for port in lire_etat(params, autre).get("acces", {}).values()}
+    pris |= {m["port_web"] for autre in labs_deployes(params)
+             for m in lire_etat(params, autre)["machines"].values() if m.get("port_web")}
+    return port_libre(PORTS_HTTP[1:] + tuple(range(8081, 8100)), pris)
+
+
+def options_vm(vm: VMPlanifiee, lab: str, pont: str = "") -> list[str]:
+    """Mémoire, processeurs et une carte par réseau du plan (réseau interne de la zone, NAT ou bridge sur la carte
+    « pont » du PC)."""
     # Pas de --groups : VirtualBox déplacerait le dossier de la VM dans un sous-dossier par groupe
     # (labs/<lab>/ForgeWright/<lab>/...). Les VM restent rangées dans labs/<lab>/<lab>-<machine>.
     options = ["--memory", str(vm.memoire), "--cpus", str(vm.processeurs)]
@@ -121,6 +156,8 @@ def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
                     f"--macaddress{numero}", mac_virtualbox(lab, vm.nom, numero - 1)]
         if carte.reseau == "nat":
             options += [f"--nic{numero}", "nat"]
+        elif carte.reseau == "pont":
+            options += [f"--nic{numero}", "bridged", f"--bridgeadapter{numero}", pont]
         else:
             options += [f"--nic{numero}", "intnet", f"--intnet{numero}", carte.reseau]  # forgewright-<lab>-<zone>
     return options
@@ -136,7 +173,8 @@ def creer_vm_libre(params: Parametres, vbox: VirtualBox, plan: Plan, vm: VMPlani
     dossier = vbox.creer_vm(nom, "Other_64", dossier_lab(params, plan.lab))
     vbox.ranger(nom, f"/ForgeWright-{plan.lab}", dossier_lab(params, plan.lab))
     dossier = Path(vbox.machine(nom).get("CfgFile", str(dossier / f"{nom}.vbox"))).parent
-    vbox.regler(nom, *options_vm(vm, plan.lab), "--firmware", "bios", "--ioapic", "on")
+    pont = interface_pont(vbox) if any(c.reseau == "pont" for c in vm.cartes) else ""
+    vbox.regler(nom, *options_vm(vm, plan.lab, pont), "--firmware", "bios", "--ioapic", "on")
     vbox.ajouter_controleur(nom, "SATA")
     disque = dossier / f"{nom}.vdi"
     vbox.creer_disque(disque, (vm.disque or 40) * 1024)
@@ -266,7 +304,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     en_marche = set(vbox.en_marche())
     a_demarrer = []
     pare_feu = version_courante(params, "opnsense") is not None
-    if any(vm.modele == "opnsense" for vm in plan.vms) and not pare_feu:
+    if plan.pare_feu and not pare_feu:
         afficher("  ! modèle OPNsense VirtualBox pas encore construit (forgewright virtualbox modele opnsense) : "
                  "pare-feu laissé de côté, zones isolées les unes des autres, sans Internet")
     afficher("[étape 1/5] Création des machines (clones liés des modèles)")
@@ -300,7 +338,12 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         vbox.assurer_instantane_base(modele)
         vbox.cloner(modele, nom, dossier_lab(params, plan.lab))
         vbox.ranger(nom, f"/ForgeWright-{plan.lab}", dossier_lab(params, plan.lab))   # dossier du lab dans VirtualBox
-        options = options_vm(vm, plan.lab)
+        options = options_vm(vm, plan.lab, interface_pont(vbox) if vm.cartes[0].reseau == "pont" else "")
+        port_web = 0
+        if vm.cartes[0].reseau == "nat" and set(vm.services) & {"glpi", "nextcloud"}:
+            port_web = ports_web(params)
+            options += ["--natpf1", f"web,tcp,127.0.0.1,{port_web},,80"]
+            afficher(f"  ! {vm.nom} : site ouvert depuis ce PC sur http://127.0.0.1:{port_web}")
         if vm.modele == "opnsense" and plan.proxy:
             etat["acces"] = ports_publication(params, plan.lab)
             options += options_publication(etat["acces"])
@@ -316,6 +359,8 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau, "zone": vm.cartes[0].zone,
             "passerelle": vm.passerelle,
             "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": False}
+        if port_web:
+            etat["machines"][vm.nom]["port_web"] = port_web
         ecrire_etat(params, etat)
         journal.info("Lab VirtualBox %s : %s créée depuis %s", plan.lab, vm.nom, version.name)
         afficher(f"  + {vm.nom} : clone de {vm.modele} {version.name} ({horloge.secondes() - debut:.1f} s)")
@@ -526,8 +571,16 @@ def etat_lab(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> li
     if not etat["machines"]:
         return []
     existantes, en_marche = set(vbox.vms()), set(vbox.en_marche())
-    return [{"nom": nom, "modele": m["modele"], "adresse": m["adresse"], "existe": m["vm"] in existantes,
-             "allumee": m["vm"] in en_marche, "pret": m.get("pret", False)} for nom, m in etat["machines"].items()]
+    lignes = []
+    for nom, m in etat["machines"].items():
+        allumee, vue = m["vm"] in en_marche, ""
+        if allumee and m["adresse"] == "dhcp":   # adresse reçue, publiée par les Guest Additions
+            sortie = vbox.vbox("guestproperty", "get", m["vm"], "/VirtualBox/GuestInfo/Net/0/V4/IP", accepter_echec=True)
+            vue = sortie.split("Value:", 1)[1].strip() if sortie.startswith("Value:") else ""
+        lignes.append({"nom": nom, "modele": m["modele"], "adresse": m["adresse"], "vue": vue,
+                       "existe": m["vm"] in existantes, "allumee": allumee, "pret": m.get("pret", False),
+                       "port_web": m.get("port_web", 0)})
+    return lignes
 
 
 def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, afficher=print) -> int:
@@ -536,10 +589,11 @@ def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, affich
     etat = lire_etat(params, lab)
     en_marche = set(vbox.en_marche())
     noms = [(nom, m["vm"]) for nom, m in etat["machines"].items() if m["vm"] in en_marche]
-    for _, vm in noms:
-        vbox.arreter(vm)
     for nom, vm in noms:
-        vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True)
+        vbox.arreter(vm)
+        afficher(f"  > {nom} : arrêt demandé, son système s'éteint...")
+    for nom, vm in noms:
+        vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
         afficher(f"  - {nom} : arrêtée")
     return len(noms)
 

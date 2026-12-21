@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from forgewright.modeles import CATALOGUE
-from forgewright.topologie import (APPLICATIONS_ANNUAIRE, APPLICATIONS_BDD, PASSERELLE, ZONE_EXPOSEE, ZONE_HOTE, Machine, Topologie,  # noqa: F401
+from forgewright.topologie import (APPLICATIONS_ANNUAIRE, APPLICATIONS_BDD, PASSERELLE, RESEAUX_SIMPLES, ZONE_EXPOSEE, Machine, Topologie,  # noqa: F401
                                flux_autorise)
 
 # Mémoire (Mo) et processeurs par modèle, selon le profil du PC hôte.
@@ -45,7 +45,7 @@ SERVICES_WEB = ("glpi", "nextcloud")
 
 @dataclass(frozen=True)
 class Carte:
-    reseau: str          # « nat » ou nom du segment LAN
+    reseau: str          # « nat », « pont » (bridge) ou nom du segment LAN
     adresse: str         # adresse/masque, « dhcp » ou « - » (pas d'adresse sur cette carte)
     zone: str = ""
 
@@ -91,6 +91,10 @@ class Plan:
     # Utilisateurs de l'annuaire (fichier CSV de la topologie)
     comptes: list = field(default_factory=list)
     examen: bool = False  # mode examen : mots de passe simples, pas de changement imposé
+
+    @property
+    def pare_feu(self) -> bool:
+        return any(vm.modele == MODELE_PARE_FEU for vm in self.vms)
 
     @property
     def memoire_totale(self) -> int:
@@ -162,11 +166,12 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
 
     vms: list[VMPlanifiee] = []
     memoire, cpu = RESSOURCES[profil][MODELE_PARE_FEU]
-    vms.append(VMPlanifiee(
-        nom="FW-01", modele=MODELE_PARE_FEU, memoire=memoire, processeurs=cpu,
-        cartes=[Carte("nat", "dhcp", "wan")] + [
-            Carte(segments[z], f"{reseau(z)}.{PASSERELLE}/24", z) for z in topo.zones],
-        roles=["pare-feu", f"regles-{topo.pare_feu.regles}"]))
+    if not topo.sans_pare_feu:
+        vms.append(VMPlanifiee(
+            nom="FW-01", modele=MODELE_PARE_FEU, memoire=memoire, processeurs=cpu,
+            cartes=[Carte("nat", "dhcp", "wan")] + [
+                Carte(segments[z], f"{reseau(z)}.{PASSERELLE}/24", z) for z in topo.zones],
+            roles=["pare-feu", f"regles-{topo.pare_feu.regles}"]))
 
     for m in topo.machines:
         if m.modele not in CATALOGUE and m.modele not in (MODELE_PARE_FEU, MODELE_LIBRE):
@@ -176,11 +181,12 @@ def planifier(topo: Topologie, modeles_construits: set[str] | None = None) -> Pl
         if "proxmox" in _services(m):  # hyperviseur imbriqué : de quoi faire tourner quelques VM
             memoire, cpu = RESSOURCES_PROXMOX[profil]
         memoire, cpu = m.memoire or memoire, m.processeurs or cpu   # valeurs choisies dans l'assistant
-        if m.zone == ZONE_HOTE:
+        if m.zone in RESEAUX_SIMPLES and m.zone not in topo.zones:
             vms.append(VMPlanifiee(
                 nom=m.nom, modele=m.modele, memoire=memoire, processeurs=cpu,
-                cartes=[Carte("nat", "dhcp", ZONE_HOTE)], passerelle="", dns="",
-                roles=list(m.roles), services=_services(m), domaine=False))
+                cartes=[Carte(m.zone, "dhcp", m.zone)], passerelle="", dns="",
+                roles=list(m.roles), services=_services(m), domaine=False, paquets=list(m.paquets),
+                script=m.script or "", iso=m.iso or "", disque=m.disque or 0))
             continue
         adresse = "dhcp" if m.ip == "dhcp" else f"{topo.adresse(m)}/24"
         # DNS : le contrôleur de domaine si le pare-feu laisse la zone le joindre (la DMZ ne parle pas
@@ -251,7 +257,7 @@ def decrire(plan: Plan) -> list[str]:
     for vm in plan.vms:
         lignes.append(f"  + {vm.nom:<12} {vm.modele:<20} {vm.memoire / 1024:.1f} Go, {vm.processeurs} vCPU")
         for carte in vm.cartes:
-            reseau = "NAT VMware (Internet)" if carte.reseau == "nat" else carte.reseau
+            reseau = {"nat": "NAT VMware (Internet)", "pont": "bridge (réseau du PC)"}.get(carte.reseau, carte.reseau)
             lignes.append(f"      carte {carte.zone or '-':<9} {carte.adresse:<17} sur {reseau}")
         if vm.passerelle:
             lignes.append(f"      passerelle {vm.passerelle}, DNS {vm.dns}")

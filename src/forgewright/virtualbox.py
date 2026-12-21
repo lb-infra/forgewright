@@ -113,6 +113,11 @@ class VirtualBox:
         """Noms des VM enregistrées."""
         return [l.split('"')[1] for l in self.vbox("list", "vms").splitlines() if l.startswith('"')]
 
+    def vms_uuid(self) -> dict[str, str]:
+        """{identifiant : nom} des VM enregistrées (l'identifiant ne change pas si la VM est renommée)."""
+        return {l.rsplit("{", 1)[1].rstrip("} "): l.split('"')[1]
+                for l in self.vbox("list", "vms").splitlines() if l.startswith('"') and "{" in l}
+
     def en_marche(self) -> list[str]:
         return [l.split('"')[1] for l in self.vbox("list", "runningvms").splitlines() if l.startswith('"')]
 
@@ -186,13 +191,19 @@ class VirtualBox:
             return
         self.vbox("controlvm", nom, "poweroff" if force else "acpipowerbutton", delai=120)
 
-    def attendre_arret(self, nom: str, delai: int, eteindre_ensuite: bool = False) -> None:
-        limite = horloge.secondes() + delai
+    def attendre_arret(self, nom: str, delai: int, eteindre_ensuite: bool = False, afficher=None) -> None:
+        debut = horloge.secondes()
+        limite, prochain = debut + delai, debut + 15
         while horloge.secondes() < limite:
             if self.etat(nom) in ("poweroff", "aborted"):
                 return
+            if afficher and horloge.secondes() >= prochain:
+                afficher(f"  ... {nom} s'éteint encore ({horloge.secondes() - debut:.0f} s)")
+                prochain += 15
             time.sleep(5)
         if eteindre_ensuite:
+            if afficher:
+                afficher(f"  ! {nom} ne répond pas après {delai} s : arrêt forcé")
             self.arreter(nom, force=True)
             return
         raise ErreurVirtualBox(f"{nom} ne s'est pas éteinte en {delai // 60} min")
