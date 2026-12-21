@@ -28,6 +28,10 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
   virtuel avec captures, Guest Additions par le greffon officiel os-virtualbox, configuration des clones par les
   propriétés invitées. Dans un lab VirtualBox, le pare-feu relie les zones (réseaux internes) et les mène à
   Internet par sa carte NAT ; contrôle de la passerelle, d'Internet et de la politique « base » entre zones.
+- Rôles et services dans les labs VirtualBox (annuaire, DNS, DHCP, jonction, GLPI, web, MariaDB...) : mêmes
+  scripts que sous VMware, déposés et lancés par `VBoxManage guestcontrol` (copyto, copyfrom, run ; compte du
+  domaine passé en --domain). Un rôle qui redémarre la machine s'arrête tout de suite si son journal contient
+  déjà une erreur. Service Proxmox imbriqué pas encore pris en charge.
 - Windows 11 mis de côté sous VirtualBox 7.2 : installation figée sur SATA (« AHCI Port 0 reset »), disque
   invisible pour l'installation sur NVMe (même avec ICH9) et LSI Logic SAS. Postes Windows 11 : VMware ou Proxmox.
 
