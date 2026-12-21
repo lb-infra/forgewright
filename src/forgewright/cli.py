@@ -1817,6 +1817,9 @@ def virtualbox_modele(
                                                         preparer_openssh(params, afficher=typer.echo), cle,
                                                         coffre.lire(maitre, SECRET_CLE_SSH),
                                                         generer_mot_de_passe(24), journal, afficher=typer.echo)
+                    elif modele.systeme == "opnsense":
+                        dossier = cv.construire_opnsense(params, vbox, iso, empreinte, generer_mot_de_passe(24),
+                                                         journal, afficher=typer.echo)
                     else:
                         dossier = cv.construire_debian(params, vbox, iso, empreinte, cle, generer_mot_de_passe(24),
                                                        journal, afficher=typer.echo)

@@ -50,18 +50,18 @@ class FausseVirtualBox:
         return 0, ""
 
 
-def preparer(tmp_path, monkeypatch):
+def preparer(tmp_path, monkeypatch, modeles=("debian13", "winserver2025-core")):
     params = Parametres(tmp_path)
-    for modele in ("debian13", "winserver2025-core"):
+    for modele in modeles:
         version = vl.dossier_modeles(params) / modele / f"forgewright-{modele}-20261220-1200"
         version.mkdir(parents=True)
-        utilisateur = "forgewright" if modele == "debian13" else "Administrateur"
+        utilisateur = {"debian13": "forgewright", "opnsense": "root"}.get(modele, "Administrateur")
         (version / "modele.json").write_text(json.dumps({"utilisateur": utilisateur}), encoding="utf-8")
     monkeypatch.setattr(vl, "verifier_vmware_arrete", lambda: None)
     monkeypatch.setattr(vl, "mot_de_passe_lab", lambda *a, **k: "Lab1234!")
     topo, _ = charger(EXEMPLES / "essai-reseau.yml")
     plan = plans.planifier(topo, {"debian13", "winserver2025-core"})
-    vbox = FausseVirtualBox({"forgewright-debian13-20261220-1200", "forgewright-winserver2025-core-20261220-1200"})
+    vbox = FausseVirtualBox({f"forgewright-{m}-20261220-1200" for m in modeles})
     return params, plan, vbox
 
 
@@ -71,7 +71,7 @@ def test_deploiement_clones_reseau_interne_et_proprietes(tmp_path, monkeypatch):
     etat = vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True,
                        vbox=vbox, afficher=lignes.append)
     assert set(etat["machines"]) == {"SRV-DEB01", "SRV-WIN01"}  # pare-feu laissé de côté
-    assert any("pare-feu pas encore disponible" in l for l in lignes)
+    assert any("pare-feu laissé de côté" in l for l in lignes)
     options = vbox.reglages["essai-reseau-SRV-DEB01"]
     assert options[options.index("--intnet1") + 1] == "forgewright-essai-reseau-serveurs"
     assert options[options.index("--nic-type1") + 1] == "virtio"
@@ -98,3 +98,21 @@ def test_roles_refuses_sous_virtualbox(tmp_path, monkeypatch):
     with pytest.raises(ErreurLab, match="rôles et services"):
         vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True, vbox=vbox)
     assert not vbox.reglages
+
+
+def test_pare_feu_deploye_quand_son_modele_existe(tmp_path, monkeypatch):
+    params, plan, vbox = preparer(tmp_path, monkeypatch, ("debian13", "winserver2025-core", "opnsense"))
+    lignes = []
+    etat = vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True,
+                       vbox=vbox, afficher=lignes.append)
+    assert set(etat["machines"]) == {"FW-01", "SRV-DEB01", "SRV-WIN01"}
+    options = vbox.reglages["essai-reseau-FW-01"]
+    assert options[options.index("--nic1") + 1] == "nat"
+    assert options[options.index("--intnet2") + 1] == "forgewright-essai-reseau-serveurs"
+    assert options[options.index("--nic-type2") + 1] == "virtio"
+    cartes = vbox.proprietes["essai-reseau-FW-01"]["cartes"]
+    mac_lan = vl.mac_virtualbox("essai-reseau", "FW-01", 1)
+    assert ":".join(mac_lan[i:i + 2] for i in range(0, 12, 2)).lower() + "=serveurs=10.9.10.254/24" in cartes
+    resultats = vl.verifier(params, "essai-reseau", "maitre", vbox=vbox, afficher=lambda _: None)
+    assert len(resultats) == 6 and all(r["ok"] for r in resultats)  # passerelle, Internet, l'autre machine
+    assert any(c == "1.1.1.1" for _, _, c in vbox.pings)

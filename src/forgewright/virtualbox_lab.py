@@ -5,9 +5,9 @@ Même fichier de topologie et même plan que sous VMware. Chaque zone devient un
 lié de la dernière version de son modèle, configurée au premier démarrage par les propriétés invitées
 /ForgeWright/* (nom, adresse, passerelle, DNS, mot de passe), lues dans la VM par les Guest Additions.
 
-Pas encore pris en charge sous VirtualBox : pare-feu OPNsense (modèle à venir), Windows 11, rôles et services
-(annuaire, GLPI, web...). Le pare-feu du plan est laissé de côté (zones isolées, sans Internet) ; les autres
-machines non prises en charge sont refusées avant toute création.
+Le pare-feu OPNsense relie les zones et les mène à Internet par sa carte NAT (WAN) ; tant que son modèle VirtualBox
+n'est pas construit, il est laissé de côté (zones isolées, sans Internet). Pas encore pris en charge : Windows 11,
+rôles et services (annuaire, GLPI, web...), refusés avant toute création.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ from forgewright.lab import DELAI_PRET, ErreurLab, adresse_mac, guestinfo_vm, mo
 from forgewright.plan import Plan, VMPlanifiee
 from forgewright.virtualbox import ErreurVirtualBox, VirtualBox
 
-CARTE_RESEAU = {"windows": "82540EM", "linux": "virtio"}
+CARTE_RESEAU = {"windows": "82540EM", "linux": "virtio", "opnsense": "virtio"}
+CIBLE_INTERNET = "1.1.1.1"
 DELAI_ARRET = 180
 
 
@@ -67,7 +68,7 @@ def mac_virtualbox(lab: str, machine: str, numero: int) -> str:
 
 
 def systeme(modele: str) -> str:
-    return "linux" if modele == "debian13" else "windows"
+    return {"debian13": "linux", "opnsense": "opnsense"}.get(modele, "windows")
 
 
 def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
@@ -89,15 +90,15 @@ def proprietes(vm: VMPlanifiee, mot_de_passe: str, plan: Plan) -> dict[str, str]
             for cle, valeur in guestinfo_vm(vm, mot_de_passe, plan.lab, plan.domaine, plan.relais, plan).items()}
 
 
-def machines(plan: Plan) -> list[VMPlanifiee]:
-    """Machines déployées sous VirtualBox : toutes sauf le pare-feu (modèle OPNsense pas encore disponible)."""
-    return [vm for vm in plan.vms if vm.modele != "opnsense"]
+def machines(plan: Plan, pare_feu: bool = True) -> list[VMPlanifiee]:
+    """Machines déployées sous VirtualBox : le pare-feu seulement si son modèle VirtualBox est construit."""
+    return [vm for vm in plan.vms if pare_feu or vm.modele != "opnsense"]
 
 
 def refus(plan: Plan) -> list[str]:
     """Ce que VirtualBox ne sait pas encore déployer : refusé avant de créer quoi que ce soit."""
     messages = []
-    for vm in machines(plan):
+    for vm in machines(plan, pare_feu=False):
         if vm.modele not in MODELES_PRIS_EN_CHARGE:
             messages.append(f"{vm.nom} : modèle {vm.modele} pas encore pris en charge sous VirtualBox")
         elif vm.roles or vm.services or vm.domaine:
@@ -119,9 +120,11 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     existantes = set(vbox.vms())
     en_marche = set(vbox.en_marche())
     a_demarrer = []
-    if any(vm.modele == "opnsense" for vm in plan.vms):
-        afficher("  ! pare-feu pas encore disponible sous VirtualBox : zones isolées les unes des autres, sans Internet")
-    for vm in machines(plan):
+    pare_feu = version_courante(params, "opnsense") is not None
+    if any(vm.modele == "opnsense" for vm in plan.vms) and not pare_feu:
+        afficher("  ! modèle OPNsense VirtualBox pas encore construit (forgewright virtualbox modele opnsense) : "
+                 "pare-feu laissé de côté, zones isolées les unes des autres, sans Internet")
+    for vm in machines(plan, pare_feu):
         nom = nom_vm(plan.lab, vm.nom)
         if vm.nom in etat["machines"] and nom in existantes:
             if nom in en_marche:
@@ -146,7 +149,8 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             "vm": nom, "modele": vm.modele, "version": version.name, "systeme": systeme(vm.modele),
             "utilisateur": json.loads((version / "modele.json").read_text(encoding="utf-8")).get(
                 "utilisateur", "forgewright" if systeme(vm.modele) == "linux" else "Administrateur"),
-            "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau,
+            "adresse": vm.cartes[0].adresse, "segment": vm.cartes[0].reseau, "zone": vm.cartes[0].zone,
+            "passerelle": vm.passerelle,
             "cree_le": datetime.now().isoformat(timespec="seconds"), "pret": False}
         ecrire_etat(params, etat)
         journal.info("Lab VirtualBox %s : %s créée depuis %s", plan.lab, vm.nom, version.name)
@@ -217,24 +221,40 @@ def joignable(vbox: VirtualBox, machine: dict, mot_de_passe: str, cible: str, ci
 
 def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None = None,
              afficher=print) -> list[dict]:
-    """Depuis chaque machine vers les autres : même zone joignable, autre zone isolée (pas de pare-feu)."""
+    """Depuis chaque machine (sauf le pare-feu) : passerelle et Internet quand le pare-feu est là, puis les autres
+    machines, joignables ou non selon la politique « base » du pare-feu (sans pare-feu : seulement la même zone)."""
+    from forgewright.topologie import flux_autorise
+
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
     mot_de_passe = mot_de_passe_lab(params, maitre, lab, examen=False)
+    tous = etat["machines"]
+    pare_feu = any(m.get("systeme") == "opnsense" for m in tous.values())
+    machines_lab = {nom: m for nom, m in tous.items() if m.get("systeme") != "opnsense"}
     resultats = []
-    machines = etat["machines"]
-    for source, depuis in machines.items():
-        for cible, vers in machines.items():
+
+    def controle(source: str, description: str, cible: str, windows: bool, attendu: bool) -> None:
+        obtenu = joignable(vbox, machines_lab[source], mot_de_passe, cible, windows)
+        ligne = {"source": source, "cible": description, "attendu": attendu, "obtenu": obtenu, "ok": attendu == obtenu}
+        resultats.append(ligne)
+        afficher(f"  [{' ok ' if ligne['ok'] else 'ÉCART'}] {source:<12} {description:<40} "
+                 f"{'passe' if obtenu else 'bloqué'} (attendu : {'passe' if attendu else 'bloqué'})")
+
+    for source, depuis in machines_lab.items():
+        if pare_feu and depuis.get("passerelle"):
+            controle(source, f"passerelle {depuis['passerelle']}", depuis["passerelle"], False, True)
+            controle(source, f"Internet ({CIBLE_INTERNET})", CIBLE_INTERNET, False, True)
+        for cible, vers in machines_lab.items():
             if cible == source or vers["adresse"] in ("dhcp", "-"):
                 continue
-            attendu = depuis["segment"] == vers["segment"]
+            adresse = vers["adresse"].split("/")[0]
             windows = vers.get("systeme") == "windows"
-            obtenu = joignable(vbox, depuis, mot_de_passe, vers["adresse"].split("/")[0], windows)
-            ligne = {"source": source, "cible": cible, "attendu": attendu, "obtenu": obtenu, "ok": attendu == obtenu}
-            resultats.append(ligne)
-            afficher(f"  [{' ok ' if ligne['ok'] else 'ÉCHEC'}] {source} -> {cible} "
-                     f"({vers['adresse']}, {'SSH' if windows else 'ping'}) : {'joignable' if obtenu else 'injoignable'}"
-                     f"{'' if attendu else ' (zones différentes : isolées)'}")
+            if pare_feu and depuis.get("zone") and vers.get("zone"):
+                attendu = flux_autorise("base", depuis["zone"], vers["zone"])
+            else:
+                attendu = depuis["segment"] == vers["segment"]
+            controle(source, f"{cible} ({vers.get('zone') or vers['segment']}, {adresse}, "
+                             f"{'SSH' if windows else 'ping'})", adresse, windows, attendu)
     return resultats
 
 
