@@ -48,7 +48,8 @@ forgewright lab arreter tp-ad-glpi                 # fin du TP : tout est étein
 - **Sobriété :** aucune machine ne tourne sans utilisation, les modèles inutilisés sont compressés, une commande
   montre ce qui occupe le disque et libère ce qui ne sert plus.
 - **Hyperviseurs :** VMware Workstation Pro (gratuit) et Proxmox VE 9, avec les mêmes fichiers de lab ;
-  Oracle VirtualBox (libre et gratuit) est en cours de développement, pour la prochaine version.
+  Oracle VirtualBox (libre et gratuit) est en cours de développement : modèles Debian 13 et Windows Server 2025,
+  labs sans pare-feu ni rôles déjà utilisables.
 
 ## Prérequis
 
@@ -100,7 +101,7 @@ description d'un lab, commandes, Proxmox, sobriété et dépannage.
 |---|---|
 | VMware Workstation Pro | disponible |
 | Proxmox VE 9 (VM imbriquée ou serveur réel) | disponible |
-| Oracle VirtualBox 7 : modèles, clones liés, réseaux internes, pilotage par les Guest Additions | en cours de développement |
+| Oracle VirtualBox 7 : modèles, clones liés, réseaux internes, pilotage par les Guest Additions | en cours : Debian 13, Server 2025, labs sans pare-feu ; à venir : OPNsense, rôles |
 | Connexion à un Proxmox distant (mini-PC de l'épreuve E6) | prévue |
 | Installation complète sous Linux | prévue |
 

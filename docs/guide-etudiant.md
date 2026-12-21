@@ -17,7 +17,7 @@ n'importe quelle commande affiche ses options.
 8. [Faire évoluer un lab](#8-faire-évoluer-un-lab)
 9. [S'entraîner à l'épreuve E6](#9-sentraîner-à-lépreuve-e6)
 10. [Proxmox VE](#10-proxmox-ve)
-11. [VirtualBox (prochaine version)](#11-virtualbox-prochaine-version)
+11. [VirtualBox (en cours)](#11-virtualbox-en-cours)
 12. [Dépannage](#12-dépannage)
 13. [Aide-mémoire](#13-aide-mémoire)
 
@@ -315,20 +315,39 @@ Interface web de Proxmox : `https://<adresse de SRV-PVE>:8006`, compte `admin`, 
 server ». Pour faire tourner Proxmox dans Workstation, Hyper-V et la sécurité basée sur la virtualisation doivent
 être désactivés sur le PC (`forgewright diagnostic` le vérifie).
 
-## 11. VirtualBox (prochaine version)
+## 11. VirtualBox (en cours)
 
-Oracle VirtualBox 7 sera le troisième hyperviseur de ForgeWright, libre et gratuit, pour les PC où VMware Workstation
-n'est pas disponible. Il reprendra les mêmes fichiers de lab et le même principe :
+Oracle VirtualBox 7 est le troisième hyperviseur de ForgeWright, libre et gratuit, pour les PC où VMware Workstation
+n'est pas disponible. Il reprend les mêmes fichiers de lab et le même principe, sans Extension Pack :
 
 | Élément | Avec VirtualBox |
 |---|---|
 | Modèles | construits une fois depuis les mêmes images officielles, avec un instantané de base |
-| Clones | clones liés depuis l'instantané de base (quelques secondes par machine) |
-| Zones | un réseau interne VirtualBox par zone, sans limite pratique de nombre |
-| Pilotage des machines | `VBoxManage guestcontrol` et les propriétés invitées, par les Guest Additions |
-| Accès depuis le PC | carte NAT ou réseau privé hôte pour l'administration |
+| Clones | clones liés depuis l'instantané de base (moins d'une seconde par machine) |
+| Zones | un réseau interne VirtualBox par zone (`forgewright-<lab>-<zone>`), isolé du PC et des autres zones |
+| Configuration des machines | propriétés invitées `/ForgeWright/*`, lues dans la VM par les Guest Additions |
+| Contrôle | commandes lancées dans les machines par `VBoxManage guestcontrol` |
 
-Ce fournisseur est en cours de développement : en attendant, utiliser VMware Workstation ou Proxmox VE.
+Disponible aujourd'hui : modèles Debian 13, Windows Server 2025 Core et GUI ; labs sans pare-feu ni rôles.
+Pas encore : pare-feu OPNsense (zones sans Internet en attendant), rôles et services, Windows 11 (installation
+bloquée par le disque virtuel sous VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes Windows 11).
+
+VirtualBox et VMware ne peuvent pas faire tourner de VM en même temps (la virtualisation du processeur sert à
+un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu'une VM VMware est allumée.
+
+| Commande | Rôle |
+|---|---|
+| `forgewright virtualbox verifier` | vérifie VirtualBox (version, virtualisation, CD des Guest Additions) |
+| `forgewright virtualbox modele debian13 winserver2025-core` | construit puis teste les modèles demandés |
+| `forgewright virtualbox deployer exemples\essai-reseau.yml` | déploie le lab, attend les machines, contrôle le réseau |
+| `forgewright virtualbox etat <lab>` | machines du lab et leur état (sans nom : liste des labs) |
+| `forgewright virtualbox controler <lab>` | contrôle le réseau depuis chaque machine (ping, ou port SSH vers un Windows) |
+| `forgewright virtualbox arreter <lab>` / `demarrer <lab>` | éteint proprement / rallume le lab |
+| `forgewright virtualbox detruire <lab>` | supprime les machines du lab (les modèles restent) |
+
+Les labs VirtualBox sont rangés dans `C:\ForgeWright\virtualbox\labs`, les modèles dans
+`C:\ForgeWright\virtualbox\modeles`, et les journaux de construction et de déploiement dans `C:\ForgeWright\journaux`
+(`construction-virtualbox-...`, `deploiement-virtualbox-...`).
 
 ## 12. Dépannage
 
