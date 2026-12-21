@@ -784,7 +784,7 @@ def _plan_valide(fichier: Path, params):
 
 
 @lab_app.command("deployer")
-def lab_deployer(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
+def lab_deployer(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML"), depart: bool = typer.Option(False, "--depart", help="Prendre ensuite un point de départ (projet revenir)")) -> None:
     """Crée les machines du lab (seulement celles qui manquent) et attend qu'elles soient prêtes."""
     from forgewright import lab as labs
     from forgewright.vmware import ErreurVMware
@@ -803,6 +803,7 @@ def lab_deployer(fichier: Path = typer.Argument(..., callback=_topologie, help="
         _erreur(exc)
     suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min.")
     _ranger_bibliotheque(params)
+    _apres_creation(params, "vmware", plan.lab, depart, suivre)
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
     else:
@@ -1040,6 +1041,7 @@ def lab_plan_modif(fichier: Path = typer.Argument(..., callback=_topologie, help
 def lab_appliquer(
     fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie modifié"),
     oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+    depart: bool = typer.Option(False, "--depart", help="Refaire ensuite le point de départ (projet revenir)"),
 ) -> None:
     """Applique le fichier modifié au lab déployé : instantané, changements, vérification, retour arrière si échec."""
     from forgewright import lab as labs
@@ -1071,6 +1073,7 @@ def lab_appliquer(
         journal.error("Lab %s : modification annulée : %s", plan.lab, exc)
         _erreur(exc)
     journal.info("Lab %s : %d changement(s) appliqué(s)", plan.lab, nombre)
+    _apres_creation(params, "vmware", plan.lab, depart, suivre)
     typer.secho(f"{nombre} changement(s) appliqué(s) et vérifié(s) en {(horloge.secondes() - debut) / 60:.0f} min.",
                 fg=typer.colors.GREEN)
 
@@ -1951,7 +1954,8 @@ def _plan_virtualbox(fichier: Path, params):
 
 @virtualbox_app.command("deployer")
 def virtualbox_deployer(fichier: Path = typer.Argument(..., callback=_topologie,
-                                                       help="Fichier de topologie YAML")) -> None:
+                                                       help="Fichier de topologie YAML"),
+                        depart: bool = typer.Option(False, "--depart", help="Prendre ensuite un point de départ (projet revenir)")) -> None:
     """Déploie un lab sous VirtualBox : clones liés des modèles, un réseau interne par zone, puis contrôle."""
     from forgewright import lab as labs
     from forgewright import virtualbox_lab as vl
@@ -1978,6 +1982,8 @@ def virtualbox_deployer(fichier: Path = typer.Argument(..., callback=_topologie,
     echecs = [r for r in resultats if not r["ok"]]
     suivre(f"Lab {plan.lab} prêt en {(horloge.secondes() - debut) / 60:.0f} min, contrôles : "
            f"{len(resultats) - len(echecs)}/{len(resultats)}.")
+    if not echecs:
+        _apres_creation(params, "virtualbox", plan.lab, depart, suivre)
     if topo.mode == "examen":
         typer.echo(f"Mot de passe des comptes administrateur (console) : {mot_de_passe}")
     else:
@@ -2119,6 +2125,82 @@ def virtualbox_acces(fichier: Path = typer.Argument(..., callback=_topologie,
         typer.echo("2. Le certificat de l'AC n'existe pas encore : le reverse proxy n'a pas été déployé.")
 
 
+# --- Projets : actions sur toutes leurs VM (« Mes VMs » de l'interface) ----------------------------------------
+projet_app = typer.Typer(help="Démarrer, arrêter ou ramener au départ toutes les VM d'un projet.", no_args_is_help=True)
+app.add_typer(projet_app, name="projet")
+PROJET = typer.Argument(..., help="Nom du projet, ou « sans-projet » pour les VM non rangées")
+
+
+def _apres_creation(params, hyperviseur: str, lab: str, depart: bool, afficher) -> None:
+    """Point de départ demandé : un échec ici ne remet pas en cause la création, qui a réussi."""
+    if not depart:
+        return
+    from forgewright import seance
+    try:
+        seance.poser_depart(params, hyperviseur, lab, afficher, automatique=True)
+    except Exception as exc:  # noqa: BLE001
+        afficher(f"  ! point de départ pas pris ({exc}) : à refaire depuis « Gérer » dans Mes VMs")
+
+
+def _seance(action, message: str, cible: str) -> None:
+    from forgewright import seance
+
+    params, journal = _contexte()
+    try:
+        nombre = action(params, seance)
+    except (seance.ErreurSeance, ValueError) as exc:
+        journal.error("%s (%s) : %s", message, cible, exc)
+        _erreur(exc)
+    journal.info("%s (%s) : %d", message, cible, nombre)
+    typer.secho(f"{message} : {nombre}.", fg=typer.colors.GREEN)
+
+
+@projet_app.command("liste")
+def projet_liste() -> None:
+    """Liste les projets et ce qu'ils contiennent."""
+    from forgewright import projets
+
+    params, _ = _contexte()
+    from forgewright import catalogue
+    projets.synchroniser(params, catalogue.labs(params))
+    for projet in [*projets.liste(params), {"id": projets.SANS, "nom": "Sans projet"}]:
+        dedans = projets.contenu(params, projet["id"])
+        noms = [l["nom"] for l in dedans["labs"]] + [v["nom"] for v in dedans["adoptees"]]
+        typer.echo(f"{projet['nom']:<30} {', '.join(noms) or 'vide'}")
+
+
+@projet_app.command("demarrer")
+def projet_demarrer(projet: str = PROJET) -> None:
+    """Démarre toutes les VM d'un projet."""
+    _seance(lambda p, s: s.demarrer(p, s.contenu(p, projet), typer.echo), "VM démarrées", projet)
+
+
+@projet_app.command("arreter")
+def projet_arreter(projet: str = PROJET) -> None:
+    """Arrête proprement toutes les VM d'un projet."""
+    _seance(lambda p, s: s.arreter(p, s.contenu(p, projet), typer.echo), "VM arrêtées", projet)
+
+
+@projet_app.command("poser-depart")
+def projet_poser_depart(projet: str = PROJET) -> None:
+    """Fait de l'état actuel le nouveau point de départ du projet."""
+    _seance(lambda p, s: s.poser_departs(p, s.contenu(p, projet), typer.echo), "Points de départ pris", projet)
+
+
+@projet_app.command("revenir")
+def projet_revenir(projet: str = PROJET, oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation")) -> None:
+    """Ramène tout le projet à son point de départ (ce qui a été fait depuis dans les VM est perdu)."""
+    if not oui:
+        typer.confirm(f"Ramener {projet} à son point de départ ? Ce qui a été fait depuis dans ses VM sera perdu.", abort=True)
+    _seance(lambda p, s: s.revenir(p, s.contenu(p, projet), typer.echo), "Infras revenues au départ", projet)
+
+
+@app.command("fin-de-seance")
+def fin_de_seance() -> None:
+    """Arrête proprement toutes les VM gérées par ForgeWright, tous projets confondus."""
+    _seance(lambda p, s: s.arreter(p, s.tout(p), typer.echo), "VM arrêtées", "toutes")
+
+
 # --- Une seule VM : machine d'un lab ou VM adoptée (« Mes VMs » de l'interface) ------------------------------
 machine_app = typer.Typer(help="Démarrer, arrêter, afficher, photographier ou supprimer une VM (lab ou VM adoptée).",
                           no_args_is_help=True)
@@ -2209,6 +2291,7 @@ def virtualbox_plan_modif(fichier: Path = typer.Argument(..., callback=_topologi
 def virtualbox_appliquer(
     fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie modifié"),
     oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
+    depart: bool = typer.Option(False, "--depart", help="Refaire ensuite le point de départ (projet revenir)"),
 ) -> None:
     """Applique le fichier modifié au lab VirtualBox : instantanés, changements, contrôle, retour arrière si échec."""
     from forgewright import lab as labs
@@ -2243,5 +2326,6 @@ def virtualbox_appliquer(
         journal.error("Lab VirtualBox %s : modification annulée : %s", plan.lab, exc)
         _erreur(exc)
     journal.info("Lab VirtualBox %s : %d changement(s) appliqué(s)", plan.lab, nombre)
+    _apres_creation(params, "virtualbox", plan.lab, depart, suivre)
     typer.secho(f"{nombre} changement(s) appliqué(s) et vérifié(s) en {(horloge.secondes() - debut) / 60:.0f} min.",
                 fg=typer.colors.GREEN)

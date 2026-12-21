@@ -1,3 +1,3 @@
 """ForgeWright : déploiement automatisé d'infrastructures réseau virtuelles."""
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"

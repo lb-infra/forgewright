@@ -3,7 +3,29 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.5.0 - 21/12/2026
+## 2.6.0 - 22/12/2026
+
+Les VM se rangent par projet, et un TP se refait autant de fois qu'on veut.
+
+- **Projets** : dossiers nommés dans Mes VMs, ouverts ou repliés d'une fois sur l'autre, avec « Tout démarrer » et « Tout
+  arrêter ». Le projet se choisit en premier à la création. Un pare-feu au plus par projet ; un nom de VM n'y sert qu'une fois,
+  mais deux projets peuvent avoir les mêmes noms. Supprimer un projet laisse ses VM dans « Sans projet ». Les infras déjà en
+  place reçoivent un projet à leur nom.
+- **Pare-feu installé seul** depuis « Mon PC », puis VM ajoutées une à une dans ses zones. Toutes les fonctionnalités sont
+  proposées dès qu'une zone est choisie, chacune avec une phrase d'explication.
+- **Point de départ** : instantané de tout le projet à la fin d'une création, refait après chaque modification ; « Revenir au
+  départ » y ramène toutes ses VM.
+- **Fin de séance** : éteint proprement toutes les VM, tous projets confondus.
+- **Schéma réseau** d'un projet, dessiné à partir de ses VM, à télécharger en PNG ou en SVG. Aucun mot de passe n'y figure.
+- **Mes VMs** en tableau (nom, système, réseau, adresse IP, état, actions). « Connexion » réunit adresse, liens, identifiant et
+  mot de passe à la demande ; « Plus... » les actions moins courantes. Une VM en création y apparaît tout de suite.
+- **Suivi d'une création** : une ligne sous le bouton Créer, à la place du grand encadré. Aspect repris de la maquette « Braise ».
+- Commandes `forgewright projet liste | demarrer | arreter | revenir | poser-depart` et `forgewright fin-de-seance` ; option
+  `--depart` de `deployer` et `appliquer`.
+- Corrections : une VM VirtualBox créée à la main et portant le nom d'une nouvelle VM bloque la création au lieu d'être prise
+  pour un reste à effacer ; le relais DHCP du pare-feu est refait quand un contrôleur de domaine arrive après lui.
+
+## 2.5.0 - 21/12/2026 (non publiée)
 
 Interface entièrement repensée pour un étudiant qui débute : une seule page pour créer et gérer ses VM.
 

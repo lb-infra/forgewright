@@ -33,7 +33,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from forgewright import __version__, adoption, assistant, catalogue, creation, fenetre, reglages
+from forgewright import __version__, adoption, assistant, catalogue, creation, fenetre, projets, reglages
 from forgewright.config import Parametres
 
 COOKIE = "forgewright_session"
@@ -64,10 +64,11 @@ class Tache:
     """Commande ForgeWright lancée depuis la page, suivie ligne par ligne, avec son avancement."""
 
     def __init__(self, titre: str, cible: str, arguments: list[str], retour: str, action: str = "", lab: str = "",
-                 hyperviseur: str = ""):
+                 hyperviseur: str = "", concerne: tuple[str, ...] = ()):
         self.id = secrets.token_hex(6)
         self.titre, self.cible, self.arguments, self.retour = titre, cible, arguments, retour
         self.action, self.lab, self.hyperviseur = action, lab, hyperviseur
+        self.concerne = concerne   # action sur plusieurs infras ou VM : cibles occupées en plus de la sienne
         self.vue = False   # erreur refermée par l'utilisateur
         self.lignes: list[str] = []
         self.fin: str = ""   # vide tant qu'elle tourne, sinon « réussie » ou le message d'échec
@@ -232,24 +233,25 @@ class Interface:
 
     # Tâches ------------------------------------------------------------------------------------
     def occupe(self, cible: str) -> bool:
-        """Une infra et ses VM ne changent pas en même temps : l'une attend l'autre."""
-        for t in self.en_cours():
-            if t.cible == cible or (t.lab and cible.startswith(f"vm-{t.lab}-") and t.cible == f"lab-{t.lab}"):
-                return True
-            if t.lab and cible == f"lab-{t.lab}":
-                return True
-        return False
+        """Une infra et ses VM ne changent pas en même temps, ni pendant une action sur tout leur projet."""
+        def se_genent(a: str, b: str) -> bool:
+            for x, y in ((a, b), (b, a)):
+                if x == y or (x.startswith("lab-") and y.startswith(f"vm-{x[4:]}-")):
+                    return True
+            return False
+        return any(se_genent(cible, prise) for t in self.en_cours() for prise in (t.cible, *t.concerne))
 
     def lancer(self, titre: str, cible: str, arguments: list[str], retour: str, avec_maitre: bool = False,
-               action: str = "", lab: str = "", hyperviseur: str = "", apres=None) -> Tache:
-        """apres() : appelée si la commande réussit, juste avant d'annoncer la fin. Lance « forgewright <arguments> » ; le mot de passe maître, si la commande en a besoin, passe par un tube."""
-        if self.occupe(cible):
+               action: str = "", lab: str = "", hyperviseur: str = "", apres=None, concerne: tuple[str, ...] = ()) -> Tache:
+        """apres() : appelée si la commande réussit, juste avant d'annoncer la fin. concerne : autres cibles que l'action
+        occupe (toutes les infras d'un projet). Lance « forgewright <arguments> » ; le mot de passe maître, si la commande en a besoin, passe par un tube."""
+        if any(self.occupe(c) for c in (cible, *concerne)):
             raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
         verrou = self.verrous.setdefault(cible, threading.Lock())
         if not verrou.acquire(blocking=False):
             raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
         try:
-            tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur)
+            tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur, concerne)
             from forgewright.cli import ENTREE_MAITRE
             environnement = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", NO_COLOR="1",
                                  COLUMNS="160", FORGEWRIGHT_RACINE=str(self.params.racine))
@@ -388,15 +390,32 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 return self._json(200, {"taches": [t.resume() for t in taches if not t.fin][::-1],
                                         "en_cours": len(self.app.en_cours()), "finies": sum(1 for t in taches if t.fin)})
             if m == ["creer"]:
-                return self._envoyer(200, vues.creer(q("exemple"), q("infra"), q("suivi"), q("onglet")))
+                return self._envoyer(200, vues.creer(q("exemple"), q("infra"), q("onglet"), q("projet")))
             if m == ["guide"]:
                 return self._envoyer(200, vues.guide())
             if m == ["fragment", "mes-vms"]:
                 return self._envoyer(200, vues.mes_vms())
             if m == ["fragment", "autres"]:
                 return self._envoyer(200, vues.autres())
-            if len(m) == 3 and m[:2] == ["fragment", "suivi"] and m[2] in self.app.taches:
-                return self._envoyer(200, vues.suivi(self.app.taches[m[2]]))
+            if m == ["fragment", "suivi"]:
+                return self._envoyer(200, vues.suivi())
+            if m == ["fragment", "pare-feu"]:
+                projet = q("projet")
+                return self._envoyer(200, vues.pare_feu(projet if projet in ("sans", "nouveau") or projets.existe(self.app.params, projet) else "sans",
+                                                        q("hyperviseur") if q("hyperviseur") in catalogue.LOCAUX else ""))
+            if m == ["fragment", "listes"]:   # projets et zones à jour, sans perdre ce qui est tapé dans le formulaire
+                return self._json(200, {"projets": vues.options_projets(q("projet")), "reseaux": vues.options_reseaux()})
+            if len(m) == 3 and m[:2] == ["fragment", "projet"]:
+                return self._envoyer(200, vues.gerer(m[2]))
+            if len(m) == 6 and m[:2] == ["fragment", "vm"] and m[5] in ("connexion", "plus") and m[2] in catalogue.LOCAUX:
+                return self._envoyer(200, (vues.connexion if m[5] == "connexion" else vues.plus)(m[2], m[3], m[4]))
+            if len(m) == 3 and m[0] == "projet" and m[2] in ("schema", "schema.svg"):
+                projet = self._projet(m[1])
+                if m[2] == "schema":
+                    return self._envoyer(200, vues.schema(projet))
+                fichier = f"schema-{projets.slug(projets.nom(self.app.params, projet))}.svg"
+                return self._envoyer(200, vues.schema_svg(projet), {"Content-Disposition": f'attachment; filename="{fichier}"'}
+                                     if q("telecharger") else None, type_contenu="image/svg+xml")
             if m in (["gestion"], ["taches"]):   # anciennes adresses
                 return self._rediriger("/creer#mes-vms")
             if m[0] == "infra" and len(m) == 2:
@@ -418,6 +437,12 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             return self._erreur(400, "Erreur", str(exc))
         self._erreur(404, "Page introuvable", "Cette page n'existe pas.")
+
+    def _projet(self, identifiant: str) -> str:
+        """Identifiant d'un projet pris dans une adresse ; « sans » : les VM qui ne sont dans aucun projet."""
+        if identifiant != "sans" and not projets.existe(self.app.params, identifiant):
+            raise ValueError("projet inconnu : recharge la page")
+        return projets.SANS if identifiant == "sans" else identifiant
 
     def _json(self, code: int, donnees: dict) -> None:
         self._envoyer(code, json.dumps(donnees, ensure_ascii=False), type_contenu="application/json; charset=utf-8")
@@ -492,6 +517,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 return self._creer(champs, champ)
             if len(m) == 4 and m[0] == "lab" and m[3] == "secrets":
                 return self._envoyer(200, self._vues().lab(m[1], m[2], self._secrets(m[1], m[2])))
+            if len(m) == 4 and m[0] == "lab" and m[3] == "secret":
+                return self._json(200, {"valeur": self._secrets(m[1], m[2]).get(champ("cle"), "")})
             resultat = self._action(m, champs, champ)
         except Exception as exc:  # noqa: BLE001 - action refusée : la raison est montrée là où l'on a cliqué
             message = str(exc) or exc.__class__.__name__
@@ -530,9 +557,23 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             if champ("confirmer") != m[1]:
                 raise ValueError("confirmation incorrecte : tape exactement le nom de l'infra")
             assistant.chemin(params, m[1]).unlink()
+            projets.oublier(params, projets.cle_lab(m[1]))
             return "/creer#mes-vms"
+        if m == ["ranger"]:
+            projets.deplacer(params, champ("cle"), self._projet(champ("projet")))
+            return "/creer#mes-vms"
+        if m == ["projet", "creer"]:
+            projets.noter_volet(params, projets.creer(params, champ("nom")), True)
+            return "/creer#mes-vms"
+        if len(m) == 3 and m[0] == "projet":
+            return self._action_projet(self._projet(m[1]), m[2], champ)
+        if m == ["fin-de-seance"]:
+            return self._sur_plusieurs("Fin de séance", "fin-de-seance", ["fin-de-seance"], "arreter",
+                                       {"labs": app.labs(), "adoptees": adoption.adoptees(params)})
         if len(m) == 2 and m[0] == "adopter" and m[1] in catalogue.LOCAUX:
-            adoption.adopter(params, m[1], champs.get("ref", []))
+            nouvelles = adoption.adopter(params, m[1], champs.get("ref", []))
+            if any(not v["groupe"] for v in nouvelles):
+                projets.noter_volet(params, projets.SANS, True)   # c'est là qu'elles arrivent
             return "/creer#mes-vms"
         if len(m) == 6 and m[0] == "lab" and m[3] == "vm":
             return self._action_vm(m[1], m[2], m[4], m[5], champ("confirmer"))
@@ -572,30 +613,41 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self._json(200, {"lignes": {}, "resume": vues.resume(None, str(exc))})
         site = compo.donnees.get("site", {})
-        self._json(200, {"lignes": {l.cle: l.pris for l in compo.lignes}, "lab": compo.lab, "site": site.get("id"),
+        self._json(200, {"lignes": {l.cle: l.pris for l in compo.lignes}, "projet": compo.projet_nom, "site": site.get("id"),
                          "domaine": site.get("domaine", ""), "netbios": site.get("netbios", ""), "resume": vues.resume(compo)})
 
     def _creer(self, champs: dict, champ) -> None:
         params = self.app.params
         compo = creation.composer(params, champs)
+        installation = champ("onglet") == "parefeu"
         if compo.erreurs:
             raise ValueError("à corriger d'abord : " + " ; ".join(compo.erreurs))
         if compo.manquants:
             raise ValueError("modèle(s) à préparer d'abord : " + ", ".join(creation.NOMS_MODELES[m] for m in compo.manquants))
         if self.app.occupe(f"lab-{compo.lab}"):
             raise ValueError("une action est déjà en cours sur cette infra : attends qu'elle se termine")
+        creation.verifier_hyperviseur(compo)
         fichier = assistant.chemin(params, compo.lab)
         avant = fichier.read_text(encoding="utf-8") if fichier.is_file() else None
         creation.enregistrer(params, compo, champ("exemple"))
+        nouveau_projet = compo.projet is None
         try:
-            tache = self._deployer(compo.lab)
-        except Exception:   # rien n'a démarré : la description d'avant est remise en place
+            if nouveau_projet:
+                compo.projet = projets.creer(params, compo.projet_nom)
+            projets.ranger(params, projets.cle_lab(compo.lab), compo.projet, derniere=True)
+            seule = next((l.pris["nom"] for l in compo.lignes if l.cle == "v"), "")
+            titre = f"Pare-feu du projet {compo.projet_nom}" if installation else f"Création de {seule}" if seule else ""
+            tache = self._deployer(compo.lab, titre)
+        except Exception:   # rien n'a démarré : la description et le rangement d'avant sont remis en place
             fichier.write_text(avant, encoding="utf-8") if avant is not None else fichier.unlink(missing_ok=True)
+            if avant is None:
+                projets.oublier(params, projets.cle_lab(compo.lab))
+            if nouveau_projet and compo.projet:
+                projets.supprimer(params, compo.projet)
             raise
-        page = f"/creer?suivi={tache.id}"
-        self._json(200, {"page": page}) if self._script else self._rediriger(page)
+        self._json(200, {"tache": tache.id, "projet": compo.projet or "sans"}) if self._script else self._rediriger("/creer")
 
-    def _deployer(self, nom: str) -> Tache:
+    def _deployer(self, nom: str, titre: str = "") -> Tache:
         """Crée une infra décrite, reprend sa création, ou applique ses modifications si elle est déjà en place."""
         params = self.app.params
         donnees = assistant.lire(params, nom)
@@ -606,12 +658,49 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             raise ValueError(f"{LIBELLES[hyperviseur]} n'est pas installé sur ce PC")
         deploye = self.app.deploiement(nom)
         action = "appliquer" if deploye and deploye["complet"] else "deployer"
-        arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", action, str(assistant.chemin(params, nom))]
+        arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", action, str(assistant.chemin(params, nom)), "--depart"]
         if action == "appliquer":
             arguments.append("--oui")
-        titre = f"{'Modification' if action == 'appliquer' else 'Création'} de {nom}"
+        range_dans = projets.nom(params, projets.place(params, projets.cle_lab(nom)))
+        titre = titre or f"{'Modification' if action == 'appliquer' else 'Création'} de {nom if range_dans == 'Sans projet' else range_dans}"
         return self.app.lancer(titre, f"lab-{nom}", arguments, "/creer#mes-vms", avec_maitre=True, action=action, lab=nom,
                                hyperviseur=hyperviseur)
+
+    # Projets ---------------------------------------------------------------------------------------
+    def _action_projet(self, projet: str, action: str, champ) -> Tache | str:
+        params, nom = self.app.params, projets.nom(self.app.params, projet)
+        if action == "volet":
+            projets.noter_volet(params, projet, champ("ouvert") == "1")
+            return "/creer#mes-vms"
+        if action in ("arreter", "demarrer"):
+            titre = f"{'Arrêt' if action == 'arreter' else 'Démarrage'} de {nom}"
+        elif not projet:
+            raise ValueError("« Sans projet » n'est pas un projet : range d'abord ces VM")
+        elif action == "renommer":
+            projets.renommer(params, projet, champ("nom"))
+            return "/creer#mes-vms"
+        elif action == "supprimer":
+            if champ("confirmer") != projet:
+                raise ValueError("suppression non confirmée")
+            projets.supprimer(params, projet)
+            return "/creer#mes-vms"
+        elif action == "poser-depart":
+            titre = f"Point de départ de {nom}"
+        elif action == "revenir":
+            if champ("confirmer") != projet:
+                raise ValueError("retour au départ non confirmé")
+            titre = f"Retour au départ de {nom}"
+        else:
+            raise ValueError(f"action inconnue : {action}")
+        arguments = ["projet", action, projet or "sans-projet"] + (["--oui"] if action == "revenir" else [])
+        return self._sur_plusieurs(titre, f"projet-{projet or 'sans'}", arguments, action, projets.contenu(params, projet))
+
+    def _sur_plusieurs(self, titre: str, cible: str, arguments: list[str], action: str, dedans: dict) -> Tache:
+        concerne = tuple([f"lab-{l['nom']}" for l in dedans["labs"]]
+                         + [f"vm-@{v['hyperviseur']}-{v['ref']}" for v in dedans["adoptees"]])
+        if not concerne:
+            raise ValueError("aucune VM ici")
+        return self.app.lancer(titre, cible, arguments, "/creer#mes-vms", action=action, concerne=concerne)
 
     # Labs et VM ------------------------------------------------------------------------------------
     def _action_lab(self, hyperviseur: str, nom: str, action: str, confirmer: str) -> Tache:
@@ -630,7 +719,9 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         else:
             raise ValueError(f"action inconnue : {action}")
         titre = {"verifier": "Contrôle", "arreter": "Arrêt", "demarrer": "Démarrage", "detruire": "Suppression"}[action]
-        return self.app.lancer(f"{titre} de {nom}", f"lab-{nom}", arguments, "/creer#mes-vms",
+        range_dans = projets.nom(self.app.params, projets.place(self.app.params, projets.cle_lab(nom)))
+        affiche = nom if range_dans == "Sans projet" else range_dans if lab["pare_feu"] else nom
+        return self.app.lancer(f"{titre} de {affiche}", f"lab-{nom}", arguments, "/creer#mes-vms",
                                avec_maitre=action in ("verifier", "detruire"), action=action, lab=nom, hyperviseur=hyperviseur,
                                apres=(lambda: self._oublier(self.app, nom)) if action == "detruire" else None)
 
@@ -639,6 +730,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         """Infra supprimée : sa description part avec elle (sinon elle resterait dans la liste, « pas encore créée »)."""
         if not app.deploiement(nom) and assistant.existe(app.params, nom):
             assistant.chemin(app.params, nom).unlink()
+        if not app.deploiement(nom):
+            projets.oublier(app.params, projets.cle_lab(nom))
 
     def _action_vm(self, hyperviseur: str, nom: str, machine: str, action: str, confirmer: str) -> Tache | str:
         from forgewright.actions_vm import ACTIONS
@@ -654,6 +747,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 if self.app.occupe(f"vm-{nom}-{machine}"):
                     raise ValueError("une action est en cours sur cette VM : attends qu'elle se termine")
                 adoption.relacher(params, hyperviseur, [machine])
+                projets.oublier(params, projets.cle_adoptee(hyperviseur, machine))
                 return "/creer#mes-vms"
         else:
             self.app.lab(hyperviseur, nom)
@@ -668,7 +762,9 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Écran", "instantane": "Instantané",
                    "supprimer": "Suppression"}[action]
         return self.app.lancer(f"{libelle} de {affiche}", f"vm-{nom}-{machine}", arguments, "/creer#mes-vms", action=action,
-                               lab="" if adoptee else nom, hyperviseur=hyperviseur)
+                               lab="" if adoptee else nom, hyperviseur=hyperviseur,
+                               apres=(lambda: projets.oublier(params, projets.cle_adoptee(hyperviseur, machine)))
+                               if adoptee and action == "supprimer" else None)
 
     def _secrets(self, hyperviseur: str, nom: str) -> dict:
         from forgewright.journal import obtenir_journal

@@ -194,7 +194,7 @@ def _retirer_du_lab(params: Parametres, cible: Cible, afficher) -> None:
     etat = module.lire_etat(params, cible.lab)
     if etat["machines"][cible.nom]["modele"] == "opnsense":
         raise ErreurAction("Le pare-feu relie toutes les zones : pour l'enlever, supprimer l'infra entière.")
-    if len([m for m in etat["machines"].values() if m["modele"] != "opnsense"]) == 1:
+    if len(etat["machines"]) == 1:   # avec un pare-feu, il peut rester seul : on y ajoute ensuite d'autres VM
         raise ErreurAction(f"{cible.nom} est la dernière machine : supprimer l'infra {cible.lab} entière.")
     vms = etat.get("plan", {}).get("vms", {})
     dependants = [n for n, vm in vms.items() if cible.nom in vms and n != cible.nom and _depend_de(vm, vms[cible.nom])]

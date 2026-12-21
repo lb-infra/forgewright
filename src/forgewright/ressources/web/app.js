@@ -27,7 +27,7 @@
   const texteErreur = (e) => (e instanceof TypeError ? HORS_LIGNE : e.message);
 
   // Morceaux de page relus au serveur ------------------------------------------------------------------
-  const mesVms = $("#mes-vms"), suivi = $("#suivi"), autres = $("#autres"), formulaire = $("#creation");
+  const mesVms = $("#mes-vms-liste"), suivi = $("#suivi"), autres = $("#autres"), formulaire = $("#creation");
 
   let relecture = 0;
   async function relireVms() {
@@ -37,23 +37,60 @@
     if (!r.ok || numero !== relecture) return;
     const html = await r.text();
     // Ce que l'utilisateur a ouvert ou tapé est relevé au dernier moment, puis remis en place.
-    const fermes = new Set($$("details.groupe", mesVms).filter((d) => !d.open).map((d) => d.id));
-    const bulle = $("details.suppression[open] form", mesVms);
-    const garde = bulle && { action: bulle.getAttribute("action"), texte: $("[name=confirmer]", bulle).value,
-                             focus: bulle.contains(document.activeElement) && document.activeElement.tagName };
+    const volets = new Map($$("details.volet", mesVms).map((d) => [d.id, { ouvert: d.open, detail: $("[data-detail] > .detail", d), source: $("[data-detail]", d).dataset.source }]));
+    const actif = document.activeElement && mesVms.contains(document.activeElement) ? document.activeElement : null;
     mesVms.innerHTML = html;
-    $$("details.groupe", mesVms).forEach((d) => { if (fermes.has(d.id)) d.open = false; });
-    const f = garde && $$("details.suppression form", mesVms).find((x) => x.getAttribute("action") === garde.action);
-    if (f) {
-      f.closest("details").open = true;
-      $("[name=confirmer]", f).value = garde.texte;
-      if (garde.focus) $(garde.focus === "INPUT" ? "[name=confirmer]" : "button", f).focus();
+    $$("details.volet", mesVms).forEach((d) => {
+      const avant = volets.get(d.id);
+      if (!avant) return;
+      d.open = avant.ouvert;
+      d.dataset.etat = avant.ouvert ? "1" : "0";
+      if (avant.detail) { const hote = $("[data-detail]", d); hote.append(avant.detail); hote.dataset.source = avant.source; }
+    });
+    if (actif && actif.isConnected) actif.focus();
+    const fin = $("[data-fin-seance]");
+    if (fin) {
+      const n = +($("[data-allumees]", mesVms) || { dataset: {} }).dataset.allumees || 0;
+      fin.hidden = !n;
     }
   }
+  // Volets : ouverts ou repliés d'une fois sur l'autre (gardé par ForgeWright, le navigateur n'y suffit pas).
+  if (mesVms) mesVms.addEventListener("toggle", (ev) => {
+    const d = ev.target;
+    if (!d.matches || !d.matches("details.volet")) return;
+    const etat = d.open ? "1" : "0";
+    if (d.dataset.etat === etat) return;   // simple affichage, pas un clic
+    d.dataset.etat = etat;
+    poster(d.dataset.volet, "ouvert=" + etat).catch(() => {});
+  }, true);
+
+  async function ouvrirPanneau(bouton) {
+    const adresse = bouton.dataset.panneau, volet = bouton.closest("details.volet"), hote = $("[data-detail]", volet);
+    if (hote.dataset.source === adresse && hote.firstChild) { fermerPanneau(hote); return; }
+    const r = await appeler(adresse);
+    if (!r.ok) { erreurPres(bouton, "Détails indisponibles."); return; }
+    hote.innerHTML = await r.text();
+    hote.dataset.source = adresse;
+    volet.open = true;
+    hote.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const fermer = $("[data-fermer]", hote);
+    if (fermer) fermer.focus({ preventScroll: true });
+  }
+  function fermerPanneau(hote) { hote.replaceChildren(); delete hote.dataset.source; }
+  async function relirePanneaux() {   // après une action : dates et boutons du panneau ouvert à jour
+    await Promise.all($$("[data-detail]", mesVms).filter((h) => h.dataset.source).map(async (h) => {
+      const r = await appeler(h.dataset.source);
+      if (!r.ok) { fermerPanneau(h); return; }
+      const saisie = h.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
+      if (!saisie) h.innerHTML = await r.text();
+    }));
+  }
   async function relireSuivi() {
-    if (!suivi || !suivi.dataset.suivi) return;
-    const r = await appeler("/fragment/suivi/" + suivi.dataset.suivi);
-    if (r.ok) suivi.innerHTML = await r.text();
+    if (!suivi) return;
+    const r = await appeler("/fragment/suivi");
+    if (!r.ok) return;
+    const html = await r.text();
+    if (suivi.dataset.html !== html) { suivi.innerHTML = html; suivi.dataset.html = html; }
   }
   async function relireAutres() {
     if (!autres || !autres.open) return;
@@ -63,8 +100,45 @@
   if (autres) autres.addEventListener("toggle", () => relireAutres().catch(() => {}));
 
   async function relireTout() {
-    await Promise.all([relireVms(), relireSuivi(), relireAutres()]);
+    await Promise.all([relireVms(), relireSuivi(), relireAutres(), relireListes()]);
+    if (mesVms) await relirePanneaux();
+    await relirePareFeu();
     if (formulaire) apercu();
+  }
+
+  // Projet choisi : ses zones dans « Réseau », son pare-feu dans « Mon PC » -------------------------------------
+  const projet = $("[data-projet-choix]");
+  async function relireListes() {
+    if (!projet) return;
+    const choisi = projet.value, reseau = $("[data-reseau]", formulaire), zone = reseau.value;
+    const r = await appeler("/fragment/listes?projet=" + encodeURIComponent(choisi));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (document.activeElement !== projet) { projet.innerHTML = d.projets; projet.value = choisi; if (!projet.value) projet.value = "sans"; }
+    if (document.activeElement !== reseau) { reseau.innerHTML = d.reseaux; reseau.value = zone; }
+  }
+  let zonesVues = "";
+  function ajusterReseau() {
+    // Seules les zones du projet et de l'hyperviseur choisis restent ; une zone neuve est prise d'office.
+    const reseau = $("[data-reseau]", formulaire), hyperviseur = ($("input[name=hyperviseur]:checked", formulaire) || {}).value;
+    const zones = [...reseau.options].filter((o) => o.dataset.projet);
+    zones.forEach((o) => { o.hidden = o.disabled = o.dataset.projet !== projet.value || o.dataset.hyperviseurInfra !== hyperviseur; });
+    const libres = zones.filter((o) => !o.disabled), cle = libres.map((o) => o.value).join();
+    const pris = reseau.selectedOptions[0];
+    if (!pris || pris.disabled) reseau.value = libres.length ? libres[0].value : "nat";
+    else if (cle !== zonesVues && libres.length && !pris.dataset.projet) reseau.value = libres[0].value;
+    zonesVues = cle;
+  }
+  async function relirePareFeu() {
+    const hote = $("#pare-feu");
+    if (!hote || !projet) return;
+    const hyperviseur = ($("input[name=hyperviseur]:checked", formulaire) || {}).value || "";
+    const r = await appeler("/fragment/pare-feu?projet=" + encodeURIComponent(projet.value) + "&hyperviseur=" + hyperviseur);
+    if (!r.ok) return;
+    const html = await r.text();
+    if (hote.dataset.html === html) return;   // rien de neuf : les cases cochées restent
+    hote.innerHTML = html;
+    hote.dataset.html = html;
   }
 
   // Activité ----------------------------------------------------------------------------------------------
@@ -120,7 +194,7 @@
       finies = d.finies; enCours = d.en_cours;
       if (change && mesVms) await relireTout();
       else if (fini && ($("[data-recharger]") || $("#iso"))) window.location.reload();
-      else if (d.en_cours) await relireSuivi();
+      else if (d.en_cours) { await relireSuivi(); if (suivi && suivi.childElementCount) await relireVms(); }
     } catch (e) { /* interface arrêtée : nouvel essai */ }
     minuterie = setTimeout(activite, delai);
   }
@@ -132,7 +206,7 @@
 
   // Actions sans changer de page -----------------------------------------------------------------------------
   function erreurPres(element, message) {
-    const hote = element.closest(".vm, .groupe, .modele-etat, .resume, .panneau") || element.parentElement;
+    const hote = element.closest(".detail, .volet-corps, .modele-etat, #resume, #pare-feu, #nouveau-projet, #autres, .panneau, .carte") || element.parentElement;
     $$(".erreur-action", hote).forEach((x) => x.remove());
     const p = document.createElement("p");
     p.className = "alerte erreur-action";
@@ -154,16 +228,14 @@
   }
   async function agir(bouton, adresse, corps) {
     occuper(bouton);
-    const bulle = bouton.closest("details.suppression");
+    const bulle = bouton.closest("details.suppression"), nouveau = bouton.closest("#nouveau-projet");
     try {
       const d = await poster(adresse, corps);
       if (bulle) bulle.open = false;
-      if (/\/reprendre$/.test(adresse) && d.tache && suivi) {
-        suivi.dataset.suivi = d.tache;
-        suivi.scrollIntoView({ block: "center" });
-      }
+      if (nouveau) { nouveau.reset(); nouveau.hidden = true; $("[data-ouvrir=nouveau-projet]").setAttribute("aria-expanded", "false"); }
+      if (/\/(supprimer|relacher|detruire)$|^\/ranger$/.test(adresse)) $$("[data-detail]", mesVms || document).forEach(fermerPanneau);
       if (mesVms) await relireTout();
-      else if (!d.tache || $("#iso")) { window.location.reload(); return; }
+      else if (!d.tache || $("#iso") || $("[data-recharger]")) { window.location.reload(); return; }
       activite();
       if (mesVms) liberer(bouton);
     } catch (e) {
@@ -171,22 +243,84 @@
       erreurPres(bouton, texteErreur(e));
     }
   }
+  async function motDePasse(champ) {
+    const d = await poster(champ.dataset.secret, "cle=" + encodeURIComponent(champ.dataset.cle));
+    if (!d.valeur) throw new Error("Ce mot de passe n'est pas dans le coffre.");
+    return d.valeur;
+  }
+  async function voir(b) {
+    const champ = b.closest(".secret-champ"), secret = $(".secret", champ);
+    if (b.dataset.vu) { secret.textContent = "\u2022".repeat(8); b.textContent = "Voir"; delete b.dataset.vu; return; }
+    secret.textContent = await motDePasse(champ);
+    b.textContent = "Masquer";
+    b.dataset.vu = "1";
+  }
+  async function copier(b) {
+    await navigator.clipboard.writeText(await motDePasse(b.closest(".secret-champ")));
+    b.textContent = "Copié";
+    setTimeout(() => { b.textContent = "Copier"; }, 1800);
+  }
+  async function creer(bouton, onglet) {
+    occuper(bouton);
+    try {
+      const envoi = new URLSearchParams(new FormData(formulaire));
+      if (onglet) envoi.set("onglet", onglet);
+      const d = await poster("/creer", envoi.toString());
+      if ($("input[name=infra]", formulaire).value) { window.location.assign("/creer#mes-vms"); return; }
+      if (onglet !== "parefeu") $$("[data-machine=v] input[type=text]", formulaire).forEach((x) => { x.value = ""; });
+      await relireListes();
+      if (projet && d.projet) { projet.value = d.projet; zonesVues = ""; }
+      await relireVms();
+      const volet = document.getElementById("projet-" + d.projet);
+      if (volet) volet.open = true;
+      await relireTout();
+      activite();
+      suivi.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      liberer(bouton);
+    } catch (e) {
+      liberer(bouton);
+      erreurPres(bouton, texteErreur(e));
+    }
+  }
+  function enImage(b) {   // schéma en PNG, deux fois plus fin, pour un compte rendu
+    const image = new Image();
+    image.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth * 2; c.height = image.naturalHeight * 2;
+      c.getContext("2d").drawImage(image, 0, 0, c.width, c.height);
+      c.toBlob((blob) => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = b.dataset.nom;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      });
+    };
+    image.src = b.dataset.png;
+  }
   document.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
     if (!b) return;
     if (b.dataset.action) { ev.preventDefault(); agir(b, b.dataset.action); return; }
-    if (b.dataset.voir !== undefined) {
-      const champ = b.closest(".secret-champ"), secret = $(".secret", champ);
-      secret.hidden = !secret.hidden;
-      $(".points", champ).hidden = !secret.hidden;
-      b.textContent = secret.hidden ? "Voir" : "Masquer";
+    const oups = (e) => erreurPres(b, texteErreur(e));
+    if (b.dataset.voir !== undefined) { voir(b).catch(oups); return; }
+    if (b.dataset.copier !== undefined) { copier(b).catch(oups); return; }
+    if (b.dataset.panneau) { ev.preventDefault(); ouvrirPanneau(b).catch(oups); return; }
+    if (b.dataset.fermer !== undefined) { fermerPanneau(b.closest("[data-detail]")); return; }
+    if (b.dataset.replier !== undefined) { $$("details.volet", mesVms).forEach((d) => { d.open = false; }); return; }
+    if (b.dataset.installer !== undefined) { creer(b, "parefeu"); return; }
+    if (b.dataset.png) { enImage(b); return; }
+    if (b.dataset.editerZones !== undefined) {
+      const ouvert = $("#zones").classList.toggle("editer");
+      b.setAttribute("aria-expanded", String(ouvert));
+      if (ouvert) $("#zones .adresse input").focus();
       return;
     }
     if (b.dataset.ouvrir) {
       const bloc = document.getElementById(b.dataset.ouvrir);
       bloc.hidden = !bloc.hidden;
       b.setAttribute("aria-expanded", String(!bloc.hidden));
-      if (!bloc.hidden) $("input", bloc).focus();
+      if (!bloc.hidden) { const x = $("input:not([hidden]):not(:disabled)", bloc); if (x) x.focus(); }
       return;
     }
     if (b.dataset.retirer) {
@@ -229,10 +363,11 @@
     const onglet = choix.value;
     const hyperviseur = ($("input[name=hyperviseur]:checked", formulaire) || {}).value;
     $$("[data-onglet]", formulaire).forEach((x) => { x.hidden = x.dataset.onglet !== onglet; });
-    $$("[data-hyperviseur]", formulaire).forEach((x) => { x.hidden = !!hyperviseur && x.dataset.hyperviseur !== hyperviseur; });
-    $$("[data-hyperviseur-infra]", formulaire).forEach((x) => { x.disabled = x.dataset.hyperviseurInfra !== hyperviseur; });
     const reseau = $("[data-reseau]", formulaire);
-    if (reseau && reseau.selectedOptions[0] && reseau.selectedOptions[0].disabled) reseau.value = "nat";
+    if (projet) {
+      ajusterReseau();
+      montrer($("[data-nouveau]", formulaire), projet.value === "nouveau");
+    }
     const pareFeu = $("input[name=pare_feu]", formulaire).checked;
     $$("[data-avec-parefeu]", formulaire).forEach((x) => { x.hidden = !pareFeu; });
     $$("[data-sans-parefeu]", formulaire).forEach((x) => { x.hidden = pareFeu; });
@@ -249,8 +384,7 @@
       const ad = $("[data-ad]", m), dns = $("[data-dns]", m);
       if (dns) dns.checked = ad.checked && !ad.disabled;
       if (ad && ad.checked && !ad.disabled) annuaire = true;
-      const domaine = $("[data-zone-infra]", m);
-      if (domaine && reseau) montrer(domaine, reseau.value.startsWith("infra:") && !s.includes("libre"));
+      if (m.dataset.machine === "v") ajusterFonctions(m, s, reseau.selectedOptions[0]);
       const zone = $("[data-zone]", m);
       if (zone) {
         cochees.forEach((z) => { if (![...zone.options].some((o) => o.value === z)) zone.add(new Option(z, z)); });
@@ -258,11 +392,38 @@
       }
       const choisies = $("[data-choisies]", m);
       if (choisies) {
-        choisies.textContent = $$(".cases input:checked", m).filter((x) => !x.closest("[hidden]") && x.dataset.dns === undefined)
-          .map((x) => x.parentElement.textContent.replace(/\s*\(.*\)/, "")).join(", ") || "aucune cochée";
+        const noms = $$(".fonction input:checked", m).filter((x) => !x.disabled).map((x) => $("b", x.parentElement).textContent);
+        choisies.textContent = noms.length ? noms.join(", ") + " - " : "";
       }
     });
+    $$(".fonction, .zone", formulaire).forEach((x) => { const c = $("input[type=checkbox]", x); x.classList.toggle("prise", !!c && c.checked); });
     $$("[data-domaine]", formulaire).forEach((x) => { x.hidden = !(annuaire && onglet === "infra"); });
+  }
+  function ajusterFonctions(m, s, option) {
+    // Onglet « Une VM » : en NAT ou en Bridge, seulement ce qui marche sans adresse fixe ; un seul annuaire par projet.
+    const enZone = !!(option && option.dataset.projet), annuaire = enZone ? option.dataset.annuaire : "";
+    $("[data-ip-zone]", m).hidden = !enZone;
+    let visibles = 0;
+    $$(".fonction", m).forEach((x) => {
+      const valeur = $("input", x).value;
+      let ok = x.dataset.systemes.split(" ").some((y) => s.includes(y)) && (enZone || x.dataset.zoneRequise === undefined);
+      if (valeur === "ad" || valeur === "dhcp") ok = ok && !annuaire;
+      if (valeur === "domaine") {
+        ok = ok && !!annuaire;
+        if (annuaire) $("small", x).textContent = "Rattache la machine au domaine de ce projet (" + annuaire + ").";
+      }
+      montrer(x, ok);
+      visibles += ok;
+    });
+    const dns = $("[data-dns]", m), ad = $("[data-ad]", m);
+    dns.checked = ad.checked && !ad.disabled;
+    dns.disabled = !dns.checked;
+    const mot = $("[data-sans-zone]", m), libre = s.includes("libre");
+    mot.hidden = enZone && visibles > 0;
+    mot.textContent = libre ? "Système installé par toi : rien n'est configuré à l'intérieur."
+      : enZone ? "Rien à cocher pour ce système tant que le projet n'a pas d'Active Directory."
+      : s.includes("linux") ? "Joindre un domaine, MariaDB et HTTPS demandent une zone du pare-feu : installe-le dans « Mon PC »."
+      : "Active Directory, DHCP et la jonction au domaine demandent une zone du pare-feu : installe-le dans « Mon PC ».";
   }
   function remplir(d) {
     Object.keys(d.lignes).forEach((cle) => {
@@ -275,7 +436,7 @@
       $("[data-ressources]", m).textContent = lu("processeurs") + " CPU, " + lu("memoire") + " Go de RAM, disque " + lu("disque") + " Go";
     });
     const poser = (s, t) => { const x = $(s, formulaire); if (x && t) x.placeholder = t; };
-    poser("[data-defaut-lab]", d.lab); poser("[data-defaut-domaine]", d.domaine); poser("[data-defaut-netbios]", d.netbios);
+    poser("[data-defaut-projet]", d.projet); poser("[data-defaut-domaine]", d.domaine); poser("[data-defaut-netbios]", d.netbios);
     if (d.site) $$("[data-site]", formulaire).forEach((x) => { x.textContent = d.site; });
   }
   function corps() {
@@ -301,19 +462,14 @@
   }
   if (formulaire) {
     formulaire.addEventListener("input", apercu);
-    formulaire.addEventListener("change", apercu);
-    formulaire.addEventListener("submit", async (ev) => {
+    formulaire.addEventListener("change", (ev) => {
+      if (ev.target === projet || ev.target.name === "hyperviseur") relirePareFeu().catch(() => {});
+      apercu();
+    });
+    formulaire.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const bouton = $("#resume button.grand");
-      if (!bouton || bouton.disabled) return;
-      occuper(bouton);
-      try {
-        const d = await poster("/creer", corps());
-        window.location.assign(d.page);
-      } catch (e) {
-        liberer(bouton);
-        erreurPres(bouton, texteErreur(e));
-      }
+      if (bouton && !bouton.disabled) creer(bouton);
     });
     // Entrée dans un champ : pas de création par accident, il faut cliquer sur le bouton.
     formulaire.addEventListener("keydown", (ev) => {
@@ -337,7 +493,8 @@
     const fige = $("[data-fige]", formulaire);
     if (fige) fige.addEventListener("click", (ev) => ev.preventDefault());   // infra en place : le pare-feu ne se retire pas
     apercu();
-    if (suivi && suivi.dataset.suivi) suivi.scrollIntoView({ block: "center" });
+    relirePareFeu().catch(() => {});
+    relireVms().catch(() => {});
   }
 
   // Journal d'une tâche, en direct ----------------------------------------------------------------------------------

@@ -39,6 +39,7 @@ def resume_plan(plan: Plan) -> dict:
         "publies": [list(p) for p in plan.publies],
         "bdd": list(plan.bdd) if plan.bdd else None,
         "comptes": sorted(c.identifiant for c in plan.comptes),
+        "relais": dict(plan.relais),
         "flux": [list(f) for f in plan.flux],
         "vms": {
             vm.nom: {"modele": vm.modele, "zone": vm.cartes[0].zone if vm.modele != "opnsense" else "",
@@ -151,6 +152,15 @@ def comparer(deploye: dict, plan: Plan) -> list[Changement]:
                                       ["comptes, OU et groupes créés (" + ", ".join(nouveaux_comptes[:5])
                                        + ("..." if len(nouveaux_comptes) > 5 else "") + ")"]))
     return changements
+
+
+def relais_modifies(deploye: dict, nouveau: dict) -> bool:
+    """Relais DHCP du pare-feu à refaire ? (contrôleur de domaine ajouté après le pare-feu)
+
+    Labs déployés avant la 2.6.0 : relais pas mémorisés ; un serveur DHCP déjà en place avait déjà les siens."""
+    if "relais" not in deploye:
+        return bool(nouveau["relais"]) and not any("dhcp" in vm["roles"] for vm in deploye["vms"].values())
+    return deploye["relais"] != nouveau["relais"]
 
 
 def nouveaux_publies(deploye: dict, nouveau: dict) -> list[str]:
@@ -333,7 +343,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vmware, 
     # Pare-feu : nouvelle configuration (zones, flux, publication) appliquée au redémarrage.
     pare_feu = next((vm for vm in plan.vms if vm.modele == "opnsense"), None)
     if pare_feu and (deplacees or nouveau["zones"] != deploye["zones"] or nouveau["flux"] != deploye.get("flux", [])
-                     or nouveau["proxy"] != deploye["proxy"] or nouveau["publies"] != deploye["publies"]):
+                     or relais_modifies(deploye, nouveau) or nouveau["proxy"] != deploye["proxy"] or nouveau["publies"] != deploye["publies"]):
         vmx = Path(etat["machines"][pare_feu.nom]["vmx"])
         generation = etat.get("generation_pare_feu", 1) + 1
         afficher(f"  {pare_feu.nom} : nouvelle configuration (génération {generation})")

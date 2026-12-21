@@ -1,7 +1,7 @@
 """Pages de l'interface locale (HTML rendu côté serveur, sans dépendance).
 
 Une page fait l'essentiel : « Créer mon lab », avec la création en haut et « Mes VMs » en bas. Les morceaux qui
-changent (Mes VMs, suivi d'une création, résumé) sont des fragments HTML que app.js recharge sans changer de page.
+changent (Mes VMs, suivi d'une création, pare-feu du projet, résumé) sont des fragments HTML que app.js recharge sans changer de page.
 Tout texte venant d'un fichier, d'un formulaire ou d'une commande est échappé.
 """
 
@@ -11,19 +11,22 @@ import html
 import urllib.parse
 from pathlib import Path
 
-from forgewright import __version__, adoption, assistant, catalogue, creation, guide, reglages
-from forgewright.creation import FONCTIONS, NOMS_MODELES, TAILLES, ZONES_COCHEES, famille
+from forgewright import __version__, adoption, assistant, catalogue, creation, guide, projets, reglages, seance
+from forgewright.creation import EXPLICATIONS, FONCTIONS, NOMS_MODELES, TAILLES, ZONES_COCHEES
 from forgewright.modeles import CATALOGUE
 from forgewright.ressources_pc import go, resume as ressources
 from forgewright.topologie import RESEAUX_SIMPLES
 
 LIBELLES = catalogue.HYPERVISEURS
+ZONES_PF = ("serveurs", "clients", "dmz", "admin")   # proposées pour un pare-feu installé seul
+ROMAINS = ("I", "II", "III", "IV")
 COURTS = {"vmware": "VMware", "virtualbox": "VirtualBox", "proxmox": "Proxmox"}
 DUREES = {"debian13": "15 min", "opnsense": "10 à 15 min", "winserver2025-core": "25 à 40 min",
           "winserver2025-gui": "25 à 40 min", "win11": "30 à 45 min"}
 EN_COURS = {"demarrer": "Démarrage en cours", "arreter": "Arrêt en cours", "console": "Ouverture en cours",
             "instantane": "Instantané en cours", "supprimer": "Suppression en cours", "detruire": "Suppression en cours",
-            "deployer": "Création en cours", "appliquer": "Modification en cours", "verifier": "Contrôles en cours"}
+            "deployer": "Création en cours", "appliquer": "Modification en cours", "verifier": "Contrôles en cours",
+            "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours"}
 EXEMPLES_MASQUES = ("essai-proxmox", "essai-web-nextcloud")   # cas particuliers, réservés à la ligne de commande
 
 
@@ -58,6 +61,14 @@ def _choix(options, choisi: str) -> str:
     return "".join(f"<option value='{e(v)}'{' selected' if v == choisi else ''}>{e(t)}</option>" for v, t in options)
 
 
+def icone(chiffre: str) -> str:
+    return f"<span class='icone' aria-hidden='true'>{chiffre}</span>"
+
+
+def url_projet(identifiant: str) -> str:
+    return f"/projet/{q(identifiant or 'sans')}"
+
+
 class Vues:
     def __init__(self, app):
         self.app = app
@@ -75,21 +86,20 @@ class Vues:
                 + ("<script src='/static/app.js'></script>" if script else "") + "</body></html>")
 
     def page(self, titre: str, contenu: str, actif: str = "", fil: str = "") -> str:
-        onglets = (("/", "accueil", "ACCUEIL"), ("/creer", "creer", "CRÉER MON LAB"), ("/creer#mes-vms", "vms", "MES VMS"),
-                   ("/modeles", "modeles", "MODÈLES"), ("/guide", "guide", "GUIDE"))
+        onglets = (("/", "accueil", "ACCUEIL"), ("/creer", "creer", "CRÉER MON LAB"), ("/modeles", "modeles", "MODÈLES"),
+                   ("/guide", "guide", "GUIDE"))
         nav = "".join(f"<a href='{lien}'{' class=actif aria-current=page' if cle == actif else ''}>{libelle}</a>"
                       for lien, cle, libelle in onglets)
-        verrou = ("<form method='post' action='/verrouiller'><button class='secondaire petit' title='Oublie le mot de passe "
+        verrou = ("<form method='post' action='/verrouiller'><button class='lien' title='Oublie le mot de passe "
                   "maître jusqu’au prochain déverrouillage'>Verrouiller</button></form>" if self.app.deverrouille else "")
         return self._document(titre, (
             "<a class='saut' href='#contenu'>Aller au contenu</a>"
-            "<header><div class='ligne'><a class='marque' href='/'><img src='/static/favicon.png' alt=''>"
-            "<span><b>FORGEWRIGHT</b><small>LABS SISR</small></span></a>"
+            "<header><div class='entete-gauche'><a class='marque' href='/'><b>FORGEWRIGHT</b><small>LABS SISR</small></a>"
             f"<nav aria-label='Navigation principale'>{nav}</nav></div>"
-            f"<div class='entete-droite'><span>v{e(__version__)}</span>{verrou}"
-            "<form method='post' action='/quitter'><button class='secondaire petit'>Quitter</button></form></div>"
+            f"<div class='entete-droite'>{verrou}"
+            "<form method='post' action='/quitter'><button class='lien'>Quitter</button></form></div>"
             f"</header><main id='contenu'>{self._bandeau_version()}{fil}{contenu}</main>{self._pastille()}"
-            "<footer><span>ForgeWright - licence MIT - accessible depuis ce PC seulement</span>"
+            f"<footer><span>ForgeWright {e(__version__)} - licence MIT - accessible depuis ce PC seulement</span>"
             f"<span>Données : {e(self.params.racine)}</span></footer>"))
 
     def _bandeau_version(self) -> str:
@@ -147,56 +157,52 @@ class Vues:
     def accueil(self) -> str:
         hyps = catalogue.hyperviseurs()
         modeles = catalogue.modeles(self.params)
-        labs = self.app.labs()
         pc = ressources(self.params.racine)
         installes = [h for h in catalogue.LOCAUX if hyps[h]["present"]]
         prets = {h: sum(1 for m in modeles if m[h]["pret"]) for h in installes}
+        possibles = {h: sum(1 for m in modeles if h == "vmware" or m["virtualbox"]["pris_en_charge"]) for h in installes}
+        meilleur = max(installes, key=lambda h: prets[h], default="")
 
-        def etape(fait: bool, titre: str, texte: str, action: str = "") -> str:
-            return (f"<li class='{'fait' if fait else ''}'><span class='puce'>{'✓' if fait else ''}</span><div><b>{e(titre)}</b>"
-                    f"<p>{texte}</p>{action}</div></li>")
+        def pas(texte: str, etat: str, classe: str) -> str:
+            return f"<li><span>{texte}</span><span class='mono {classe}'>{e(etat)}</span></li>"
 
-        etapes = "".join([
-            etape(bool(installes), "Un hyperviseur",
-                  e(" et ".join(LIBELLES[h] for h in installes) + (" détectés." if len(installes) > 1 else " détecté."))
-                  if installes else "Installe VirtualBox (virtualbox.org) ou VMware Workstation Pro : ils sont gratuits. "
-                                    "Relance ensuite ForgeWright."),
-            etape(True, "Ton mot de passe maître", "Choisi. Le coffre est déverrouillé."),
-            etape(any(prets.values()), "Des modèles prêts",
-                  e(" ; ".join(f"{COURTS[h]} : {n} sur {len(modeles)}" for h, n in prets.items())) or
-                  "Un modèle est un système déjà installé, copié en quelques secondes.",
-                  "<a class='bouton secondaire petit' href='/modeles'>Voir les modèles</a>"),
-            etape(bool(labs), "Ton premier lab", f"{len(labs)} en place. <a href='/creer#mes-vms'>Voir mes VMs</a>" if labs else
-                  "Une VM seule ou toute une infra : c'est le bouton à droite."),
-        ])
+        etapes = (
+            pas("Hyperviseur : " + e(" et ".join(COURTS[h] for h in installes)), "détectés" if len(installes) > 1 else "détecté", "ok")
+            if installes else pas("Installe VirtualBox (virtualbox.org) ou VMware Workstation Pro, gratuits, puis relance ForgeWright.",
+                                  "à installer", "attention"))
+        etapes += pas("Mot de passe maître", "choisi", "ok")
+        if meilleur:
+            n, tout = prets[meilleur], possibles[meilleur]
+            etapes += pas(f"<a href='/modeles'>Modèles de VM</a> ({COURTS[meilleur]})", f"{n} sur {tout} prêt{'s' if n > 1 else ''}",
+                          "ok" if n == tout else "attention")
+        pret = any(prets.values())
+        etat = badge("tu peux commencer", "ok") if pret else badge("il manque un modèle" if installes else "il manque un hyperviseur", "attention")
         visible = reglages.lire(self.params)["vm_visibles"]
         reglage = (
             "<form method='post' action='/reglages' class='entre reglage'><input type='hidden' name='retour' value='/'>"
             f"<input type='hidden' name='vm_visibles' value='{'0' if visible else '1'}'>"
             f"<span>Au démarrage d'une VM, sa fenêtre {'<b>s’ouvre</b>' if visible else '<b>reste cachée</b>'}.</span>"
-            f"<button class='secondaire petit'>{'La cacher' if visible else 'L’ouvrir'}</button></form>")
-        occupee = pc["memoire_totale"] - pc["memoire_dispo"]
-        disque_pris = pc["disque_total"] - pc["disque_libre"]
+            f"<button class='lien'>{'La cacher' if visible else 'L’ouvrir'}</button></form>")
+
+        def jauge(nom: str, libre: int, total: int) -> str:
+            return (f"<div class='jauge'><div class='entre'><span>{nom}</span><b>{go(libre)} libres sur {go(total)}</b></div>"
+                    f"{barre(total - libre, total)}</div>")
+
+        cartes = "".join(
+            f"<li class='panneau carte-etape'><div class='tete'>{icone(chiffre)}<h3>{titre}</h3></div><p>{texte}</p></li>"
+            for chiffre, titre, texte in zip(ROMAINS, ("Choisir", "Cocher", "Forger", "S'entraîner"), (
+                "Une VM seule pour essayer, ou une infra avec son pare-feu et ses zones.",
+                "Ce que chaque machine doit faire : Active Directory, GLPI, Nextcloud...",
+                "ForgeWright crée les machines, les configure et teste le réseau.",
+                "Fais ton TP, puis reviens au départ en un clic pour le refaire.")))
         contenu = (
-            "<div class='accueil'><div class='pile'><h1>Forge ton lab. <em>Entraîne-toi.</em></h1>"
-            "<p class='intro'>Tu décris les machines, ForgeWright les crée, les configure et vérifie que tout marche.</p>"
-            "<div class='grille deux-colonnes'>"
-            f"<section class='panneau'><h2>Premiers pas</h2><ol class='parcours'>{etapes}</ol></section>"
-            "<section class='panneau'><h2>Ce PC</h2>"
-            f"<div class='jauge-ligne'><span>Mémoire</span><b>{go(pc['memoire_dispo'])} libres</b>"
-            f"{barre(occupee, pc['memoire_totale'])}<span class='discret'>sur {go(pc['memoire_totale'])}</span></div>"
-            f"<div class='jauge-ligne'><span>Disque</span><b>{go(pc['disque_libre'])} libres</b>"
-            f"{barre(disque_pris, pc['disque_total'])}<span class='discret'>sur {go(pc['disque_total'])}</span></div>"
-            f"<div class='jauge-ligne'><span>Processeur</span><b>{pc['processeurs']} cœurs logiques</b></div>{reglage}</section></div>"
-            "<details class='panneau depliant'><summary>Comment ça marche</summary><ol class='quatre'>"
-            "<li><b>Tu choisis</b><span>une VM seule, ou une infra avec pare-feu et zones.</span></li>"
-            "<li><b>Tu coches</b><span>ce que chaque machine doit faire : Active Directory, GLPI, Nextcloud...</span></li>"
-            "<li><b>ForgeWright crée</b><span>les machines, les configure et teste le réseau et les services.</span></li>"
-            "<li><b>Tu t'entraînes</b><span>démarrer, arrêter, instantané, suppression : tout est dans Mes VMs.</span></li></ol>"
-            "<p><a href='/guide'>Ouvrir le guide complet</a></p></details></div>"
-            "<a class='fleche' href='/creer'><span>Créer mon lab</span><svg viewBox='0 0 64 40' aria-hidden='true'>"
-            "<path d='M4 20h52M40 5l16 15-16 15' fill='none' stroke='currentColor' stroke-width='6' stroke-linecap='round' "
-            "stroke-linejoin='round'/></svg></a></div>")
+            "<section class='accueil'><div class='accroche'><h1>Forge ton lab.<br><em>Entraîne-toi.</em></h1>"
+            "<p>Choisis une VM ou toute une infra : ForgeWright la crée, la configure et vérifie que tout marche.</p>"
+            "<div class='ligne'><a class='bouton geant' href='/creer'>Créer mon lab</a><a class='suite' href='/guide'>Ouvrir le guide</a></div></div>"
+            f"<div class='panneau ombre-portee'><div class='entre'><h2 class='blanc'>Premiers pas</h2>{etat}</div><ul class='pas'>{etapes}</ul>"
+            f"<h2 class='blanc'>Ce PC</h2>{jauge('Mémoire', pc['memoire_dispo'], pc['memoire_totale'])}"
+            f"{jauge('Disque', pc['disque_libre'], pc['disque_total'])}{reglage}</div></section>"
+            f"<h2 class='grand-titre'>Comment ça marche</h2><ol class='etapes'>{cartes}</ol>")
         return self.page("Accueil", contenu, "accueil")
 
     def guide(self) -> str:
@@ -207,46 +213,53 @@ class Vues:
                                   f"aria-label='Sommaire du guide'><ol>{sommaire}</ol></nav><div class='pile'>{corps}</div></div>", "guide")
 
     # Créer mon lab ------------------------------------------------------------------------------------
-    def creer(self, exemple: str = "", infra: str = "", suivi: str = "", onglet: str = "") -> str:
-        """exemple : point de départ ; infra : infra à modifier ou à terminer ; suivi : création en cours à afficher."""
+    def creer(self, exemple: str = "", infra: str = "", onglet: str = "", projet: str = "") -> str:
+        """exemple : point de départ ; infra : infra à modifier ou à terminer ; projet : projet choisi d'avance."""
         donnees: dict = {}
         if infra:
             donnees = assistant.lire(self.params, infra)
         elif exemple:
             donnees = creation.lire_exemple(self.params, exemple)
+        projets.synchroniser(self.params, self.app.labs())
         deploye = self.app.deploiement(infra) if infra else None
-        seule = bool(infra) and donnees.get("pare-feu", {}).get("type") == "aucun" and len(donnees.get("machines", [])) == 1
         onglet = "infra" if donnees else (onglet if onglet in ("vm", "infra") else "vm")
         site = donnees.get("site", {}).get("id") or assistant.site_libre(self.params)
-        titre = (f"Modifier <em>{e(infra)}</em>" if deploye else f"Terminer <em>{e(infra)}</em>" if infra else "Créer <em>mon lab</em>")
-        tache = self.app.taches.get(suivi)
+        choisi = projet if projets.existe(self.params, projet) else projets.SANS if projet == "sans" else projets.dernier(self.params)
+        nom_projet = projets.nom(self.params, projets.place(self.params, projets.cle_lab(infra))) if infra else ""
+        nom_affiche = nom_projet if nom_projet not in ("", "Sans projet") else infra
+        titre = (f"Modifier <em>{e(nom_affiche)}</em>" if deploye else f"Terminer <em>{e(nom_affiche)}</em>" if infra else "Créer <em>mon lab</em>")
+        bouton_onglet = lambda v, t: (f"<label><input type='radio' name='onglet' value='{v}'{_coche(onglet == v)}><span>{t}</span></label>")  # noqa: E731
+        tete = (f"<div class='entre'><div class='tete'>{icone('II')}<h2>{'Machines' if infra else 'Créer'}</h2></div>"
+                + ("<a class='suite' href='/creer'>Annuler</a><input type='hidden' name='onglet' value='infra'>" if infra else
+                   f"<div class='onglets' role='radiogroup' aria-label='Que créer ?'>{bouton_onglet('vm', 'Une VM')}{bouton_onglet('infra', 'Une infra')}</div>")
+                + "</div>")
         formulaire = (
-            f"<form id='creation' method='post' action='/creer' class='atelier' autocomplete='off'>"
+            "<form id='creation' method='post' action='/creer' class='atelier' autocomplete='off'>"
             f"<input type='hidden' name='infra' value='{e(infra)}'><input type='hidden' name='exemple' value='{e(exemple)}'>"
-            f"{self._environnement(donnees.get('hyperviseur', ''), deploye)}"
-            "<div class='pile'>"
-            + ("" if infra else
-               "<div class='onglets' role='radiogroup' aria-label='Que créer ?'>"
-               f"<label><input type='radio' name='onglet' value='vm'{_coche(onglet == 'vm')}><span><b>Une VM</b>"
-               "<small>une machine pour essayer</small></span></label>"
-               f"<label><input type='radio' name='onglet' value='infra'{_coche(onglet == 'infra')}><span><b>Une infra</b>"
-               "<small>plusieurs machines reliées</small></span></label></div>")
-            + ("<input type='hidden' name='onglet' value='infra'>" if infra else "")
-            + ("" if infra else f"<section class='panneau' data-onglet='vm'>{self._onglet_vm()}</section>")
-            + f"<section class='panneau' data-onglet='infra'>{self._onglet_infra(donnees, exemple, infra, deploye, site, seule)}</section>"
+            f"{self._mon_pc(donnees.get('hyperviseur', ''), deploye, choisi, bool(infra))}"
+            f"<section class='panneau creation'>{tete}"
+            + ("" if infra else f"<div data-onglet='vm' class='colonne'>{self._onglet_vm(choisi)}</div>")
+            + f"<div data-onglet='infra' class='colonne'>{self._onglet_infra(donnees, exemple, infra, deploye, site)}</div>"
             + self._avance(donnees, site, deploye)
-            + f"<section class='panneau resume' id='resume' aria-live='polite'>{self._resume_vide(bool(deploye))}</section>"
-            "</div></form>")
+            + f"<div id='resume' class='colonne' aria-live='polite'><div class='ligne'><button class='grand' disabled>{'Appliquer' if deploye else 'Créer'}</button></div></div>"
+            f"<div id='suivi'>{self.suivi()}</div></section></form>")
+        nouveau = ("<form method='post' action='/projet/creer' data-formulaire id='nouveau-projet' class='bloc doux ligne' hidden>"
+                   "<label class='large'>Nom du nouveau projet<input type='text' name='nom' maxlength='40' required "
+                   "placeholder='ex. TP GLPI, Épreuve E6'></label><button class='petit'>Créer le projet</button></form>")
         contenu = (f"<h1>{titre}</h1><p class='intro'>Un champ vide prend la valeur écrite en gris. "
-                   "Perdu ? Clique sur un <b>?</b> ou ouvre le <a href='/guide' target='_blank'>guide</a>.</p>"
+                   "Perdu ? Clique sur un <b>?</b>.</p>"
                    "<noscript><p class='alerte'>Cette page a besoin de JavaScript : active-le pour 127.0.0.1.</p></noscript>"
-                   f"<div id='suivi' data-suivi='{e(tache.id if tache else '')}'>{self.suivi(tache) if tache else ''}</div>"
-                   f"{formulaire}<section id='mes-vms'>{self.mes_vms()}</section>"
-                   "<details class='panneau depliant' id='autres'><summary>Autres VM de l'hyperviseur</summary>"
-                   "<div id='autres-contenu'><p class='discret'>Recherche des VM...</p></div></details>")
-        return self.page("Modifier une infra" if deploye else "Créer mon lab", contenu, "creer")
+                   f"{formulaire}<section id='mes-vms' class='panneau'><div class='entre'><div class='tete'>{icone('III')}<h2>Mes VMs</h2>{aide('mesvms')}</div>"
+                   "<div class='ligne'><button type='button' class='lien' data-action='/fin-de-seance' data-fin-seance hidden "
+                   "title='Arrête proprement toutes les VM, tous projets confondus'>Fin de séance : tout éteindre</button>"
+                   "<button type='button' class='lien' data-replier>Tout replier</button>"
+                   "<button type='button' class='secondaire petit' data-ouvrir='nouveau-projet' aria-expanded='false'>+ Nouveau projet</button></div></div>"
+                   f"{nouveau}<div id='mes-vms-liste'>{self.mes_vms()}</div>"
+                   "<details class='volet autres' id='autres'><summary><span class='volet-titre'>Mes autres VM, créées sans ForgeWright</span></summary>"
+                   "<div id='autres-contenu' class='volet-corps'><p class='discret'>Recherche des VM...</p></div></details></section>")
+        return self.page("Modifier" if deploye else "Créer mon lab", contenu, "creer")
 
-    def _environnement(self, choisi: str, deploye) -> str:
+    def _mon_pc(self, choisi: str, deploye, projet: str, modification: bool) -> str:
         hyps = catalogue.hyperviseurs()
         premier = choisi or next((h for h in ("virtualbox", "vmware") if hyps[h]["present"]
                                   and "opnsense" in catalogue.modeles_prets(self.params, h)),
@@ -255,49 +268,77 @@ class Vues:
         for h in ("virtualbox", "vmware"):
             present = hyps[h]["present"]
             bloque = not present or (deploye and h != deploye["hyperviseur"])
-            pare_feu = "opnsense" in catalogue.modeles_prets(self.params, h) if present else False
             cartes += (f"<label class='option{' inactif' if bloque else ''}'><input type='radio' name='hyperviseur' value='{h}'"
-                       f"{_coche(h == premier and present)}{' disabled' if bloque else ''} data-parefeu='{'1' if pare_feu else '0'}'>"
-                       f"<div><b>{e(LIBELLES[h])}</b><span>{'détecté' if present else 'pas installé'}</span></div></label>")
+                       f"{_coche(h == premier and present)}{' disabled' if bloque else ''}><b>{e(LIBELLES[h])}</b>"
+                       f"<span class='{'ok' if present else 'discret'}'>{'détecté' if present else 'pas installé'}</span></label>")
         pc = ressources(self.params.racine)
-        en_marche = sum(1 for l in self.app.labs() if l["pare_feu"])
-        opnsense = "".join(
-            f"<p data-hyperviseur='{h}'>" + (badge("modèle prêt", "ok") if "opnsense" in catalogue.modeles_prets(self.params, h) else
-                                             badge("à préparer", "attention") + self._bouton_modele(h, "opnsense")) + "</p>"
-            for h in ("virtualbox", "vmware") if hyps[h]["present"]) or "<p class='discret'>Installe d'abord un hyperviseur.</p>"
+        pare_feu = "" if modification else (f"<div data-onglet='vm'><h3>Pare-feu du projet {aide('parefeu')}</h3><div id='pare-feu'>"
+                                            f"{self.pare_feu(projet, premier)}</div></div>")
         return (
-            "<aside class='panneau environnement'><h2>Mon environnement</h2>"
-            f"<h3>Hyperviseur {aide('hyperviseur')}</h3><div class='choix'>{cartes}</div>"
-            f"<h3>Mémoire</h3><p><b>{go(pc['memoire_dispo'])}</b> libres sur {go(pc['memoire_totale'])}</p>"
-            f"{barre(pc['memoire_totale'] - pc['memoire_dispo'], pc['memoire_totale'])}"
-            f"<h3>Disque</h3><p><b>{go(pc['disque_libre'])}</b> libres sur {go(pc['disque_total'])}</p>"
-            f"{barre(pc['disque_total'] - pc['disque_libre'], pc['disque_total'])}"
-            f"<h3>Pare-feu OPNsense {aide('parefeu')}</h3>{opnsense}"
-            + (f"<p class='discret'>{en_marche} infra(s) avec pare-feu en place.</p>" if en_marche else "")
-            + f"<h3>Coffre {aide('coffre')}</h3><p>{badge('déverrouillé', 'ok')}</p></aside>")
+            f"<aside class='panneau mon-pc'><div class='tete'>{icone('I')}<h2>Mon PC</h2></div>"
+            f"<div><h3>Hyperviseur {aide('hyperviseur')}</h3><div class='choix'>{cartes}</div></div>{pare_feu}"
+            f"<div><h3>Mémoire</h3><p><b>{go(pc['memoire_dispo'])} libres</b> sur {go(pc['memoire_totale'])}</p>"
+            f"{barre(pc['memoire_totale'] - pc['memoire_dispo'], pc['memoire_totale'])}</div>"
+            f"<div><h3>Disque</h3><p><b>{go(pc['disque_libre'])} libres</b> sur {go(pc['disque_total'])}</p>"
+            f"{barre(pc['disque_total'] - pc['disque_libre'], pc['disque_total'])}</div></aside>")
 
-    @staticmethod
-    def _bouton_modele(hyperviseur: str, nom: str, libelle: str = "Préparer") -> str:
+    def pare_feu(self, projet: str, hyperviseur: str) -> str:
+        """Pare-feu du projet choisi : ses zones s'il est là, sinon de quoi l'installer seul."""
+        if projet in ("sans", projets.SANS):
+            return "<p class='discret'>Choisis ou crée un projet pour avoir un pare-feu et des zones.</p>"
+        nom = "" if projet == "nouveau" else projets.nom(self.params, projet)
+        lab = None if projet == "nouveau" else projets.infra(self.params, projet)
+        if lab is None and nom:   # en cours d'installation : pas encore dans l'hyperviseur
+            enfants = [b.lab for b in self._brouillons() if projets.place(self.params, projets.cle_lab(b.lab)) == projet and not b.topo.sans_pare_feu]
+            lab = {"nom": enfants[0], "hyperviseur": "", "complet": False} if enfants else None
+        if lab is not None and assistant.existe(self.params, lab["nom"]):
+            donnees = assistant.lire(self.params, lab["nom"])
+            etats = self._etats(lab["hyperviseur"], lab["nom"])[0] if lab["hyperviseur"] else []
+            fw = next((m for m in etats if m["modele"] == "opnsense"), None)
+            occupe = self.app.occupe(f"lab-{lab['nom']}") if fw is None or not lab["complet"] else False
+            etat = badge("création...", "attention") if occupe else self._etat_vm(fw) if fw else badge("pas terminé", "attention")
+            site = donnees["site"]["id"]
+            lignes = "".join(f"<tr><th scope='row'>{e(z)}</th><td class='mono'>10.{site}.{v['vlan']}.0/24</td></tr>"
+                             for z, v in donnees.get("zones", {}).items())
+            return (f"<div class='entre'><b>FW-01</b>{etat}</div><table class='zones-pf'><thead><tr><th scope='col'>Zone</th>"
+                    f"<th scope='col'>Adresses</th></tr></thead><tbody>{lignes}</tbody></table>"
+                    f"<a class='suite' href='/creer?infra={e(q(lab['nom']))}'>Modifier les zones</a>")
+        site = assistant.site_libre(self.params)
+        cases = "".join(f"<label class='case'><input type='checkbox' name='pf_zone' value='{z}'{_coche(z != 'admin')}><span>{z}</span>"
+                        f"<span class='mono discret'>10.{site}.{assistant.ZONES[z][0]}.0/24</span></label>" for z in ZONES_PF)
+        pret = "opnsense" in catalogue.modeles_prets(self.params, hyperviseur) if hyperviseur else True
+        action = ("<button type='button' class='secondaire petit' data-installer>Installer le pare-feu</button>" if pret else
+                  f"<p class='discret'>Son modèle est à préparer une fois.</p>{self._bouton_modele(hyperviseur, 'opnsense')}")
+        return (f"<p>{'Ce projet n’en a pas encore.' if nom else 'Un nouveau projet n’en a pas.'} Coche les zones à créer :</p>"
+                f"<div class='cases-pf'>{cases}</div>{action}")
+
+    def _bouton_modele(self, hyperviseur: str, nom: str, libelle: str = "Préparer") -> str:
         """Lance la préparation d'un modèle sans quitter la page (bouton d'action, hors du formulaire de création)."""
+        tache = self.app.derniere(f"modele-{hyperviseur}-{nom}")
+        if tache is not None and not tache.fin:
+            return badge("en préparation", "attention")
         return (f"<button type='button' class='secondaire petit' data-action='/modele/{hyperviseur}/{e(nom)}/construire' "
                 f"title='Durée : {e(DUREES.get(nom, ''))}, sans rien faire'>{e(libelle)}</button>")
 
     def _options_modeles(self, choisi: str) -> str:
         return _choix([(m, NOMS_MODELES[m]) for m in ("debian13", "winserver2025-core", "winserver2025-gui", "win11", "libre")], choisi)
 
-    def _fonctions(self, cle: str, ligne, seule: bool = False) -> str:
+    def _fonctions(self, cle: str, ligne) -> str:
+        """Fonctionnalités d'une machine, chacune avec une phrase d'explication ; app.js montre celles du système choisi."""
         cases = ""
         for fonction, (libelle, systemes) in FONCTIONS.items():
-            if seule and fonction in ("ad", "dns", "dhcp", "mariadb", "reverse-proxy", "publier"):
-                continue   # demandent des adresses fixes : onglet « Une infra »
-            attributs = " disabled data-dns" if fonction == "dns" else " data-ad" if fonction == "ad" else ""
-            zone_seule = " data-zone-infra" if seule and fonction == "domaine" else ""
-            cases += (f"<label class='case' data-systemes='{systemes}'{zone_seule}><input type='checkbox' name='{cle}_f' "
-                      f"value='{fonction}'{_coche(fonction in ligne.fonctions)}{attributs}>{e(libelle)}</label>")
+            if fonction == "dns":
+                cases += (f"<input type='checkbox' name='{cle}_f' value='dns'{_coche('dns' in ligne.fonctions)} data-dns hidden disabled>")
+                continue
+            libelle = {"ad": "Active Directory et DNS", "dhcp": "Serveur DHCP", "domaine": "Joindre le domaine"}.get(fonction, libelle.split(" (")[0])
+            attributs = {"ad": " data-ad", "domaine": " data-joindre"}.get(fonction, "")
+            simple = "" if fonction in ("glpi", "nextcloud") else " data-zone-requise"
+            cases += (f"<label class='fonction' data-systemes='{systemes}'{simple}><input type='checkbox' name='{cle}_f' value='{fonction}'"
+                      f"{_coche(fonction in ligne.fonctions)}{attributs}><span><b>{e(libelle)}</b><small>{e(EXPLICATIONS[fonction])}</small></span></label>")
         return cases
 
     def _plus(self, cle: str, ligne) -> str:
-        """Champs propres à un système : paquets et script (Debian), ISO (autre système)."""
+        """Champs propres à Debian : paquets et script."""
         return (f"<label data-systemes='linux'>Paquets en plus<input type='text' name='{cle}_paquets' value='{e(ligne.paquets)}' "
                 "placeholder='ex. htop curl vim'></label>"
                 f"<label data-systemes='linux'>Script à exécuter<input type='text' name='{cle}_script' value='{e(ligne.script)}' "
@@ -309,29 +350,45 @@ class Vues:
                 f"<label>Disque (Go)<input type='text' inputmode='numeric' name='{cle}_disque' value='{e(ligne.disque)}' data-defaut='disque' "
                 "data-disque></label>")
 
-    def _onglet_vm(self) -> str:
-        ligne = creation.Ligne("v")
-        reseaux = "<option value='nat'>NAT (Internet à travers ce PC)</option><option value='pont'>Bridge (même réseau que ce PC)</option>"
-        for lab in self.app.labs():
-            if not lab["pare_feu"] or not assistant.existe(self.params, lab["nom"]) or not lab["complet"]:
-                continue
-            zones = "".join(f"<option value='infra:{e(lab['nom'])}:{e(z)}' data-hyperviseur-infra='{lab['hyperviseur']}'>"
-                            f"{e(lab['nom'])} : zone {e(z)}</option>" for z in assistant.lire(self.params, lab["nom"]).get("zones", {}))
-            reseaux += f"<optgroup label='Dans mon infra {e(lab['nom'])}'>{zones}</optgroup>"
-        return (
-            f"<h2>Une VM {aide('vm')}</h2><div class='machine' data-machine='v'><div class='champs trois'>"
-            f"<label>Système<select name='v_modele' data-modele>{self._options_modeles('debian13')}</select></label>"
-            "<label>Nom<input type='text' name='v_nom' maxlength='15' data-defaut='nom'></label>"
-            f"<label><span>Réseau {aide('reseau')}</span><select name='v_zone' data-reseau>{reseaux}</select></label></div>"
-            f"<label data-systemes='libre' class='large'>Fichier ISO du système<input type='text' name='v_iso' placeholder='C:\\ISO\\systeme.iso'></label>"
-            f"<div class='ligne ressources'><span class='discret' data-ressources></span><button type='button' class='secondaire petit' "
-            f"data-ouvrir='v-res' aria-expanded='false'>Modifier CPU / RAM / disque</button>{aide('ressources')}</div>"
-            f"<div class='champs trois' id='v-res' hidden>{self._champs_ressources('v', ligne)}</div>"
-            f"<details class='fonctions'><summary>Fonctionnalités</summary><div class='cases'>{self._fonctions('v', ligne, seule=True)}</div>"
-            f"<div class='champs deux'>{self._plus('v', ligne)}</div><p class='discret'>Active Directory, DHCP et HTTPS ont besoin "
-            "d'adresses fixes : passe par l'onglet « Une infra ».</p></details></div>")
+    def options_projets(self, choisi: str) -> str:
+        return _choix([*((p["id"], p["nom"]) for p in projets.liste(self.params)), ("sans", "Sans projet"), ("nouveau", "+ Nouveau projet...")],
+                      choisi or "sans")
 
-    def _onglet_infra(self, donnees: dict, exemple: str, infra: str, deploye, site: int, seule: bool) -> str:
+    def options_reseaux(self) -> str:
+        """Toutes les zones, chacune marquée de son projet : app.js ne montre que celles du projet choisi."""
+        sortie = ""
+        for lab in self.app.labs():
+            if not lab["pare_feu"] or not lab["complet"] or not assistant.existe(self.params, lab["nom"]):
+                continue
+            donnees = creation.en_place(self.params, lab["nom"])
+            projet = projets.place(self.params, projets.cle_lab(lab["nom"]))
+            annuaire = donnees["site"]["domaine"] if any("ad-foret" in m.get("roles", []) for m in donnees.get("machines", [])) else ""
+            prefixe = "" if projet else f"{lab['nom']} : "
+            sortie += "".join(
+                f"<option value='infra:{e(lab['nom'])}:{e(z)}' data-projet='{e(projet or 'sans')}' data-annuaire='{e(annuaire)}' "
+                f"data-hyperviseur-infra='{lab['hyperviseur']}'>{e(prefixe)}{'z' if prefixe else 'Z'}one {e(z)} (10.{donnees['site']['id']}.{v['vlan']}.0/24)</option>"
+                for z, v in donnees.get("zones", {}).items())
+        return sortie + ("<option value='nat'>NAT (Internet à travers ce PC)</option><option value='pont'>Bridge (même réseau que ce PC)</option>")
+
+    def _onglet_vm(self, projet: str) -> str:
+        ligne = creation.Ligne("v")
+        return (
+            f"<div class='bloc doux'><label><span>Ranger dans le projet {aide('projets')}</span><select name='projet' id='projet' data-projet-choix>{self.options_projets(projet)}</select></label>"
+            f"<label data-nouveau hidden>Nom du nouveau projet<input type='text' name='projet_nom' maxlength='40' placeholder='{e(projets.nom_libre(self.params))}'></label></div>"
+            "<div class='machine-vm colonne' data-machine='v'><div class='champs deux'>"
+            f"<label>Système<select name='v_modele' data-modele>{self._options_modeles('debian13')}</select></label>"
+            "<label>Nom<input type='text' name='v_nom' maxlength='15' data-defaut='nom'><small>Unique dans le projet</small></label>"
+            f"<label><span>Réseau {aide('reseau')}</span><select name='v_zone' data-reseau>{self.options_reseaux()}</select></label>"
+            f"<label data-ip-zone hidden><span>Adresse IP {aide('ip')}</span><input type='text' name='v_ip' data-defaut='ip'><small>Vide : première adresse libre de la zone</small></label></div>"
+            "<label data-systemes='libre'>Fichier ISO du système<input type='text' name='v_iso' placeholder='C:\\ISO\\systeme.iso'></label>"
+            f"<div class='bloc entre'><span>Ressources : <b data-ressources></b> {aide('ressources')}</span><button type='button' class='lien' "
+            "data-ouvrir='v-res' aria-expanded='false'>Modifier CPU / RAM / disque</button></div>"
+            f"<div class='champs trois' id='v-res' hidden>{self._champs_ressources('v', ligne)}</div>"
+            f"<div class='fonctions' data-fonctions><h3>Fonctionnalités {aide('fonctions')}</h3>{self._fonctions('v', ligne)}"
+            "<p class='discret' data-sans-zone hidden></p></div>"
+            f"<div class='champs deux'>{self._plus('v', ligne)}</div></div>")
+
+    def _onglet_infra(self, donnees: dict, exemple: str, infra: str, deploye, site: int) -> str:
         sans = donnees.get("pare-feu", {}).get("type") == "aucun"
         fixe = " readonly" if deploye else ""
         lignes = creation.lignes_de(donnees) if donnees else [creation.Ligne("m0")]
@@ -339,45 +396,46 @@ class Vues:
         cases = ""
         for nom, (vlan, role) in assistant.ZONES.items():
             prise = not sans and nom in zones
-            cases += (f"<div class='zone'><label class='case' title='{e(role)}'><input type='checkbox' name='zone' value='{nom}'{_coche(prise)}>"
-                      f"<b>{nom}</b></label><span class='adresse mono'>10.<span data-site>{site}</span>.<input type='text' inputmode='numeric' "
-                      f"name='vlan_{nom}' value='{e(zones.get(nom, {}).get('vlan', vlan))}' aria-label='Numéro de la zone {nom}' maxlength='3'"
-                      f"{fixe if prise else ''}>.0/24</span><span class='discret'>{e(role)}</span></div>")
+            cases += self._zone(nom, zones.get(nom, {}).get("vlan", vlan), site, role, prise, fixe if prise else "")
         cases += "".join(self._zone_perso(nom, z.get("vlan", ""), site) for nom, z in zones.items() if nom not in assistant.ZONES)
-        exemples = [("", "vide")] + [(i.nom, i.nom) for i in catalogue.infras(self.params) if i.origine == "exemple" and not i.modification
-                                     and not i.proxmox and not i.erreurs and i.nom not in EXEMPLES_MASQUES]
+        exemples = [("", "Rien : je choisis tout")] + [
+            (i.nom, f"Exemple : {i.nom}") for i in catalogue.infras(self.params) if i.origine == "exemple" and not i.modification
+            and not i.proxmox and not i.erreurs and i.nom not in EXEMPLES_MASQUES]
         reseau = next((m.get("zone") for m in donnees.get("machines", [])), "nat") if sans else "nat"
         lignes_html = "".join(self._ligne_machine(l, list(zones), sans) for l in lignes)
         modele = self._ligne_machine(creation.Ligne("__cle__"), list(zones), sans)
-        depart = "" if infra else ("<label class='depart'>Partir de<select id='depart' data-lien='/creer?onglet=infra&exemple='>"
-                                   f"{_choix(exemples, exemple)}</select></label>")
-        description = ""
+        entete = (f"<input type='hidden' name='nom' value='{e(infra)}'>" if infra else
+                  f"<div class='champs deux'><label><span>Nom du projet {aide('projets')}</span><input type='text' name='nom' maxlength='40' data-defaut-projet>"
+                  "<small data-avec-parefeu>Le pare-feu FW-01 y est ajouté tout seul</small></label>"
+                  f"<label>Partir de<select id='depart' data-lien='/creer?onglet=infra&exemple='>{_choix(exemples, exemple)}</select></label></div>")
         if exemple:
-            description = f"<p class='note'>{e(catalogue.trouver(self.params, exemple).description[:320])}</p>"
+            entete += f"<p class='note'>{e(catalogue.trouver(self.params, exemple).description[:320])}</p>"
         return (
-            f"<div class='entre'><h2>{'Les machines' if infra else 'Une infra'} {aide('infra')}</h2>{depart}</div>{description}"
-            + (f"<input type='hidden' name='nom' value='{e(infra)}'>" if infra else
-               "<label class='large'>Nom de l'infra<input type='text' name='nom' maxlength='40' data-defaut-lab></label>")
-            + f"<fieldset><legend>Réseau</legend><label class='case'><input type='checkbox' name='pare_feu' value='1'{_coche(not sans)}"
-            f"{' data-fige' if deploye else ''}><b>Pare-feu OPNsense</b> {aide('parefeu')}</label>"
-            f"<div data-avec-parefeu><p class='etiquette'>Zones {aide('zones')}</p><div class='zones' id='zones'>{cases}</div>"
-            f"<button type='button' class='secondaire petit' id='ajouter-zone'>+ Autre zone</button></div>"
-            f"<div data-sans-parefeu hidden><label class='large'><span>Toutes les machines en {aide('reseau')}</span><select name='reseau'>"
-            f"{_choix([('nat', 'NAT (Internet à travers ce PC)'), ('pont', 'Bridge (même réseau que ce PC)')], reseau)}</select></label></div></fieldset>"
-            f"<div class='machines' id='machines'><div class='machine-tete' aria-hidden='true'><span>Système</span><span>Nom</span>"
-            f"<span data-avec-parefeu>Zone</span><span data-avec-parefeu>Adresse IP</span><span>Ressources</span><span></span></div>{lignes_html}</div>"
-            "<div class='ligne'><button type='button' class='secondaire' id='ajouter-ligne'>+ Ajouter une ligne</button>"
-            f"<span class='discret'>Le pare-feu FW-01 s'ajoute tout seul.</span></div><template id='modele-ligne'>{modele}</template>"
-            f"<template id='modele-zone'>{self._zone_perso('', '', site)}</template>"
-            f"<label class='large' data-domaine hidden><span>Nom de domaine (Active Directory) {aide('domaine')}</span><input type='text' "
+            f"{entete}<label class='case'><input type='checkbox' name='pare_feu' value='1'{_coche(not sans)}"
+            f"{' data-fige' if infra and deploye else ''}><b>Pare-feu OPNsense</b> {aide('parefeu')}</label>"
+            f"<div data-avec-parefeu><h3>Zones {aide('zones')}</h3><div class='zones' id='zones'>{cases}</div><div class='ligne'>"
+            "<button type='button' class='lien' data-editer-zones aria-expanded='false'>Changer les adresses</button>"
+            "<button type='button' class='lien' id='ajouter-zone'>+ Autre zone</button></div></div>"
+            f"<label data-sans-parefeu hidden><span>Toutes les machines en {aide('reseau')}</span><select name='reseau'>"
+            f"{_choix([('nat', 'NAT (Internet à travers ce PC)'), ('pont', 'Bridge (même réseau que ce PC)')], reseau)}</select></label>"
+            f"<div><h3>Machines {aide('infra')}</h3><div class='machines' id='machines'>{lignes_html}</div></div>"
+            f"<div><button type='button' class='secondaire petit' id='ajouter-ligne'>+ Ajouter une machine</button></div>"
+            f"<template id='modele-ligne'>{modele}</template><template id='modele-zone'>{self._zone_perso('', '', site)}</template>"
+            f"<label data-domaine hidden><span>Nom de domaine (Active Directory) {aide('domaine')}</span><input type='text' "
             f"name='domaine' value='{e(donnees.get('site', {}).get('domaine', '') if infra or exemple else '')}' data-defaut-domaine{fixe}></label>")
+
+    @staticmethod
+    def _zone(nom: str, vlan, site: int, role: str, prise: bool, fixe: str) -> str:
+        return (f"<label class='zone'><input type='checkbox' name='zone' value='{nom}'{_coche(prise)}><span><b>{nom}</b><small>{e(role)}</small></span>"
+                f"<span class='mono adresse'>10.<span data-site>{site}</span>.<input type='text' inputmode='numeric' name='vlan_{nom}' "
+                f"value='{e(vlan)}' aria-label='Numéro de la zone {nom}' maxlength='3'{fixe}>.0/24</span></label>")
 
     @staticmethod
     def _zone_perso(nom: str, vlan, site: int) -> str:
         return (f"<div class='zone perso'><input type='text' name='zperso_nom' value='{e(nom)}' placeholder='nom, ex. compta' maxlength='20' "
-                f"aria-label='Nom de la zone'><span class='adresse mono'>10.<span data-site>{site}</span>.<input type='text' inputmode='numeric' "
+                f"aria-label='Nom de la zone'><span class='mono adresse'>10.<span data-site>{site}</span>.<input type='text' inputmode='numeric' "
                 f"name='zperso_vlan' value='{e(vlan)}' placeholder='60' maxlength='3' aria-label='Numéro de la zone'>.0/24</span>"
-                "<button type='button' class='discret-bouton' data-retirer='.zone'>Retirer</button></div>")
+                "<button type='button' class='lien ko' data-retirer='.zone'>Retirer</button></div>")
 
     def _ligne_machine(self, l, zones: list[str], sans: bool) -> str:
         noms = list(dict.fromkeys([*assistant.ZONES, *zones]))
@@ -385,22 +443,21 @@ class Vues:
             noms.append(l.zone)
         options = _choix([("", "auto"), *((z, z) for z in noms)], "" if sans else l.zone)
         return (
-            f"<div class='machine' data-machine='{l.cle}'><input type='hidden' name='ligne' value='{l.cle}'>"
-            f"<input type='hidden' name='{l.cle}_ancien' value='{e(l.ancien)}'><div class='machine-ligne'>"
-            f"<label><span class='mobile'>Système</span><select name='{l.cle}_modele' data-modele aria-label='Système'>{self._options_modeles(l.modele)}</select></label>"
-            f"<label><span class='mobile'>Nom</span><input type='text' name='{l.cle}_nom' value='{e(l.nom)}' maxlength='15' data-defaut='nom' aria-label='Nom'></label>"
-            f"<label data-avec-parefeu><span class='mobile'>Zone</span><select name='{l.cle}_zone' data-zone aria-label='Zone'>{options}</select></label>"
-            f"<label data-avec-parefeu><span class='mobile'>Adresse IP</span><input type='text' name='{l.cle}_ip' value='{e('' if sans else l.ip)}' "
-            "data-defaut='ip' aria-label='Adresse IP'></label>"
-            f"<div class='res'><span class='discret' data-ressources></span><button type='button' class='discret-bouton' data-ouvrir='{l.cle}-res' "
-            "aria-expanded='false'>Modifier CPU / RAM / disque</button></div>"
-            "<button type='button' class='discret-bouton ko' data-retirer='.machine' aria-label='Retirer cette machine'>Retirer</button></div>"
-            f"<label data-systemes='libre' class='large'>Fichier ISO du système<input type='text' name='{l.cle}_iso' value='{e(l.iso)}' "
+            f"<div class='bloc machine' data-machine='{l.cle}'><input type='hidden' name='ligne' value='{l.cle}'>"
+            f"<input type='hidden' name='{l.cle}_ancien' value='{e(l.ancien)}'><div class='champs machine-ligne'>"
+            f"<label>Système<select name='{l.cle}_modele' data-modele>{self._options_modeles(l.modele)}</select></label>"
+            f"<label>Nom<input type='text' name='{l.cle}_nom' value='{e(l.nom)}' maxlength='15' data-defaut='nom'></label>"
+            f"<label data-avec-parefeu>Zone<select name='{l.cle}_zone' data-zone>{options}</select></label>"
+            f"<label data-avec-parefeu>Adresse IP<input type='text' name='{l.cle}_ip' value='{e('' if sans else l.ip)}' data-defaut='ip'></label></div>"
+            f"<label data-systemes='libre'>Fichier ISO du système<input type='text' name='{l.cle}_iso' value='{e(l.iso)}' "
             "placeholder='C:\\ISO\\systeme.iso'></label>"
-            f"<div class='champs trois' id='{l.cle}-res' hidden>{self._champs_ressources(l.cle, l)}</div>"
-            f"<details class='fonctions'><summary>Fonctionnalités<span class='choisies' data-choisies></span></summary>"
-            f"<div class='cases'>{self._fonctions(l.cle, l)}</div><div class='champs deux'>{self._plus(l.cle, l)}</div>"
-            "<p class='discret' data-systemes='libre'>Système installé par toi : rien n'est configuré à l'intérieur.</p></details></div>")
+            "<div class='entre'><span class='discret'><span data-choisies></span><span data-ressources></span></span><div class='ligne'>"
+            f"<button type='button' class='lien' data-ouvrir='{l.cle}-fon' aria-expanded='false'>Fonctionnalités</button>"
+            f"<button type='button' class='lien' data-ouvrir='{l.cle}-res' aria-expanded='false'>Ressources</button>"
+            "<button type='button' class='lien ko' data-retirer='.machine'>Retirer</button></div></div>"
+            f"<div class='fonctions' id='{l.cle}-fon' data-fonctions hidden>{self._fonctions(l.cle, l)}<div class='champs deux'>{self._plus(l.cle, l)}</div>"
+            "<p class='discret' data-systemes='libre'>Système installé par toi : rien n'est configuré à l'intérieur.</p></div>"
+            f"<div class='champs trois' id='{l.cle}-res' hidden>{self._champs_ressources(l.cle, l)}</div></div>")
 
     def _avance(self, donnees: dict, site: int, deploye) -> str:
         taille = donnees.get("profil") or assistant.profil_conseille()
@@ -411,51 +468,39 @@ class Vues:
         fixe = " readonly" if deploye else ""
         nb = donnees.get("site", {}).get("netbios", "") if donnees else ""
         return (
-            f"<section class='panneau'><div class='ligne'><b>Taille des VM {aide('ressources')}</b>{tailles}</div>"
-            f"<details class='depliant'><summary>Avancé</summary><div class='champs trois'>"
-            f"<label><span>Mots de passe {aide('avance')}</span><select name='mode'>"
+            f"<details class='avance'><summary>Options avancées</summary><div class='colonne'><div class='ligne'><b>Taille des VM {aide('ressources')}</b>{tailles}</div>"
+            f"<div class='champs trois'><label><span>Mots de passe {aide('avance')}</span><select name='mode'>"
             f"{_choix([('examen', 'simples (mode examen)'), ('standard', 'longs et aléatoires')], donnees.get('mode', 'examen'))}</select></label>"
             f"<label data-onglet='infra'>Numéro de site<input type='text' inputmode='numeric' name='site' "
             f"value='{e(site) if donnees else ''}' placeholder='{e(site)}' data-numero-site{fixe}></label>"
             f"<label data-domaine hidden>Nom NetBIOS<input type='text' name='netbios' maxlength='15' value='{e(nb if deploye else '')}' "
-            f"data-defaut-netbios{fixe}></label></div></details></section>")
-
-    @staticmethod
-    def _resume_vide(modification: bool) -> str:
-        return ("<h2>Résumé</h2><p class='discret'>Calcul du résumé...</p>"
-                f"<button class='grand' disabled>{'Appliquer' if modification else 'Créer'}</button>")
+            f"data-defaut-netbios{fixe}></label></div></div></details>")
 
     def resume(self, compo, message: str = "") -> str:
-        """Résumé en direct : machines, CPU, mémoire demandée face à la mémoire libre, ce qui bloque, bouton Créer."""
-        modification = compo is not None and not compo.nouvelle
-        libelle = "Appliquer les modifications" if modification else "Créer"
+        """Ce qui bloque, puis le bouton Créer et la mémoire qu'il restera."""
+        seule = compo is not None and any(l.cle == "v" for l in compo.lignes)   # onglet « Une VM »
+        modification = compo is not None and not compo.nouvelle and not seule
+        libelle = "Appliquer les modifications" if modification else "Créer la VM" if seule else "Créer l'infra" if compo else "Créer"
         if compo is None or compo.plan is None:
             erreurs = [message] if message else (compo.erreurs if compo else [])
-            return (f"<h2>Résumé</h2>{self._liste('alerte', 'À corriger', erreurs)}<button class='grand' disabled>{libelle}</button>")
+            return f"{self._liste('alerte', 'À corriger', erreurs)}<div class='ligne'><button class='grand' disabled>{libelle}</button></div>"
         plan, pc = compo.plan, ressources(self.params.racine)
-        noms = ", ".join(f"{vm.nom}" for vm in plan.vms)
-        depasse = compo.memoire * 1024**2 > pc["memoire_dispo"]
+        reste = pc["memoire_dispo"] - compo.memoire * 1024**2
         hyperviseur = compo.donnees.get("hyperviseur", "")
         manque = ""
         if compo.manquants:
-            en_cours = {t.cible for t in self.app.en_cours()}
-            boutons = "".join(
-                f"<li>{e(NOMS_MODELES[m])} " + (badge("en préparation", "attention") if f"modele-{hyperviseur}-{m}" in en_cours
-                                                else self._bouton_modele(hyperviseur, m)) + "</li>" for m in compo.manquants)
-            manque = (f"<div class='note'><b>À préparer d'abord</b> (une seule fois, sans rien faire) {aide('modeles')}<ul>{boutons}</ul></div>")
+            boutons = "".join(f"<li>{e(NOMS_MODELES[m])} {self._bouton_modele(hyperviseur, m)}</li>" for m in compo.manquants)
+            manque = f"<div class='note'><b>À préparer d'abord</b> (une seule fois, sans rien faire) {aide('modeles')}<ul>{boutons}</ul></div>"
         changements = self._changements(compo) if modification else ""
         bloque = bool(compo.erreurs or compo.manquants)
-        duree = ("Compte 15 à 20 min : Active Directory est long à installer." if any("ad-foret" in v.roles for v in plan.vms)
-                 else "Compte quelques minutes.")
-        temps = ("" if modification else f"<p class='discret'>{duree} Tu peux "
-                                         "continuer à utiliser ton PC.</p>")
-        return (
-            f"<h2>Résumé</h2><div class='chiffres'><div><b>{len(plan.vms)}</b><span>VM</span></div><div><b>{sum(v.processeurs for v in plan.vms)}</b>"
-            f"<span>CPU</span></div><div><b class='{'ko' if depasse else ''}'>{compo.memoire / 1024:.1f} Go</b><span>de RAM "
-            f"{'en plus ' if modification else ''}(libre : {go(pc['memoire_dispo'])})</span></div></div>"
-            f"{barre(compo.memoire * 1024**2, pc['memoire_dispo'], 'ko' if depasse else '')}<p class='discret'>{e(noms)}</p>"
-            f"{self._liste('alerte', 'À corriger', compo.erreurs)}{self._liste('note', 'À savoir', compo.alertes)}{manque}{changements}"
-            f"<button class='grand'{' disabled' if bloque else ''}>{libelle}</button>{temps}")
+        nombre = len(plan.vms)
+        phrase = "" if seule or modification else (f"{nombre} VM{' avec le pare-feu' if plan.pare_feu else ''}, <b>{compo.memoire / 1024:g} Go</b> de RAM. ")
+        phrase += (f"Il restera environ <b>{go(reste)}</b> de mémoire libre." if reste > 0 else
+                   f"<b class='ko'>Pas assez de mémoire libre</b> ({go(pc['memoire_dispo'])} en ce moment).")
+        if any("ad-foret" in v.roles for v in plan.vms) and not modification:
+            phrase += " Active Directory : compte 15 à 20 min."
+        return (f"{self._liste('alerte', 'À corriger', compo.erreurs)}{self._liste('note', 'À savoir', compo.alertes)}{manque}{changements}"
+                f"<div class='ligne'><button class='grand'{' disabled' if bloque else ''}>{libelle}</button><span>{phrase}</span></div>")
 
     @staticmethod
     def _liste(classe: str, titre: str, lignes: list[str]) -> str:
@@ -477,40 +522,29 @@ class Vues:
         return (f"<ul class='changements'>{lignes}</ul><p class='discret'>Un instantané est pris avant ; si un contrôle échoue, "
                 "l'infra revient toute seule à son état d'avant.</p>")
 
-    # Suivi d'une création --------------------------------------------------------------------------------
-    def suivi(self, tache) -> str:
-        """Avancement d'une création, puis « Ton lab est prêt » ou l'erreur, sans changer de page."""
+    # Suivi des créations ---------------------------------------------------------------------------------
+    def suivi(self) -> str:
+        """Une ligne fine sous le bouton Créer : créations en cours, puis la dernière finie tant qu'elle n'est pas refermée."""
+        creations = [t for t in self.app.taches.values() if t.action in ("deployer", "appliquer")]
+        montrees = [t for t in creations if not t.fin] + [t for t in creations[-1:] if t.fin and not t.vue]
+        return "".join(self._suivi_tache(t) for t in montrees)
+
+    def _suivi_tache(self, tache) -> str:
+        journal = f"<a class='suite' href='/tache/{tache.id}'>Voir le journal</a>"
+        fermer = f"<button type='button' class='lien' data-action='/tache/{tache.id}/vu'>Fermer</button>"
         if not tache.fin:
             t = tache.resume()
-            avance = t["avancement"]
-            niveau = barre(avance, 100) if avance is not None else "<span class='barre indeterminee'><span></span></span>"
-            etat = (f"Étape {t['etape']} sur {t['etapes']} : " if t["etapes"] else "") + (t["libelle"] or "démarrage...")
-            return (f"<section class='panneau encadre'><h2>{e(tache.titre)}</h2>{niveau}<p>{e(etat)}</p><p class='discret'>Commencé à "
-                    f"{t['depuis']}. Tu peux changer de page, la création continue. <a href='/tache/{tache.id}'>Voir le journal</a></p></section>")
-        if tache.fin != "réussie":
-            nom = tache.lab
-            reprise = (f"<button type='button' data-action='/infra/{e(q(nom))}/reprendre'>Réessayer</button>"
-                       f"<a class='bouton secondaire' href='/creer?infra={e(q(nom))}'>Corriger la description</a>" if nom else "")
-            return (f"<section class='panneau encadre echec'><h2>{e(tache.titre)} : pas terminé</h2><p class='alerte'>{e(tache.erreur())}</p>"
-                    f"<div class='ligne'>{reprise}<a class='bouton secondaire' href='/tache/{tache.id}'>Voir le journal</a></div></section>")
-        return self._pret(tache)
-
-    def _pret(self, tache) -> str:
-        if tache.action == "appliquer":
-            return (f"<section class='panneau encadre pret'><h2>Modification terminée</h2><p>L'infra {e(tache.lab)} est à jour et "
-                    "vérifiée.</p><a class='bouton' href='#mes-vms'>Voir mes VMs</a></section>")
-        try:
-            lab = self.app.lab(tache.hyperviseur, tache.lab)
-            _, plan = self.app.plan(lab["fichier"], tache.hyperviseur)
-            secrets_lab = self.app.secrets(tache.hyperviseur, tache.lab)
-            etats, _ = self._etats(tache.hyperviseur, tache.lab)
-        except Exception as exc:  # noqa: BLE001 - le lab est créé : seule sa présentation manque
-            return (f"<section class='panneau encadre pret'><h2>Ton lab est prêt</h2><p class='discret'>Détails indisponibles : {e(exc)}</p>"
-                    "<a class='bouton' href='#mes-vms'>Voir mes VMs</a></section>")
-        return ("<section class='panneau encadre pret'><h2>Ton lab est prêt</h2>"
-                f"{self._liens(tache.hyperviseur, plan, etats)}<h3>Identifiants</h3>{self._identifiants(plan, secrets_lab)}"
-                f"<div class='ligne'><a class='bouton' href='#mes-vms'>Voir mes VMs</a><a class='bouton secondaire' "
-                f"href='/lab/{tache.hyperviseur}/{e(q(tache.lab))}'>Tous les détails</a></div></section>")
+            niveau = (barre(t["avancement"], 100) if t["avancement"] is not None else "<span class='barre indeterminee'><span></span></span>")
+            etat = (f"étape {t['etape']} sur {t['etapes']} : " if t["etapes"] else "") + (t["libelle"] or "démarrage...")
+            return f"<div class='suivi'><div class='entre'><span><b>{e(tache.titre)}</b> - {e(etat)}</span>{journal}</div>{niveau}</div>"
+        if tache.fin == "réussie":
+            return (f"<div class='suivi'><div class='entre'><span><b class='ok'>{e(tache.titre)} : terminé.</b> Clique sur Connexion dans Mes VMs.</span>"
+                    f"<span class='ligne'>{journal}{fermer}</span></div></div>")
+        nom = tache.lab
+        reprise = (f"<button type='button' class='petit' data-action='/infra/{e(q(nom))}/reprendre'>Réessayer</button>"
+                   f"<a class='suite' href='/creer?infra={e(q(nom))}'>Corriger la description</a>" if nom and assistant.existe(self.params, nom) else "")
+        return (f"<div class='suivi'><p class='alerte'><b>{e(tache.titre)} : pas terminé.</b> {e(tache.erreur())}</p>"
+                f"<div class='ligne'>{reprise}{journal}{fermer}</div></div>")
 
     @staticmethod
     def adresses_web(plan, etats: list) -> list[tuple[str, str]]:
@@ -532,139 +566,160 @@ class Vues:
                         for s, u in self.adresses_web(plan, etats))
         return (f"<ul class='liens'>{sites}</ul>" if sites else "") + self._acces(hyperviseur, plan)
 
-    def _identifiants(self, plan, secrets_lab: dict) -> str:
-        from forgewright import fiche as fiches_vm
-
-        lignes = ""
-        for f in fiches_vm.fiches(plan):
-            for a in f.acces:
-                if not a.cle or a.identifiant.startswith("svc-") or "DSRM" in a.usage or a.usage.startswith("base "):
-                    continue
-                lignes += (f"<tr><td><b>{e(f.nom)}</b></td><td>{e(a.usage)}</td><td class='mono'>{e(a.identifiant)}</td>"
-                           f"<td>{self._secret(secrets_lab.get(a.cle, ''))}</td></tr>")
-        return (f"<div class='defile'><table><tr><th>Machine</th><th>Pour</th><th>Identifiant</th><th>Mot de passe</th></tr>{lignes}</table></div>"
-                if lignes else "<p class='discret'>Aucun compte créé par ForgeWright.</p>")
-
     @staticmethod
-    def _secret(valeur: str) -> str:
-        if not valeur:
-            return "<span class='discret'>absent du coffre</span>"
-        return (f"<span class='secret-champ'><span class='mono secret' hidden>{e(valeur)}</span><span class='points'>••••••••</span>"
-                "<button type='button' class='discret-bouton' data-voir>Voir</button></span>")
+    def _secret(adresse: str, cle: str) -> str:
+        """Mot de passe demandé au serveur seulement quand on clique sur Voir ou Copier."""
+        return (f"<span class='secret-champ' data-secret='{adresse}' data-cle='{e(cle)}'><span class='mono secret'>••••••••</span>"
+                "<button type='button' class='lien' data-voir>Voir</button><button type='button' class='lien' data-copier>Copier</button></span>")
 
     # Mes VMs ----------------------------------------------------------------------------------------------
     def mes_vms(self) -> str:
-        """Toutes les VM gérées, rangées par infra ; rechargé par app.js à la fin de chaque action."""
+        """Tous les projets, puis « Sans projet » ; rechargé par app.js à la fin de chaque action."""
         self._parc = {}
-        groupes, seules = "", ""
-        for lab in self.app.labs():
-            etats, erreur = self._etats(lab["hyperviseur"], lab["nom"])
-            if lab["seule"] and lab["complet"]:
-                seules += "".join(self._vm(lab["hyperviseur"], lab["nom"], m, lab) for m in etats) + erreur
-            else:
-                groupes += self._groupe_lab(lab, etats, erreur)
-        for (hyperviseur, groupe), vms in self._adoptees().items():
-            if not groupe:
-                seules += "".join(self._vm(hyperviseur, f"@{hyperviseur}", m) for m in vms)
-                continue
-            groupes += self._groupe(f"g-{hyperviseur}-@{groupe}", groupe, badge(COURTS[hyperviseur]) + badge("créée hors ForgeWright"),
-                                    vms, "".join(self._vm(hyperviseur, f"@{hyperviseur}", m) for m in vms), "")
-        if seules:
-            groupes += self._groupe("g-seules", "VM seules", "", None, seules, "")
+        labs = self.app.labs()
+        projets.synchroniser(self.params, labs)
+        connus = projets.liste(self.params)
+        dedans = {p["id"]: {"labs": [], "adoptees": [], "brouillons": []} for p in [*connus, {"id": projets.SANS}]}
+        place = lambda cle: dedans[projets.place(self.params, cle)]  # noqa: E731
+        for lab in labs:
+            if not lab["machines"] and not assistant.existe(self.params, lab["nom"]):
+                continue   # reste d'un lab vide, sans description : rien à montrer
+            place(projets.cle_lab(lab["nom"]))["labs"].append(lab)
+        for vm in adoption.adoptees(self.params):
+            place(projets.cle_adoptee(vm["hyperviseur"], vm["ref"]))["adoptees"].append(vm)
         for b in self._brouillons():
-            nom = e(q(b.lab))
-            tache = next((t for t in self.app.en_cours() if t.cible == f"lab-{b.lab}"), None)
-            action = (f"<button type='button' class='petit occupe' disabled>{EN_COURS['deployer']}</button>" if tache else
-                      f"<a class='bouton petit' href='/creer?infra={nom}'>Terminer</a>"
-                      + self._suppression(f"/infra/{nom}/supprimer", b.lab, "Supprime seulement cette description : aucune VM n'a été créée."))
-            groupes += (f"<div class='groupe brouillon'><div class='vm'><div class='vm-nom'><b>{e(b.lab)}</b><span class='discret'>pas encore "
-                        f"créée</span></div><div class='vm-actions'>{action}</div></div></div>")
+            place(projets.cle_lab(b.lab))["brouillons"].append(b)
+        ouverts, self._allumees = projets.ouverts(self.params), 0
+        corps = "".join(self._projet(p["id"], p["nom"], dedans[p["id"]], p["id"] in ouverts or len(connus) == 1) for p in connus)
+        if any(dedans[projets.SANS].values()):
+            corps += self._projet(projets.SANS, "Sans projet", dedans[projets.SANS], projets.SANS in ouverts or not connus)
         vide = "<p class='discret'>Aucune VM pour l'instant : crée la première juste au-dessus.</p>"
-        return f"<h2>Mes VMs {aide('mesvms')}</h2><div class='pile'>{groupes or vide}</div>"
+        echec = self._echec(self.app.derniere("fin-de-seance"))
+        return f"<div class='pile' data-allumees='{self._allumees}'>{echec}{corps or vide}</div>"
+
+    def _projet(self, identifiant: str, nom: str, dedans: dict, ouvert: bool) -> str:
+        lignes, avis, total, allumees = "", "", 0, 0
+        for lab in dedans["labs"]:
+            etats, erreur = self._etats(lab["hyperviseur"], lab["nom"])
+            tache = self.app.derniere(f"lab-{lab['nom']}")
+            occupee = tache is not None and not tache.fin
+            avis += erreur + (self._echec(tache) if tache is not None and tache.action not in ("deployer", "appliquer") else "")
+            if not lab["complet"] and not occupee and assistant.existe(self.params, lab["nom"]):
+                avis += (f"<div class='note entre'><span>{badge('création pas terminée', 'attention')} {e(lab['nom'])}</span>"
+                         f"<button type='button' class='petit' data-action='/infra/{e(q(lab['nom']))}/reprendre'>Reprendre la création</button></div>")
+            lignes += "".join(self._vm(lab["hyperviseur"], lab["nom"], m, lab, tache if occupee else None) for m in etats)
+            prevues = self._prevues(lab["nom"], {m["nom"] for m in etats}) if occupee and tache.action in ("deployer", "appliquer") else []
+            lignes += "".join(self._vm_prevue(m) for m in prevues)
+            total += len(etats) + len(prevues)
+            allumees += sum(1 for m in etats if m.get("allumee"))
+        for vm in dedans["adoptees"]:
+            vue = self._inventaire(vm["hyperviseur"]).get(vm["ref"].lower())
+            m = {"nom": vue["nom"] if vue else vm["nom"], "ref": vm["ref"], "modele": "", "adresse": "-", "existe": vue is not None,
+                 "allumee": bool(vue and vue["allumee"])}
+            lignes += self._vm(vm["hyperviseur"], f"@{vm['hyperviseur']}", m)
+            total, allumees = total + 1, allumees + m["allumee"]
+        for b in dedans["brouillons"]:
+            tache = next((t for t in self.app.en_cours() if t.cible == f"lab-{b.lab}"), None)
+            if tache:
+                prevues = self._prevues(b.lab, set())
+                lignes += "".join(self._vm_prevue(m) for m in prevues)
+                total += len(prevues)
+                continue
+            chemin = e(q(b.lab))
+            avis += (f"<div class='note entre'><span><b>{e(b.lab)}</b> : décrite, pas encore créée</span><span class='ligne'>"
+                     f"<a class='bouton petit' href='/creer?infra={chemin}'>Terminer</a>"
+                     + self._suppression(f"/infra/{chemin}/supprimer", b.lab, "Supprime seulement cette description : aucune VM n'a été créée.")
+                     + "</span></div>")
+        self._allumees += allumees
+        base = url_projet(identifiant)
+        tache = self.app.derniere(f"projet-{identifiant or 'sans'}")
+        if tache is not None and not tache.fin:
+            actions = f"<span class='occupe-texte'>{e(EN_COURS.get(tache.action, 'Action en cours'))}...</span>"
+        else:
+            avis = self._echec(tache) + avis
+            actions = (f"<button type='button' class='lien' data-action='{base}/arreter'>Tout arrêter</button>" if allumees else
+                       f"<button type='button' class='lien' data-action='{base}/demarrer'>Tout démarrer</button>" if total else "")
+            if identifiant:
+                actions += f"<button type='button' class='lien' data-panneau='/fragment/projet/{e(q(identifiant))}'>Gérer</button>"
+        tableau = (f"<div class='defile'><table class='vms'><thead><tr>{''.join(f'<th scope=col>{t}</th>' for t in ('Nom', 'Système', 'Réseau', 'Adresse IP', 'État', 'Actions'))}"
+                   f"</tr></thead><tbody>{lignes}</tbody></table></div>" if lignes else
+                   "" if avis else "<p class='discret'>Projet vide. Choisis-le dans « Ranger dans le projet » pour y créer une VM.</p>")
+        compte = f"{allumees} sur {total} en marche" if total else "vide"
+        return (f"<details class='volet{'' if identifiant else ' sans'}' id='projet-{e(identifiant or 'sans')}' data-volet='{base}/volet' data-etat='{int(ouvert)}'{' open' if ouvert else ''}>"
+                f"<summary><h3 class='volet-titre'>{e(nom)}</h3><span class='volet-compte'>{compte}</span><span class='ligne'>{actions}</span></summary>"
+                f"<div class='volet-corps'>{avis}{tableau}<div data-detail></div></div></details>")
+
+    def _prevues(self, lab: str, presentes: set[str]) -> list[dict]:
+        """Machines décrites mais pas encore dans l'hyperviseur : affichées tout de suite, « création... »."""
+        if not assistant.existe(self.params, lab):
+            return []
+        donnees = assistant.lire(self.params, lab)
+        site, zones = donnees["site"]["id"], donnees.get("zones") or {}
+        prevues = [] if donnees.get("pare-feu", {}).get("type") == "aucun" else [
+            {"nom": "FW-01", "modele": "opnsense", "zone": "", "adresse": "dhcp"}]
+        for m in donnees.get("machines", []):
+            zone = zones.get(m["zone"])
+            prevues.append({"nom": m["nom"], "modele": m["modele"], "zone": m["zone"],
+                            "adresse": f"10.{site}.{zone['vlan']}.{m['ip']}" if zone and m["ip"] != "dhcp" else "dhcp"})
+        return [m for m in prevues if m["nom"] not in presentes]
 
     @staticmethod
-    def _groupe(identifiant: str, titre: str, badges: str, vms: list | None, lignes: str, actions: str) -> str:
-        compte = f"{sum(1 for m in vms if m.get('allumee'))} sur {len(vms)} en marche" if vms is not None else ""
-        return (f"<details class='groupe' open id='{e(identifiant)}'><summary><span class='groupe-titre'>{e(titre)}</span>{badges}"
-                f"<span class='discret'>{compte}</span></summary>{actions}{lignes}</details>")
+    def _reseau(modele: str, zone: str) -> str:
+        return "toutes les zones" if modele == "opnsense" else RESEAUX_SIMPLES.get(zone, zone) or "-"
 
-    def _groupe_lab(self, lab: dict, etats: list, erreur: str) -> str:
-        nom, h = lab["nom"], lab["hyperviseur"]
-        base = f"/lab/{h}/{e(q(nom))}"
-        tache = self.app.derniere(f"lab-{nom}")
-        occupee = tache is not None and not tache.fin
-        if occupee:
-            actions = f"<button type='button' class='petit occupe' disabled>{e(EN_COURS.get(tache.action, 'Action en cours'))}...</button>"
-        else:
-            bouton = lambda a, t: f"<button type='button' class='secondaire petit' data-action='{base}/{a}'>{t}</button>"  # noqa: E731
-            actions = ""
-            if not lab["complet"] and assistant.existe(self.params, nom):
-                actions += f"<button type='button' class='petit' data-action='/infra/{e(q(nom))}/reprendre'>Reprendre la création</button>"
-            if any(not m.get("allumee") for m in etats):
-                actions += bouton("demarrer", "Tout démarrer")
-            if any(m.get("allumee") for m in etats):
-                actions += bouton("arreter", "Tout arrêter")
-            if assistant.existe(self.params, nom):
-                actions += f"<a class='bouton secondaire petit' href='/creer?infra={e(q(nom))}'>Modifier</a>"
-            actions += f"<a class='bouton secondaire petit' href='{base}'>Détails et mots de passe</a>"
-            actions += self._suppression(f"{base}/detruire", nom, "Supprime toutes les VM de cette infra et leurs mots de passe. "
-                                                                  "Les modèles restent.", "Supprimer l'infra", taper=True)
-        echec = self._echec(tache)
-        etat = "" if lab["complet"] or occupee else badge("création pas terminée", "attention")
-        return self._groupe(f"g-{h}-{nom}", nom, badge(COURTS[h]) + etat, etats,
-                            erreur + "".join(self._vm(h, nom, m, lab, occupee) for m in etats),
-                            f"<div class='groupe-actions'>{actions}</div>{echec}")
+    def _vm_prevue(self, m: dict) -> str:
+        adresse = "WAN : auto" if m["modele"] == "opnsense" else "automatique" if m["adresse"] == "dhcp" else m["adresse"]
+        return (f"<tr><th scope='row'>{e(m['nom'])}</th><td>{e(NOMS_MODELES.get(m['modele'], m['modele']))}</td><td>{e(self._reseau(m['modele'], m['zone']))}</td>"
+                f"<td class='mono'>{e(adresse)}</td><td>{badge('création...', 'attention')}</td><td class='discret'>avancement juste au-dessus</td></tr>")
 
     def _echec(self, tache) -> str:
         if tache is None or not tache.fin or tache.fin == "réussie" or tache.vue:
             return ""
-        return (f"<div class='alerte vm-erreur' role='alert'><span><b>{e(tache.titre)} : pas réussi.</b> {e(tache.erreur())}</span>"
-                f"<span class='ligne'><a href='/tache/{tache.id}'>Voir le journal</a><button type='button' class='discret-bouton' "
+        return (f"<div class='alerte entre' role='alert'><span><b>{e(tache.titre)} : pas réussi.</b> {e(tache.erreur())}</span>"
+                f"<span class='ligne'><a href='/tache/{tache.id}'>Voir le journal</a><button type='button' class='lien' "
                 f"data-action='/tache/{tache.id}/vu'>Fermer</button></span></div>")
 
     @staticmethod
-    def _suppression(action: str, nom: str, texte: str, libelle: str = "Supprimer", taper: bool = False) -> str:
+    def _suppression(action: str, nom: str, texte: str, libelle: str = "Supprimer", taper: bool = False, oui: str = "Oui, supprimer") -> str:
         champ = (f"<label>Tape <b>{e(nom)}</b> pour confirmer<input type='text' name='confirmer' required></label>" if taper else
                  f"<input type='hidden' name='confirmer' value='{e(nom)}'>")
-        return (f"<details class='suppression'><summary class='bouton danger petit'>{e(libelle)}</summary><form method='post' action='{action}' "
-                f"data-formulaire class='bulle'><p>{e(texte)}</p>{champ}<button class='danger petit'>Oui, supprimer</button></form></details>")
+        return (f"<details class='suppression'><summary class='lien ko'>{e(libelle)}</summary><form method='post' action='{action}' "
+                f"data-formulaire class='bulle'><p>{e(texte)}</p>{champ}<button class='danger petit'>{e(oui)}</button></form></details>")
 
-    def _vm(self, h: str, lab: str, m: dict, infos: dict | None = None, occupee: bool = False) -> str:
-        """Une VM : état, actions, et sous elle l'erreur de la dernière action."""
+    def _vm(self, h: str, lab: str, m: dict, infos: dict | None = None, tache_lab=None) -> str:
+        """Une VM : une ligne du tableau, et sous elle l'erreur de la dernière action."""
         adoptee = lab.startswith("@")
         cle = m.get("ref") or m["nom"]
         base = f"/lab/{h}/{e(q(lab))}/vm/{e(q(cle))}"
         tache = self.app.derniere(f"vm-{lab}-{cle}")
-        if infos and infos["seule"] and (tache is None or tache.fin):
-            tache = next((t for t in (self.app.derniere(f"lab-{lab}"),) if t is not None and (tache is None or t.debut > tache.debut)), tache)
-        en_cours = tache is not None and not tache.fin
-        bouton = lambda a, t, c="secondaire": f"<button type='button' class='{c} petit' data-action='{base}/{a}'>{t}</button>"  # noqa: E731
-        if en_cours:
-            actions = f"<button type='button' class='petit occupe' disabled>{e(EN_COURS.get(tache.action, 'Action en cours'))}...</button>"
+        en_cours = tache if tache is not None and not tache.fin else tache_lab
+        if en_cours is not None:
+            actions = f"<span class='occupe-texte'>{e(EN_COURS.get(en_cours.action, 'Action en cours'))}...</span>"
         elif not m["existe"]:
-            actions = bouton("relacher", "Retirer de la liste") if adoptee else ""
+            actions = f"<button type='button' class='lien' data-action='{base}/relacher'>Retirer de la liste</button>" if adoptee else ""
         else:
-            actions = (bouton("arreter", "Arrêter") if m.get("allumee") else bouton("demarrer", "Démarrer", "")) + \
-                bouton("console", "Écran") + bouton("instantane", "Instantané")
-            if infos and infos["seule"]:
-                actions += f"<a class='bouton secondaire petit' href='/lab/{h}/{e(q(lab))}'>Mots de passe</a>"
-                actions += self._suppression(f"/lab/{h}/{e(q(lab))}/detruire", lab, f"Supprime définitivement {m['nom']} et ses disques.")
-            elif m["modele"] != "opnsense":
-                texte = f"Supprime définitivement {m['nom']} et ses disques." + (
-                    " Cette VM n'a pas été créée par ForgeWright : vérifie qu'aucune autre VM n'en est une copie liée." if adoptee else "")
-                actions += self._suppression(f"{base}/supprimer", cle, texte)
-            if adoptee:
-                actions += bouton("relacher", "Ne plus gérer")
-            if occupee:
-                actions = ""
-        systeme = NOMS_MODELES.get(m["modele"], COURTS[h] if adoptee else m["modele"])
-        adresse = m.get("vue") or ("adresse automatique" if m["adresse"] == "dhcp" else m["adresse"].split("/")[0])
-        site = f"<a href='http://127.0.0.1:{int(m['port_web'])}' target='_blank' rel='noopener'>ouvrir le site</a>" if m.get("port_web") and m.get("allumee") else ""
+            bouton = lambda a, t: f"<button type='button' class='lien' data-action='{base}/{a}'>{t}</button>"  # noqa: E731
+            panneau = lambda a, t: f"<button type='button' class='lien' data-panneau='/fragment/vm/{h}/{e(q(lab))}/{e(q(cle))}/{a}'>{t}</button>"  # noqa: E731
+            actions = ((bouton("arreter", "Arrêter") if m.get("allumee") else bouton("demarrer", "Démarrer")) + bouton("console", "Écran")
+                       + ("" if adoptee else panneau("connexion", "Connexion")) + panneau("plus", "Plus..."))
+        systeme = NOMS_MODELES.get(m["modele"], f"créée dans {COURTS[h]}" if adoptee else m["modele"])
+        adresse = m.get("vue") or ("automatique" if m["adresse"] == "dhcp" else m["adresse"].split("/")[0])
         if m["modele"] == "opnsense":
-            adresse = "relie les zones"
-        return (f"<div class='vm' id='vm-{e(h)}-{e(lab)}-{e(cle)}'><div class='vm-nom'><b>{e(m['nom'])}</b><span class='discret'>{e(systeme)}</span></div>"
-                f"<div class='vm-reseau mono'>{'' if adoptee else e(adresse)} {site}</div><div>{self._etat_vm(m)}</div>"
-                f"<div class='vm-actions'>{actions}</div>{self._echec(tache)}</div>")
+            adresse = f"WAN : {m['vue']}" if m.get("vue") else "WAN : auto"
+        zone = "" if adoptee else self._zone_vm(h, lab, m["nom"])
+        echec = self._echec(tache)
+        return (f"<tr id='vm-{e(h)}-{e(lab)}-{e(cle)}'><th scope='row'>{e(m['nom'])}</th><td>{e(systeme)}</td><td>{e(self._reseau(m['modele'], zone))}</td>"
+                f"<td class='mono'>{e(adresse)}</td><td>{self._etat_vm(m)}</td><td><div class='actions'>{actions}</div></td></tr>"
+                + (f"<tr class='erreur-vm'><td colspan='6'>{echec}</td></tr>" if echec else ""))
+
+    def _zone_vm(self, hyperviseur: str, lab: str, machine: str) -> str:
+        """Zone de la machine : son segment est « nat », « pont » ou forgewright-<lab>-<zone>."""
+        cache = self.__dict__.setdefault("_segments", {})
+        if (hyperviseur, lab) not in cache:
+            etat = seance._module(hyperviseur).lire_etat(self.params, lab)
+            cache[hyperviseur, lab] = {n: m.get("zone") or m.get("segment", "").removeprefix(f"forgewright-{lab}-")
+                                       for n, m in etat.get("machines", {}).items()}
+        return cache[hyperviseur, lab].get(machine, "")
 
     @staticmethod
     def _etat_vm(m: dict) -> str:
@@ -683,47 +738,161 @@ class Vues:
                 self._parc[hyperviseur] = {}
         return self._parc[hyperviseur]
 
-    def _adoptees(self) -> dict:
-        groupes: dict = {}
-        for vm in adoption.adoptees(self.params):
-            vue = self._inventaire(vm["hyperviseur"]).get(vm["ref"].lower())
-            groupes.setdefault((vm["hyperviseur"], vm["groupe"]), []).append(
-                {"nom": vue["nom"] if vue else vm["nom"], "ref": vm["ref"], "modele": "", "adresse": "-",
-                 "existe": vue is not None, "allumee": bool(vue and vue["allumee"])})
-        return dict(sorted(groupes.items()))
-
     def _brouillons(self) -> list:
         deployees = {l["nom"] for l in self.app.labs()}
-        return [i for i in catalogue.infras(self.params) if i.origine == "perso" and i.lab not in deployees and i.nom == i.lab]
+        return [i for i in catalogue.infras(self.params) if i.origine == "perso" and i.topo and i.lab not in deployees and i.nom == i.lab]
+
+    # Panneaux sous le tableau d'un projet --------------------------------------------------------------------
+    @staticmethod
+    def _panneau(titre: str, nom: str, corps: str) -> str:
+        return (f"<section class='detail'><div class='entre'><h4>{titre} <em>{e(nom)}</em></h4><button type='button' class='lien' data-fermer>Fermer</button></div>"
+                f"{corps}</section>")
+
+    def _deplacement(self, cle: str, libelle: str) -> str:
+        actuel = projets.place(self.params, cle)
+        options = [(p["id"], p["nom"]) for p in projets.liste(self.params)] + [("sans", "Sans projet")]
+        return (f"<form method='post' action='/ranger' data-formulaire class='ligne'><input type='hidden' name='cle' value='{e(cle)}'><label class='en-ligne'>{e(libelle)}"
+                f"<select name='projet'>{_choix(options, actuel or 'sans')}</select></label><button class='secondaire petit'>Déplacer</button></form>")
+
+    def connexion(self, hyperviseur: str, nom: str, machine: str) -> str:
+        """Ce qu'il faut pour se connecter à une VM : liens, adresse, identifiants ; mots de passe à la demande."""
+        from forgewright import fiche as fiches_vm
+
+        lab = self.app.lab(hyperviseur, nom)
+        etats = {m["nom"]: m for m in self._etats(hyperviseur, nom)[0]}
+        m = etats.get(machine)
+        if m is None:
+            raise ValueError("VM inconnue")
+        _, plan = self.app.plan(lab["fichier"], hyperviseur)
+        f = next(f for f in fiches_vm.fiches(plan) if f.nom == machine)
+        vm = next(v for v in plan.vms if v.nom == machine)
+        case = lambda t, v: f"<div><dt>{t}</dt><dd>{v}</dd></div>"  # noqa: E731
+        adresse = m.get("vue") or ("automatique" if m["adresse"] == "dhcp" else m["adresse"].split("/")[0])
+        cases = "".join(case(e(s), f"<a href='{e(u)}' target='_blank' rel='noopener'>{e(u)}</a>")
+                        for s, u in self.adresses_web(type(plan)(plan.lab, plan.profil, {}, [vm], []), [m]))
+        depuis_zone = not cases and vm.cartes[0].reseau not in RESEAUX_SIMPLES
+        for service, libelle in (("glpi", "GLPI"), ("nextcloud", "Nextcloud")):
+            if depuis_zone and service in vm.services and m["adresse"] != "dhcp":
+                cases += case(f"{libelle}, depuis une VM du projet", f"<span class='mono'>http://{e(adresse)}</span>")
+        if vm.modele == "opnsense":
+            lan = next((c for c in vm.cartes if c.zone == "admin"), vm.cartes[1])
+            cases += case(f"Interface web, depuis la zone {e(lan.zone)}", f"<span class='mono'>https://{e(lan.adresse.split('/')[0])}</span>")
+        if "ad-foret" in vm.roles:
+            cases += case("Domaine", f"<span class='mono'>{e(plan.domaine)}</span>")
+        cases += case("Adresse IP", f"<span class='mono'>{e(adresse)}</span>")
+        comptes = ""
+        for a in f.acces:
+            if not a.cle or a.identifiant.startswith("svc-") or "DSRM" in a.usage or a.usage.startswith("base "):
+                continue
+            comptes += (f"<tr><td>{e(a.usage)}</td><td class='mono'>{e(a.identifiant)}</td><td>"
+                        f"{self._secret(f'/lab/{hyperviseur}/{e(q(nom))}/secret', a.cle)}</td></tr>")
+        tableau = (f"<div class='defile'><table><thead><tr><th scope='col'>Pour</th><th scope='col'>Identifiant</th><th scope='col'>Mot de passe</th></tr></thead>"
+                   f"<tbody>{comptes}</tbody></table></div>" if comptes else "<p class='discret'>Aucun compte créé par ForgeWright : système installé par toi.</p>")
+        publies = self._acces(hyperviseur, plan) if set(vm.services) & {"glpi", "nextcloud", "reverse-proxy"} else ""
+        return self._panneau("Connexion à", machine, f"<dl class='cases'>{cases}</dl>{tableau}{publies}")
+
+    def plus(self, hyperviseur: str, nom: str, machine: str) -> str:
+        """Actions moins courantes d'une VM."""
+        base = f"/lab/{hyperviseur}/{e(q(nom))}/vm/{e(q(machine))}"
+        photo = f"<button type='button' class='lien' data-action='{base}/instantane'>Prendre un instantané</button>"
+        if nom.startswith("@"):
+            vm = next((v for v in adoption.adoptees(self.params, hyperviseur) if v["ref"] == machine), None)
+            if vm is None or nom != f"@{hyperviseur}":
+                raise ValueError("VM inconnue")
+            return self._panneau("Plus d'actions pour", vm["nom"], (
+                f"<div class='ligne'>{photo}<button type='button' class='lien' data-action='{base}/relacher'>Retirer de la liste</button>"
+                + self._suppression(f"{base}/supprimer", machine, f"Supprime définitivement {vm['nom']} et ses disques. Cette VM n'a pas été créée "
+                                    "par ForgeWright : vérifie qu'aucune autre VM n'en est une copie liée.")
+                + "</div><p class='discret'>Retirer de la liste : la VM n'est pas supprimée, elle reste dans l'hyperviseur.</p>"
+                + self._deplacement(projets.cle_adoptee(hyperviseur, machine), "Projet")))
+        lab = self.app.lab(hyperviseur, nom)
+        page = f"/lab/{hyperviseur}/{e(q(nom))}"
+        modele = seance._module(hyperviseur).lire_etat(self.params, nom)["machines"].get(machine, {}).get("modele")
+        if modele is None:
+            raise ValueError("VM inconnue")
+        actions = photo
+        if assistant.existe(self.params, nom):
+            actions += f"<a class='suite' href='/creer?infra={e(q(nom))}'>Modifier</a>"
+        actions += (f"<button type='button' class='lien' data-action='{page}/verifier'>Vérifier que tout marche</button>"
+                    f"<a class='suite' href='{page}'>Fiche et journaux</a>")
+        if modele == "opnsense":
+            actions += self._suppression(f"{page}/detruire", nom, f"Le pare-feu relie toutes les zones : avec lui partent toutes les VM de l'infra {nom} "
+                                         "et leurs mots de passe. Les modèles restent.", "Supprimer l'infra", taper=True)
+        elif lab["machines"] == 1:
+            actions += self._suppression(f"{page}/detruire", nom, f"Supprime définitivement {machine} et ses disques.")
+        else:
+            actions += self._suppression(f"{base}/supprimer", machine, f"Supprime définitivement {machine} et ses disques.")
+        bloc = "" if lab["machines"] == 1 else "<p class='discret'>Le pare-feu et les VM de ses zones changent de projet ensemble.</p>" if lab["pare_feu"] else ""
+        return self._panneau("Plus d'actions pour", machine, f"<div class='ligne'>{actions}</div>{self._deplacement(projets.cle_lab(nom), 'Projet')}{bloc}")
+
+    def gerer(self, identifiant: str) -> str:
+        if not projets.existe(self.params, identifiant):
+            raise ValueError("projet inconnu")
+        nom, base = projets.nom(self.params, identifiant), url_projet(identifiant)
+        dedans = projets.contenu(self.params, identifiant)
+        dates = [(l["nom"], seance.depart(self.params, l["hyperviseur"], l["nom"])) for l in dedans["labs"] if l["machines"]]
+        poses = [f"{d}" if len(dates) == 1 else f"{n} : {d}" for n, d in dates if d]
+        refaire = f"<button type='button' class='lien' data-action='{base}/poser-depart'>{'Refaire le point de départ' if poses else 'Prendre le point de départ'}</button>"
+        depart = ""
+        if dates:
+            texte = (f"Pris le {e(', '.join(poses))}." if poses else "Aucun pour l'instant : prends-le quand tes VM sont comme tu veux les retrouver.")
+            manquent = [n for n, d in dates if not d]
+            texte += f" Pas encore pour {e(', '.join(manquent))}." if poses and manquent else ""
+            sans = " Les VM créées sans ForgeWright ne bougent pas." if dedans["adoptees"] else ""
+            revenir = self._suppression(f"{base}/revenir", identifiant, "Toutes les VM de ce projet reviennent à leur point de départ. Ce que tu y as fait "
+                                        f"depuis est perdu.{sans}", "Revenir au départ", oui="Oui, revenir au départ") if poses else ""
+            depart = f"<div><h5>Point de départ</h5><p>{texte}</p><div class='ligne'>{revenir}{refaire}</div></div>"
+        liens = f"<a class='suite' href='{base}/schema'>Schéma réseau</a>"
+        for l in dedans["labs"]:
+            if l["pare_feu"]:
+                liens += (f"<a class='suite' href='/creer?infra={e(q(l['nom']))}'>Modifier l'infra</a>" if assistant.existe(self.params, l["nom"]) else "")
+                liens += f"<a class='suite' href='/lab/{l['hyperviseur']}/{e(q(l['nom']))}'>Fiches et documentation</a>"
+        return self._panneau("Gérer", nom, (
+            f"<form method='post' action='{base}/renommer' data-formulaire class='ligne'><label class='en-ligne'>Nom<input type='text' name='nom' "
+            f"value='{e(nom)}' maxlength='40' required></label><button class='secondaire petit'>Renommer</button></form>{depart}"
+            f"<div><h5>Documents et réglages</h5><div class='ligne'>{liens}</div></div>"
+            + self._suppression(f"{base}/supprimer", identifiant, "Le projet disparaît, pas ses VM : elles passent dans « Sans projet ».", "Supprimer le projet")))
+
+    def schema(self, identifiant: str) -> str:
+        nom, base = projets.nom(self.params, identifiant), url_projet(identifiant)
+        contenu = (f"<h1>Schéma <em>{e(nom)}</em></h1><p class='intro'>Dessiné à partir de tes VM, à jour à chaque ouverture. Aucun mot de passe n'y figure.</p>"
+                   f"<div class='ligne espace'><button type='button' data-png='{base}/schema.svg' data-nom='schema-{e(projets.slug(nom))}.png'>Télécharger en image (PNG)</button>"
+                   f"<a class='bouton secondaire' href='{base}/schema.svg?telecharger=1'>Télécharger en SVG</a></div>"
+                   f"<div class='schema'><img src='{base}/schema.svg' alt='Schéma réseau du projet {e(nom)}'></div>")
+        return self.page("Schéma réseau", contenu, "creer", f"<div class='fil'><a href='/creer#mes-vms'>Mes VMs</a> / {e(nom)}</div>")
+
+    def schema_svg(self, identifiant: str) -> str:
+        from forgewright import schema
+        reseaux, illisibles = schema.reseaux(self.params, projets.contenu(self.params, identifiant))
+        manque = f" (description introuvable : {', '.join(illisibles)})" if illisibles else ""
+        return schema.dessiner(projets.nom(self.params, identifiant) + manque, reseaux)
 
     def autres(self) -> str:
         """VM de l'hyperviseur créées sans ForgeWright ; celles d'un même dossier s'ajoutent ensemble."""
         hyps = catalogue.hyperviseurs()
-        blocs = ""
+        lignes, erreurs = "", ""
         for h in ("virtualbox", "vmware"):
             if not hyps[h]["present"]:
                 continue
             try:
                 vms = adoption.autres(self.params, h)
             except Exception as exc:  # noqa: BLE001
-                blocs += f"<p class='alerte'>{e(COURTS[h])} : liste indisponible ({e(exc)})</p>"
+                erreurs += f"<p class='alerte'>{e(COURTS[h])} : liste indisponible ({e(exc)})</p>"
                 continue
             groupes: dict[str, list] = {}
             for vm in vms:
                 groupes.setdefault(vm["groupe"] or "", []).append(vm)
             for groupe, membres in sorted(groupes.items()):
-                refs = lambda liste: "".join(f"<input type='hidden' name='ref' value='{e(v['ref'])}'>" for v in liste)  # noqa: E731
-                bouton = lambda liste, texte: (f"<form method='post' action='/adopter/{h}' data-formulaire>{refs(liste)}"  # noqa: E731
-                                               f"<button class='secondaire petit'>{texte}</button></form>")
-                lignes = "".join(f"<div class='vm autre'><div class='vm-nom'><b>{e(v['nom'])}</b></div><div>"
-                                 f"{badge('en marche', 'ok') if v['allumee'] else badge('éteinte')}</div><div class='vm-actions'>"
-                                 f"{'' if groupe else bouton([v], 'Gérer avec ForgeWright')}</div></div>" for v in membres)
-                tete = (f"<div class='entre groupe-tete'><span><b>{e(groupe)}</b> {badge(COURTS[h])}</span>"
-                        f"{bouton(membres, 'Gérer avec ForgeWright')}</div>" if groupe else
-                        f"<div class='groupe-tete'>{badge(COURTS[h])}</div>")
-                blocs += f"<div class='groupe'>{tete}{lignes}</div>"
-        return (f"<p class='discret'>VM que tu as créées sans ForgeWright. Les gérer ici ne change rien à leur contenu. {aide('adoption')}</p>"
-                f"<div class='pile'>{blocs or '<p class=discret>Aucune autre VM.</p>'}</div>")
+                for i, v in enumerate(membres):
+                    liste = membres if groupe else [v]
+                    refs = "".join(f"<input type='hidden' name='ref' value='{e(x['ref'])}'>" for x in liste)
+                    bouton = (f"<form method='post' action='/adopter/{h}' data-formulaire>{refs}<button class='lien'>"
+                              f"{f'Gérer les {len(liste)} VM du dossier' if groupe and len(liste) > 1 else 'Gérer avec ForgeWright'}</button></form>") if i == 0 or not groupe else ""
+                    lignes += (f"<tr><th scope='row'>{e(v['nom'])}</th><td>{e(COURTS[h])}</td><td>{e(groupe or '-')}</td>"
+                               f"<td>{badge('en marche', 'ok') if v['allumee'] else badge('éteinte')}</td><td>{bouton}</td></tr>")
+        tableau = (f"<div class='defile'><table class='vms'><thead><tr>{''.join(f'<th scope=col>{t}</th>' for t in ('Nom', 'Hyperviseur', 'Dossier', 'État', 'Actions'))}</tr></thead>"
+                   f"<tbody>{lignes}</tbody></table></div>" if lignes else "<p class='discret'>Aucune autre VM.</p>")
+        return (f"<p class='discret'>VM que tu as créées toi-même. Les gérer ici ne change rien à leur contenu. {aide('adoption')}</p>{erreurs}{tableau}")
 
     # Détails d'une infra --------------------------------------------------------------------------------------
     def lab(self, hyperviseur: str, nom: str, secrets_lab: dict | None = None) -> str:
@@ -761,7 +930,7 @@ class Vues:
         if journaux:
             contenu += "<details class='panneau depliant espace'><summary>Derniers journaux</summary><ul>" + "".join(
                 f"<li><a href='/journal/{e(q(j.name))}'>{e(j.name)}</a></li>" for j in journaux) + "</ul></details>"
-        return self.page(nom, contenu, "vms", "<div class='fil'><a href='/creer#mes-vms'>Mes VMs</a> / " + e(nom) + "</div>")
+        return self.page(nom, contenu, "creer", "<div class='fil'><a href='/creer#mes-vms'>Mes VMs</a> / " + e(nom) + "</div>")
 
     # Morceaux communs -----------------------------------------------------------------------------
     def _etats(self, hyperviseur: str, nom: str) -> tuple[list, str]:

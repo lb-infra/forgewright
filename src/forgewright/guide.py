@@ -15,25 +15,23 @@ SECTIONS = [
      "coffre : c'est toi qui le choisis au premier lancement (12 caractères au moins), et il n'est écrit nulle part.</p>"
      "<p>Il est demandé une fois à l'ouverture, puis gardé en mémoire jusqu'à la fermeture de ForgeWright. Si tu l'oublies, "
      "personne ne peut le retrouver : tes VM restent, mais pas leurs mots de passe enregistrés.</p>"),
+    ("projets", "Les projets",
+     "<p>Un <b>projet</b> est un dossier pour ranger tes VM : « TP GLPI », « Épreuve E6 »... Tu le choisis en premier, en haut du formulaire. Dans Mes VMs, clique dessus pour l'ouvrir ou le replier.</p><ul><li>Un projet a au plus un pare-feu. Le pare-feu et les VM de ses zones changent de projet ensemble.</li><li>Un nom de VM ne sert qu'une fois par projet. Deux projets peuvent avoir chacun leur SRV-DC01.</li><li>Supprimer un projet ne supprime pas ses VM : elles passent dans <b>Sans projet</b>, tout en bas.</li></ul>"),
     ("modeles", "Les modèles",
      "<p>Un <b>modèle</b> est un système déjà installé (Debian, Windows Server...). Il se prépare une seule fois, tout seul, en "
      "10 à 40 minutes ; ensuite, chaque VM en est une copie créée en quelques secondes.</p><p>Debian et OPNsense se "
      "téléchargent automatiquement. Pour Windows, télécharge l'ISO d'évaluation gratuit sur le site de Microsoft (Evaluation "
      "Center), puis indique le fichier dans la page Modèles.</p>"),
     ("vm", "Créer une seule VM",
-     "<p>Onglet <b>Une VM</b> : choisis le système, puis Créer. C'est tout. Un champ vide prend la valeur écrite en gris.</p>"
-     "<p>Pour l'ajouter à une infra qui existe déjà, choisis une de ses zones dans la liste « Réseau ».</p>"),
+     "<p>Onglet <b>Une VM</b> : choisis le projet, le système et le réseau, puis « Créer la VM ». Un champ vide prend la valeur écrite en gris.</p><p>Pour construire une infra pas à pas : installe d'abord le pare-feu du projet dans « Mon PC », puis ajoute tes VM une à une dans ses zones. Commence par le contrôleur de domaine si tu en veux un : les VM créées ensuite pourront rejoindre son domaine.</p>"),
     ("reseau", "NAT, Bridge ou zone",
      "<ul><li><b>NAT</b> : la VM a Internet à travers ton PC. Elle n'est pas visible des autres ordinateurs. Le choix "
      "simple.</li><li><b>Bridge</b> : la VM est branchée sur le même réseau que ton PC, comme un ordinateur de plus. Les autres "
-     "appareils la voient. À éviter sur le réseau d'une école ou d'une entreprise sans accord.</li><li><b>Zone OPNsense</b> : la "
-     "VM est derrière le pare-feu d'une de tes infras.</li></ul><p>Sous VirtualBox, deux VM en NAT ne se voient pas entre "
-     "elles : prends Bridge ou une infra avec pare-feu.</p>"),
-    ("infra", "Créer une infra",
-     "<ol><li>Laisse la case <b>Pare-feu OPNsense</b> cochée.</li><li>Coche les zones utiles.</li><li>Ajoute une ligne par "
-     "machine et choisis son système.</li><li>Ouvre <b>Fonctionnalités</b> pour cocher ce qu'elle doit faire (Active "
-     "Directory, GLPI...).</li><li>Vérifie le résumé, puis clique sur Créer.</li></ol><p>Pas d'idée ? « Partir de : un "
-     "exemple » remplit tout ; tu peux ensuite modifier.</p>"),
+     "appareils la voient. À éviter sur le réseau d'une école ou d'une entreprise sans accord.</li><li><b>Zone</b> : la "
+     "VM est derrière le pare-feu du projet, avec une adresse fixe.</li></ul><p>Sous VirtualBox, deux VM en NAT ne se voient pas entre "
+     "elles : prends Bridge ou une zone du pare-feu.</p>"),
+    ("infra", "Créer une infra d'un coup",
+     "<ol><li>Donne un nom au projet.</li><li>Laisse la case <b>Pare-feu OPNsense</b> cochée et choisis les zones.</li><li>Ajoute une machine par serveur ou poste.</li><li>Ouvre <b>Fonctionnalités</b> pour cocher ce qu'elle doit faire (Active Directory, GLPI...).</li><li>Clique sur « Créer l'infra ».</li></ol><p>Pas d'idée ? « Partir de : un exemple » remplit tout ; tu peux ensuite modifier.</p>"),
     ("parefeu", "Le pare-feu OPNsense",
      "<p>Il relie les zones entre elles et à Internet, et ne laisse passer que ce qui est utile : c'est le principe du "
      "<b>moindre privilège</b>. Il s'appelle FW-01 et porte l'adresse .254 dans chaque zone (la passerelle).</p><p>Sans lui, "
@@ -70,13 +68,15 @@ SECTIONS = [
      "dans le coffre.</li><li><b>Numéro de site</b> : le deuxième nombre des adresses (10.<b>3</b>.10.1). Deux infras n'ont jamais le "
      "même.</li><li><b>Nom NetBIOS</b> : nom court du domaine, affiché à l'ouverture de session (LAB\\utilisateur).</li></ul>"),
     ("mesvms", "Mes VMs",
-     "<p>En bas de la page Créer mon lab : l'état de chaque VM et ses boutons. <b>Écran</b> ouvre la VM dans l'hyperviseur. "
-     "<b>Instantané</b> la photographie avant un essai risqué ; pour y revenir, utilise le gestionnaire d'instantanés de "
-     "l'hyperviseur. Pense à <b>tout arrêter</b> en fin de TP.</p>"),
+     "<ul><li><b>Écran</b> ouvre la fenêtre de la VM dans l'hyperviseur, et la démarre si besoin.</li><li><b>Connexion</b> donne l'adresse, les liens, l'identifiant et le mot de passe.</li><li><b>Plus...</b> : instantané, modification, changement de projet, vérification, suppression.</li><li><b>Fin de séance</b> éteint proprement toutes les VM, tous projets confondus.</li></ul>"),
+    ("depart", "Revenir au départ",
+     "<p>À la fin de chaque création, ForgeWright garde un <b>point de départ</b> : une photo de toutes les VM du projet. Dans <b>Gérer</b>, « Revenir au départ » les y ramène, pour refaire un TP autant de fois que tu veux. Ce que tu as fait depuis dans ces VM est perdu.</p><p>Le point de départ est refait après chaque modification de l'infra. « Refaire le point de départ » le prend maintenant, par exemple après avoir préparé un exercice.</p><p>Il prend de la place : à peu près la mémoire des VM allumées, puis ce qui change sur leurs disques.</p>"),
+    ("schema", "Le schéma réseau",
+     "<p>Dans <b>Gérer</b>, « Schéma réseau » dessine le pare-feu, les zones et les VM du projet. Télécharge-le en image pour ton compte rendu : aucun mot de passe n'y figure.</p>"),
     ("adoption", "Les autres VM de l'hyperviseur",
      "<p>ForgeWright peut aussi gérer les VM que tu as créées toi-même : « Gérer avec ForgeWright » les ajoute à Mes VMs pour les "
      "démarrer, arrêter, photographier ou supprimer. Il ne touche jamais à ce qu'elles contiennent. Les VM d'un même dossier "
-     "sont ajoutées ensemble. « Ne plus gérer » les retire de la liste sans rien effacer.</p>"),
+     "sont ajoutées ensemble. « Retirer de la liste » les enlève de ForgeWright sans rien effacer.</p>"),
     ("probleme", "En cas de problème",
      "<ul><li>L'erreur s'affiche sous la VM ou la création concernée ; « Voir le journal » donne le détail.</li><li>Une création "
      "en échec se relance avec « Réessayer » : elle reprend là où elle s'est arrêtée.</li><li>Une VM ne démarre pas : ferme "

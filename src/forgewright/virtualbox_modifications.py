@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from forgewright.modifications import comparer, nouveaux_publies, resume_plan
+from forgewright.modifications import comparer, nouveaux_publies, relais_modifies, resume_plan
 from forgewright.plan import Plan
 from forgewright.topologie import APPLICATIONS_BDD
 
@@ -39,8 +39,10 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
     nom_instantane = "avant-" + datetime.now().strftime("%m%d-%H%M")
     machines_avant = dict(etat["machines"])
     afficher(f"[étape 1/4] Instantané de sécurité « {nom_instantane} » de chaque machine")
+    en_marche = set(vbox.en_marche())
     for machine in machines_avant.values():
-        vbox.vbox("snapshot", machine["vm"], "take", nom_instantane, "--live", delai=900)
+        en_direct = ["--live"] if machine["vm"] in en_marche else []
+        vbox.vbox("snapshot", machine["vm"], "take", nom_instantane, *en_direct, delai=900)
     try:
         afficher("[étape 2/4] Application des changements")
         _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, afficher)
@@ -172,7 +174,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
     pare_feu = next((vm for vm in plan.vms if vm.modele == "opnsense"), None)
     if pare_feu and pare_feu.nom in etat["machines"] and (
             deplacees or nouveau["zones"] != deploye["zones"] or nouveau["flux"] != deploye.get("flux", [])
-            or nouveau["proxy"] != deploye["proxy"] or nouveau["publies"] != deploye["publies"]):
+            or relais_modifies(deploye, nouveau) or nouveau["proxy"] != deploye["proxy"] or nouveau["publies"] != deploye["publies"]):
         machine = etat["machines"][pare_feu.nom]
         generation = etat.get("generation_pare_feu", 1) + 1
         afficher(f"  {pare_feu.nom} : nouvelle configuration (génération {generation})")

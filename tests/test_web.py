@@ -87,10 +87,10 @@ def lancements(interface, monkeypatch):
     """Remplace le lancement des commandes : note ce qui serait lancé, la tâche reste « en cours »."""
     notes = []
 
-    def lancer(titre, cible, arguments, retour, avec_maitre=False, action="", lab="", hyperviseur="", apres=None):
-        if interface.occupe(cible):
+    def lancer(titre, cible, arguments, retour, avec_maitre=False, action="", lab="", hyperviseur="", apres=None, concerne=()):
+        if any(interface.occupe(c) for c in (cible, *concerne)):
             raise ValueError("une action est déjà en cours dessus : attends qu'elle se termine")
-        tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur)
+        tache = Tache(titre, cible, arguments, retour, action, lab, hyperviseur, concerne)
         interface.taches[tache.id] = tache
         notes.append((arguments, avec_maitre))
         return tache
@@ -126,7 +126,7 @@ def test_jeton_puis_cookie(interface):
     assert requete(interface, "/?jeton=faux")[0] == 403
     statut, entetes, _ = requete(interface, f"/?jeton={interface.jeton}")
     assert statut == 303 and "HttpOnly" in entetes["Set-Cookie"] and "SameSite=Strict" in entetes["Set-Cookie"]
-    statut, entetes, page = requete(interface, "/fragment/mes-vms", cookie=interface.session)
+    statut, entetes, page = requete(interface, "/lab/vmware/essai%26web%27", cookie=interface.session)
     assert statut == 200 and "essai&amp;web&#x27;" in page and "essai&web'" not in page
     assert "default-src 'none'" in entetes["Content-Security-Policy"] and "unsafe-inline" not in entetes["Content-Security-Policy"]
 
@@ -195,7 +195,7 @@ def test_ressources_statiques(interface):
 
 def test_accueil_guide_et_modeles(interface, virtualbox):
     page = requete(interface, "/", cookie=interface.session)[2]
-    assert "Premiers pas" in page and "Ce PC" in page and "class='fleche' href='/creer'" in page and "Comment ça marche" in page
+    assert "Premiers pas" in page and "Ce PC" in page and "class='bouton geant' href='/creer'" in page and "Comment ça marche" in page
     guide = requete(interface, "/guide", cookie=interface.session)[2]
     creer = requete(interface, "/creer", cookie=interface.session)[2]
     import re
@@ -223,15 +223,18 @@ def test_apercu_puis_creation_d_une_vm(interface, virtualbox, lancements):
     formulaire = "onglet=vm&hyperviseur=virtualbox&v_modele=debian13&v_nom=&v_zone=nat"
     statut, _, corps = poster(interface, "/creer/apercu", formulaire)
     apercu = json.loads(corps)
-    assert statut == 200 and apercu["lignes"]["v"]["nom"] == "SRV-LNX01" and "<b>1</b><span>VM" in apercu["resume"]
+    assert statut == 200 and apercu["lignes"]["v"]["nom"] == "SRV-LNX01" and "Créer la VM" in apercu["resume"] and "mémoire libre" in apercu["resume"]
     assert not assistant.existe(interface.params, "srv-lnx01")   # l'aperçu n'écrit rien
     statut, _, corps = poster(interface, "/creer", formulaire)
-    assert statut == 200 and json.loads(corps)["page"].startswith("/creer?suivi=")
+    assert statut == 200 and json.loads(corps)["projet"] == "sans"
     arguments, avec_maitre = lancements[0]
     assert arguments[:2] == ["virtualbox", "deployer"] and arguments[2].endswith("srv-lnx01.yml") and avec_maitre
     assert assistant.lire(interface.params, "srv-lnx01")["pare-feu"] == {"type": "aucun"}
-    page = requete(interface, json.loads(corps)["page"], cookie=interface.session)[2]
-    assert "Création de srv-lnx01" in page and MAITRE not in page
+    assert arguments[-1] == "--depart"
+    page = requete(interface, "/creer", cookie=interface.session)[2]
+    assert "Création de SRV-LNX01" in page and MAITRE not in page
+    liste = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert "Sans projet" in liste and "SRV-LNX01" in liste and "création..." in liste   # visible tout de suite
 
 
 def test_creation_refusee_sans_rien_ecrire(interface, virtualbox, lancements, monkeypatch):
@@ -239,10 +242,12 @@ def test_creation_refusee_sans_rien_ecrire(interface, virtualbox, lancements, mo
 
     statut, _, corps = poster(interface, "/creer", "onglet=vm&hyperviseur=virtualbox&v_modele=winserver2025-core&v_zone=nat")
     assert statut == 400 and "préparer d'abord" in json.loads(corps)["erreur"]
-    statut, _, corps = poster(interface, "/creer", "onglet=infra&hyperviseur=virtualbox&pare_feu=1&nom=Mon Lab!&zone=serveurs&ligne=m0")
-    assert statut == 400 and "minuscules" in json.loads(corps)["erreur"]
+    statut, _, corps = poster(interface, "/creer", "onglet=infra&hyperviseur=virtualbox&pare_feu=1&nom=!!!&zone=serveurs&ligne=m0")
+    assert statut == 400 and "nom de projet" in json.loads(corps)["erreur"]
     monkeypatch.setattr(interface, "lancer", lambda *a, **k: (_ for _ in ()).throw(ValueError("refus")))
-    assert poster(interface, "/creer", "onglet=vm&hyperviseur=virtualbox&v_modele=debian13")[0] == 400
+    assert poster(interface, "/creer", "onglet=vm&hyperviseur=virtualbox&v_modele=debian13&projet=nouveau&projet_nom=TP")[0] == 400
+    from forgewright import projets
+    assert projets.liste(interface.params) == []
     assert not assistant.existe(interface.params, "srv-lnx01") and not lancements
 
 
@@ -259,21 +264,87 @@ def test_infra_en_place_modifiee(interface, virtualbox, lancements):
     assert lancements[0][0][1] == "appliquer" and "--oui" in lancements[0][0]
 
 
-def test_ton_lab_est_pret(interface, virtualbox):
+def test_suivi_sous_le_bouton(interface, virtualbox):
     lab_glpi(interface)
-    Coffre(interface.params.coffre).definir(MAITRE, "labs/test-assistant/admin", "Lab1234!")
-    tache = Tache("Création de test-assistant", "lab-test-assistant", [], "/", "deployer", "test-assistant", "virtualbox")
+    tache = Tache("Création de TP", "lab-test-assistant", [], "/", "deployer", "test-assistant", "virtualbox")
     interface.taches[tache.id] = tache
-    adresse = f"/fragment/suivi/{tache.id}"
+    lire = lambda: requete(interface, "/fragment/suivi", cookie=interface.session)[2]  # noqa: E731
     tache.afficher("[étape 2/5] Démarrage des machines")
-    assert "Étape 2 sur 5" in requete(interface, adresse, cookie=interface.session)[2]
+    assert "étape 2 sur 5" in lire() and "Voir le journal" in lire()
     tache.fin = "réussie"
-    page = requete(interface, adresse, cookie=interface.session)[2]
-    assert "Ton lab est prêt" in page and "Lab1234!" in page and "Voir mes VMs" in page
-    tache.fin = "échec (code 1)"
+    assert "terminé" in lire()
+    assert poster(interface, f"/tache/{tache.id}/vu")[0] == 200 and lire() == ""
+    tache.fin, tache.vue = "échec (code 1)", False
     tache.afficher("SRV-GLPI signale une erreur <au premier démarrage>")
-    page = requete(interface, adresse, cookie=interface.session)[2]
-    assert "&lt;au premier démarrage&gt;" in page and "Réessayer" in page
+    assert "&lt;au premier démarrage&gt;" in lire() and "Réessayer" in lire()
+
+
+# Projets -----------------------------------------------------------------------------------------------------
+
+def test_projet_de_bout_en_bout(interface, virtualbox, lancements):
+    from forgewright import projets
+
+    lab_glpi(interface)
+    page = requete(interface, "/creer", cookie=interface.session)[2]
+    assert "10.4.10.0/24" in page and "data-projet='test-assistant'" in page and "Ranger dans le projet" in page
+    liste = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert "id='projet-test-assistant'" in liste and "3 sur 3 en marche" in liste and "Sans projet" not in liste
+    assert poster(interface, "/projet/creer", "nom=%C3%89preuve+<E6>")[0] == 200
+    assert "Épreuve &lt;E6&gt;" in requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert poster(interface, "/projet/creer", "nom=epreuve e6")[0] == 400
+    assert poster(interface, "/ranger", "cle=lab:test-assistant&projet=epreuve-e6")[0] == 200
+    assert poster(interface, "/projet/epreuve-e6/renommer", "nom=E6")[0] == 200
+    assert "FW-01" in requete(interface, "/fragment/pare-feu?projet=epreuve-e6&hyperviseur=virtualbox", cookie=interface.session)[2]
+    assert "data-installer" in requete(interface, "/fragment/pare-feu?projet=test-assistant&hyperviseur=virtualbox", cookie=interface.session)[2]
+    gerer = requete(interface, "/fragment/projet/epreuve-e6", cookie=interface.session)[2]
+    assert "Prendre le point de départ" in gerer and "Revenir au départ" not in gerer and "Schéma réseau" in gerer
+    statut, entetes, svg = requete(interface, "/projet/epreuve-e6/schema.svg?telecharger=1", cookie=interface.session)
+    assert statut == 200 and entetes["Content-Type"] == "image/svg+xml" and "schema-e6.svg" in entetes["Content-Disposition"] and "SRV-GLPI" in svg
+    # Une action sur le projet occupe toutes ses VM.
+    assert poster(interface, "/projet/epreuve-e6/revenir")[0] == 400   # sans confirmation
+    assert poster(interface, "/projet/epreuve-e6/arreter")[0] == 200
+    assert lancements[-1] == (["projet", "arreter", "epreuve-e6"], False)
+    assert poster(interface, "/lab/virtualbox/test-assistant/vm/SRV-GLPI/demarrer")[0] == 400
+    assert poster(interface, "/fin-de-seance")[0] == 400
+    for t in interface.taches.values():
+        t.fin = "réussie"
+    assert poster(interface, "/projet/epreuve-e6/revenir", "confirmer=epreuve-e6")[0] == 200 and lancements[-1][0][-1] == "--oui"
+    for t in interface.taches.values():
+        t.fin = "réussie"
+    assert poster(interface, "/fin-de-seance")[0] == 200 and lancements[-1][0] == ["fin-de-seance"]
+    assert poster(interface, "/projet/epreuve-e6/supprimer")[0] == 400
+    assert poster(interface, "/projet/epreuve-e6/supprimer", "confirmer=epreuve-e6")[0] == 200
+    assert projets.place(interface.params, "lab:test-assistant") == projets.SANS
+    assert "Sans projet" in requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    assert poster(interface, "/projet/inconnu/arreter")[0] == 400
+
+
+def test_installer_un_pare_feu_seul(interface, virtualbox, lancements):
+    from forgewright import assistant, projets
+
+    formulaire = "onglet=parefeu&hyperviseur=virtualbox&projet=nouveau&projet_nom=TP+R%C3%A9seau&pf_zone=serveurs&pf_zone=dmz&v_modele=debian13&ligne=m0"
+    statut, _, corps = poster(interface, "/creer", formulaire)
+    assert statut == 200 and json.loads(corps)["projet"] == "tp-reseau"
+    donnees = assistant.lire(interface.params, "tp-reseau")
+    assert donnees["machines"] == [] and set(donnees["zones"]) == {"serveurs", "dmz"} and projets.nom(interface.params, "tp-reseau") == "TP Réseau"
+    assert "Pare-feu du projet TP Réseau" in requete(interface, "/fragment/suivi", cookie=interface.session)[2]
+    assert "création..." in requete(interface, "/fragment/pare-feu?projet=tp-reseau&hyperviseur=virtualbox", cookie=interface.session)[2]
+
+
+def test_connexion_et_plus(interface, virtualbox, lancements):
+    lab_glpi(interface)
+    Coffre(interface.params.coffre).definir(MAITRE, "labs/test-assistant/admin", "Secret-Du-Lab-42")
+    base = "/fragment/vm/virtualbox/test-assistant"
+    page = requete(interface, f"{base}/SRV-GLPI/connexion", cookie=interface.session)[2]
+    assert "http://10.4.10.10" in page and "Secret-Du-Lab-42" not in page and "labs/test-assistant/admin" in page
+    statut, entetes, corps = poster(interface, "/lab/virtualbox/test-assistant/secret", "cle=labs/test-assistant/admin")
+    assert json.loads(corps) == {"valeur": "Secret-Du-Lab-42"} and entetes["Cache-Control"] == "no-store"
+    assert json.loads(poster(interface, "/lab/virtualbox/test-assistant/secret", "cle=labs/autre/admin")[2]) == {"valeur": ""}
+    assert "https://10.4.99.254" in requete(interface, f"{base}/FW-01/connexion", cookie=interface.session)[2]
+    assert "Supprimer l&#x27;infra" in requete(interface, f"{base}/FW-01/plus", cookie=interface.session)[2]
+    plus = requete(interface, f"{base}/SRV-GLPI/plus", cookie=interface.session)[2]
+    assert "Prendre un instantané" in plus and "Déplacer" in plus and "/vm/SRV-GLPI/supprimer" in plus
+    assert requete(interface, f"{base}/INCONNUE/plus", cookie=interface.session)[0] == 400
 
 
 # Mes VMs -----------------------------------------------------------------------------------------------------

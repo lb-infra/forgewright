@@ -50,7 +50,7 @@ donne trois commandes à copier dans un PowerShell normal (pas en administrateur
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.5.0/forgewright-2.5.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.6.0/forgewright-2.6.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -247,9 +247,9 @@ fermeture (ou « Verrouiller »). Quand une tâche tourne, une pastille en bas �
 
 | Page | Contenu |
 |---|---|
-| Accueil | premiers pas, ressources du PC, « Comment ça marche », grande flèche vers la création |
-| Créer mon lab | à gauche, l'environnement (hyperviseur, mémoire, disque, pare-feu, coffre) ; à droite, l'onglet « Une VM » ou « Une infra », le résumé et le bouton Créer |
-| Mes VMs (bas de la même page) | VM rangées par infra : démarrer, arrêter, écran, instantané, supprimer ; « Autres VM de l'hyperviseur » pour gérer celles créées sans ForgeWright |
+| Accueil | premiers pas, ressources du PC, « Comment ça marche », bouton « Créer mon lab » |
+| Créer mon lab | à gauche, « Mon PC » (hyperviseur, pare-feu du projet, mémoire, disque) ; à droite, le projet, puis l'onglet « Une VM » ou « Une infra », le bouton Créer et le suivi |
+| Mes VMs (bas de la même page) | VM rangées par projet : démarrer, arrêter, écran, connexion (adresse et mots de passe), plus (instantané, modification, suppression) ; « Gérer » un projet : point de départ, schéma réseau, nom ; « Fin de séance » éteint tout |
 | Modèles | préparer un modèle, ajouter un ISO Windows |
 | Guide | explication de chaque champ ; les « ? » y mènent |
 

@@ -62,7 +62,22 @@ def labs_deployes(params: Parametres) -> list[str]:
 
 
 def nom_vm(lab: str, machine: str) -> str:
-    return machine if lab == machine.lower() else f"{lab}-{machine}"   # VM seule : son nom, sans répétition
+    """<lab>-<machine> ; VM seule : son nom, sans répétition (srv-web ou tp-glpi-srv-web -> tp-glpi-SRV-WEB)."""
+    if lab == machine.lower():
+        return machine
+    return f"{lab.removesuffix('-' + machine.lower())}-{machine}"
+
+
+def effacer_reste(params: Parametres, vbox: VirtualBox, lab: str, nom: str) -> None:
+    """Reste d'une création interrompue : effacé, mais seulement s'il est dans le dossier de cette infra. Une VM
+    de l'utilisateur qui porte le même nom n'est jamais touchée."""
+    if nom not in vbox.vms():
+        return
+    fichier = vbox.machine(nom).get("CfgFile", "")
+    if not fichier or not Path(fichier).resolve().is_relative_to(dossier_lab(params, lab).resolve()):
+        raise ErreurLab(f"une VM {nom} existe déjà dans VirtualBox et n'a pas été créée par ForgeWright : choisis un "
+                        "autre nom (rien n'a été modifié)")
+    vbox.supprimer(nom)
 
 
 def mac_virtualbox(lab: str, machine: str, numero: int) -> str:
@@ -168,8 +183,7 @@ def creer_vm_libre(params: Parametres, vbox: VirtualBox, plan: Plan, vm: VMPlani
     iso = Path(vm.iso)
     if not iso.is_file():
         raise ErreurLab(f"{vm.nom} : ISO introuvable ({iso})")
-    if nom in vbox.vms():   # reste d'un déploiement interrompu
-        vbox.supprimer(nom)
+    effacer_reste(params, vbox, plan.lab, nom)
     dossier = vbox.creer_vm(nom, "Other_64", dossier_lab(params, plan.lab))
     vbox.ranger(nom, f"/ForgeWright-{plan.lab}", dossier_lab(params, plan.lab))
     dossier = Path(vbox.machine(nom).get("CfgFile", str(dossier / f"{nom}.vbox"))).parent
@@ -309,7 +323,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
                  "pare-feu laissé de côté, zones isolées les unes des autres, sans Internet")
     afficher("[étape 1/5] Création des machines (clones liés des modèles)")
     for vm in machines(plan, pare_feu):
-        nom = nom_vm(plan.lab, vm.nom)
+        nom = etat["machines"].get(vm.nom, {}).get("vm") or nom_vm(plan.lab, vm.nom)
         if vm.nom in etat["machines"] and nom in existantes:
             if nom in en_marche:
                 afficher(f"  = {vm.nom} : déjà déployée")
@@ -332,8 +346,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             raise ErreurLab(f"Modèle VirtualBox {vm.modele} pas encore construit : "
                             f"forgewright virtualbox modele {vm.modele}")
         modele = version.name  # dossier de la version = nom de la VM modèle (forgewright-<modèle>-<version>)
-        if nom in existantes:  # reste d'un déploiement interrompu
-            vbox.supprimer(nom)
+        effacer_reste(params, vbox, plan.lab, nom)
         debut = horloge.secondes()
         vbox.assurer_instantane_base(modele)
         vbox.cloner(modele, nom, dossier_lab(params, plan.lab))
@@ -581,6 +594,73 @@ def etat_lab(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> li
                        "existe": m["vm"] in existantes, "allumee": allumee, "pret": m.get("pret", False),
                        "port_web": m.get("port_web", 0)})
     return lignes
+
+
+def instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = None, afficher=print,
+               noms: set[str] | None = None) -> float:
+    """Instantané des machines du lab (mémoire comprise si elles tournent), avec l'état des rôles."""
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    machines = {n: m for n, m in etat["machines"].items() if noms is None or n in noms}
+    if not machines:
+        raise ErreurLab(f"Le lab {lab} n'est pas déployé.")
+    if nom in etat.get("instantanes", {}):
+        raise ErreurLab(f"L'instantané « {nom} » existe déjà.")
+    en_marche, debut, pris = set(vbox.en_marche()), horloge.secondes(), []
+    besoin = 2 * 1024**3 + sum(int(vbox.machine(m["vm"]).get("memory", 0) or 0) for m in machines.values()
+                               if m["vm"] in en_marche) * 1024**2
+    libre = shutil.disk_usage(dossier_lab(params, lab)).free
+    if libre < besoin:
+        raise ErreurLab(f"Espace disque insuffisant pour l'instantané : {besoin / 1024**3:.0f} Go nécessaires, "
+                        f"{libre / 1024**3:.0f} Go libres.")
+    try:
+        for n, m in machines.items():
+            vbox.vbox("snapshot", m["vm"], "take", nom, *(["--live"] if m["vm"] in en_marche else []), delai=900)
+            pris.append(m["vm"])
+            afficher(f"  {n} : instantané ({horloge.secondes() - debut:.0f} s)")
+    except Exception:
+        for vm in pris:   # instantané incomplet : ce qui a été pris est retiré
+            vbox.vbox("snapshot", vm, "delete", nom, delai=900, accepter_echec=True)
+        raise
+    etat.setdefault("instantanes", {})[nom] = {"date": datetime.now().isoformat(timespec="seconds"),
+                                               "roles": {n: list(m.get("roles", [])) for n, m in machines.items()}}
+    ecrire_etat(params, etat)
+    return horloge.secondes() - debut
+
+
+def restaurer(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = None, afficher=print) -> float:
+    """Remet les machines dans l'état de l'instantané, puis les rallume."""
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    if nom not in etat.get("instantanes", {}):
+        raise ErreurLab(f"Pas d'instantané « {nom} » pour le lab {lab}.")
+    verifier_vmware_arrete()
+    debut, comprises = horloge.secondes(), etat["instantanes"][nom]["roles"]
+    for n, m in etat["machines"].items():
+        if n not in comprises:
+            afficher(f"  {n} : pas dans « {nom} », inchangée")
+            continue
+        afficher(f"  {n} : retour à « {nom} »")
+        vbox.arreter(m["vm"], force=True)   # son état actuel est abandonné : inutile de l'éteindre proprement
+        vbox.attendre_arret(m["vm"], 120, eteindre_ensuite=True)
+        vbox.vbox("snapshot", m["vm"], "restore", nom, delai=900)
+        m["roles"] = list(comprises[n])
+    ecrire_etat(params, etat)
+    for n in comprises:
+        if n in etat["machines"]:
+            vbox.demarrer(etat["machines"][n]["vm"], visible=vm_visibles())
+    return horloge.secondes() - debut
+
+
+def supprimer_instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = None, afficher=print) -> None:
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    comprises = etat.get("instantanes", {}).pop(nom, {}).get("roles", {})
+    for n in comprises:
+        if n in etat["machines"]:
+            vbox.vbox("snapshot", etat["machines"][n]["vm"], "delete", nom, delai=1800, accepter_echec=True)
+            afficher(f"  {n} : « {nom} » supprimé")
+    ecrire_etat(params, etat)
 
 
 def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, afficher=print) -> int:

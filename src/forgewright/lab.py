@@ -563,7 +563,7 @@ def _memoire_vmx(vmx: Path) -> int:
 
 
 def instantane(params: Parametres, lab: str, nom: str = "initial", vmware: VMware | None = None,
-               afficher=print) -> float:
+               afficher=print, noms: set[str] | None = None) -> float:
     """Instantané de toutes les machines du lab, avec l'état des rôles. Renvoie la durée en secondes.
 
     VM allumées : la mémoire est enregistrée (fichier de la taille de la RAM), la restauration
@@ -577,7 +577,7 @@ def instantane(params: Parametres, lab: str, nom: str = "initial", vmware: VMwar
     if nom in etat.get("instantanes", {}):
         raise ErreurLab(f"L'instantané « {nom} » existe déjà : forgewright lab supprimer-instantane {lab} {nom}")
     allumees = set(vmware.en_marche())
-    machines = {n: Path(m["vmx"]) for n, m in etat["machines"].items()}
+    machines = {n: Path(m["vmx"]) for n, m in etat["machines"].items() if noms is None or n in noms}
     besoin = sum(_memoire_vmx(vmx) for vmx in machines.values() if vmx in allumees) * 1024**2 + 2 * 1024**3
     libre = shutil.disk_usage(dossier_lab(params, lab)).free
     if libre < besoin:
@@ -598,7 +598,7 @@ def instantane(params: Parametres, lab: str, nom: str = "initial", vmware: VMwar
             afficher(f"  {machine} : instantané{' (mémoire comprise)' if memoire else ''} ({ecoule:.0f} s)")
     etat.setdefault("instantanes", {})[nom] = {
         "date": datetime.now().isoformat(timespec="seconds"),
-        "roles": {n: list(m.get("roles", [])) for n, m in etat["machines"].items()},
+        "roles": {n: list(m.get("roles", [])) for n, m in etat["machines"].items() if n in machines},
     }
     ecrire_etat(params, etat)
     return horloge.secondes() - debut
@@ -617,7 +617,7 @@ def restaurer(params: Parametres, lab: str, nom: str = "initial", vmware: VMware
     for machine, donnees in etat["machines"].items():
         vmx = Path(donnees["vmx"])
         if machine not in comprises:  # machine ajoutée après l'instantané : elle n'en a pas
-            afficher(f"  {machine} : ajoutée après « {nom} », inchangée")
+            afficher(f"  {machine} : pas dans « {nom} », inchangée")
             continue
         afficher(f"  {machine} : retour à « {nom} »")
         vmware.restaurer_instantane(vmx, PREFIXE_INSTANTANE + nom)

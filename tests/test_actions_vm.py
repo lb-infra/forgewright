@@ -73,8 +73,8 @@ def test_supprimer_une_machine_du_lab(lab_vbox):
     assert set(etat["machines"]) == {"FW-01", "SRV-DC01"} and "SRV-GLPI" not in etat["plan"]["vms"]
     assert [m["nom"] for m in assistant.lire(lab_vbox, "tp")["machines"]] == ["SRV-DC01"]
     assert "tp-SRV-GLPI" not in FauxVBox.parc
-    with pytest.raises(actions_vm.ErreurAction, match="dernière machine"):
-        actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-DC01"))
+    actions_vm.supprimer(lab_vbox, actions_vm.trouver(lab_vbox, "tp", "SRV-DC01"))   # le pare-feu peut rester seul
+    assert set(vl.lire_etat(lab_vbox, "tp")["machines"]) == {"FW-01"} and assistant.lire(lab_vbox, "tp")["machines"] == []
 
 
 def test_suppression_echouee_laisse_la_description(lab_vbox, monkeypatch):

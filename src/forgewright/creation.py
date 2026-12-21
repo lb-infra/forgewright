@@ -3,11 +3,11 @@
 Une seule règle : un champ laissé vide prend la valeur écrite en gris dans le champ. Ces valeurs sont calculées
 ici, au même endroit pour l'aperçu en direct et pour la création : ce que l'étudiant voit est ce qui est créé.
 
-Deux onglets :
-- « Une VM » : une machine seule, sur le réseau NAT ou en bridge (sans pare-feu), ou ajoutée dans une zone d'une
-  infra déjà déployée ;
-- « Une infra » : pare-feu OPNsense et zones à cocher, puis une ligne par machine ; sans pare-feu, les machines
-  sont toutes en NAT ou en bridge.
+Tout se range dans un projet (projets.py), choisi en premier. Trois façons de créer :
+- « Une VM » : dans une zone du pare-feu du projet, ou seule sur le réseau NAT ou en bridge ;
+- « Une infra » : un projet entier d'un coup, pare-feu OPNsense, zones à cocher et une ligne par machine ; sans
+  pare-feu, les machines sont toutes en NAT ou en bridge ;
+- le pare-feu seul (« Mon PC ») : on ajoute ensuite des VM une à une dans ses zones.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from forgewright import assistant, catalogue
+from forgewright import assistant, catalogue, projets
 from forgewright.assistant import PUBLIABLES, ZONES
 from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE
@@ -47,6 +47,17 @@ FONCTIONS = {
     "reverse-proxy": ("Reverse proxy HTTPS (nginx)", "linux"),
     "publier": ("Publier GLPI / Nextcloud en HTTPS", "linux"),
     "domaine": ("Joindre au domaine", "windows linux"),
+}
+# Une phrase par fonctionnalité : ce qu'elle apporte, dite simplement.
+EXPLICATIONS = {
+    "ad": "Crée ton domaine : annuaire des utilisateurs et noms des machines.",
+    "dhcp": "Donne une adresse automatiquement aux postes. À cocher avec Active Directory.",
+    "glpi": "Inventaire du parc et gestion des tickets.",
+    "nextcloud": "Partage de fichiers, comme un Drive à toi.",
+    "mariadb": "Serveur de bases à part, utilisé par GLPI et Nextcloud installés ensuite.",
+    "reverse-proxy": "Porte d'entrée unique vers tes sites, en HTTPS.",
+    "publier": "Ouvre GLPI ou Nextcloud en HTTPS depuis l'extérieur, à travers le reverse proxy.",
+    "domaine": "Rattache la machine au domaine Active Directory de ce projet.",
 }
 PREFIXES = (("ad", "SRV-DC", True), ("glpi", "SRV-GLPI", False), ("nextcloud", "SRV-NC", False),
             ("mariadb", "SRV-BDD", False), ("reverse-proxy", "SRV-RP", False))
@@ -94,6 +105,9 @@ class Composition:
     manquants: list[str] = field(default_factory=list)   # modèles à préparer d'abord
     plan: object = None
     memoire: int = 0                      # Mo à trouver en plus sur ce PC
+    projet: str | None = projets.SANS     # projet où ranger ; None : à créer, sous le nom projet_nom
+    projet_nom: str = ""
+    pris: set[str] = field(default_factory=set)          # noms de VM déjà utilisés dans ce projet
     texte: str = ""
 
 
@@ -156,6 +170,24 @@ def lire_exemple(params: Parametres, exemple: str) -> dict:
     return donnees
 
 
+def _projet(params: Parametres, champs: dict) -> tuple[str | None, str]:
+    """(identifiant, nom) du projet choisi ; identifiant None : projet à créer."""
+    choix = _un(champs, "projet")
+    if choix in ("", "sans"):
+        return projets.SANS, "Sans projet"
+    if choix != "nouveau":
+        if not projets.existe(params, choix):
+            raise ValueError("projet inconnu : recharge la page")
+        return choix, projets.nom(params, choix)
+    return _projet_nomme(params, _un(champs, "projet_nom") or projets.nom_libre(params))
+
+
+def _projet_nomme(params: Parametres, nom: str) -> tuple[str | None, str]:
+    """Projet de ce nom : celui qui existe, sinon un nouveau."""
+    existant = projets.par_nom(params, nom) if projets.slug(nom) else None
+    return (existant, projets.nom(params, existant)) if existant else (None, projets.valider_nom(params, nom))
+
+
 def nom_libre(params: Parametres, base: str) -> str:
     """Premier nom d'infra libre : base, base-2, base-3..."""
     pris = {l["nom"] for l in catalogue.labs(params)}
@@ -163,8 +195,13 @@ def nom_libre(params: Parametres, base: str) -> str:
                 if n not in pris and not assistant.existe(params, n))
 
 
-def _slug(texte: str) -> str:
-    return re.sub(r"[^a-z0-9-]+", "-", texte.lower()).strip("-")[:40].strip("-")
+def _lab_vm_seule(params: Parametres, nom: str, projet: str) -> str:
+    """Identifiant d'une VM seule : son nom, précédé du projet si un autre projet a déjà une VM de ce nom."""
+    base = projets.slug(nom) or "vm"
+    if nom_libre(params, base) == base:
+        return base
+    prefixe = projets.slug(projet, 22) if projet else "autre"
+    return nom_libre(params, f"{prefixe}-{base}")
 
 
 # Composition -----------------------------------------------------------------------------------------------
@@ -176,6 +213,8 @@ def composer(params: Parametres, champs: dict) -> Composition:
         if ligne.zone.startswith("infra:"):
             return _ajout_dans_infra(params, champs, ligne)
         return _vm_seule(params, champs, ligne)
+    if _un(champs, "onglet") == "parefeu":
+        return _pare_feu_seul(params, champs)
     return _infra(params, champs)
 
 
@@ -190,19 +229,31 @@ def _entete(params: Parametres, champs: dict) -> dict:
 
 def _vm_seule(params: Parametres, champs: dict, ligne: Ligne) -> Composition:
     entete = _entete(params, champs)
+    projet, projet_nom = _projet(params, champs)
     reseau = ligne.zone if ligne.zone in RESEAUX_SIMPLES else "nat"
-    ligne.fonctions -= {"domaine", "publier"}
+    ligne.fonctions -= {"ad", "dns", "dhcp", "mariadb", "reverse-proxy", "domaine", "publier"}   # demandent une zone
     erreurs: list[str] = []
-    noms_pris = {l["nom"].upper() for l in catalogue.labs(params)} | {i.nom.upper() for i in catalogue.infras(params)}
+    noms_pris = projets.noms_vm(params, projet) if projet is not None else set()
     nom = ligne.nom.upper() or _nom_defaut(ligne, noms_pris)
-    lab = _slug(nom) or "vm"
+    lab = _lab_vm_seule(params, nom, projet_nom if projet != projets.SANS else "")
     donnees = {"lab": lab, **entete, "site": _site(params, champs, lab), "pare-feu": {"type": "aucun"},
                "machines": []}
-    if nom.upper() in noms_pris:
-        erreurs.append(f"le nom {nom} est déjà pris : choisis-en un autre")
+    if nom in noms_pris:
+        erreurs.append(f"« {projet_nom} » a déjà une VM {nom} : choisis un autre nom ou un autre projet")
     donnees["machines"].append(_machine(ligne, {}, nom, reseau, "dhcp", erreurs))
     _retenir(ligne, donnees["machines"][0], donnees, "adresse automatique")
-    return _verifier(params, Composition(donnees, [ligne], True, lab, erreurs))
+    return _verifier(params, Composition(donnees, [ligne], True, lab, erreurs, projet=projet, projet_nom=projet_nom))
+
+
+def en_place(params: Parametres, lab: str) -> dict:
+    """Description d'une infra déployée, sans les machines d'un ajout qui a échoué (elles restent dans le fichier
+    pour « Réessayer », mais ne doivent pas revenir toutes seules avec la VM suivante)."""
+    donnees = assistant.lire(params, lab)
+    etat = _etat_deploye(params, lab)
+    if "plan" in etat:
+        for nom in [m["nom"] for m in donnees.get("machines", []) if m["nom"] not in etat["machines"]]:
+            assistant.retirer_machine(donnees, nom)
+    return donnees
 
 
 def _ajout_dans_infra(params: Parametres, champs: dict, ligne: Ligne) -> Composition:
@@ -210,13 +261,32 @@ def _ajout_dans_infra(params: Parametres, champs: dict, ligne: Ligne) -> Composi
     _, lab, zone = (ligne.zone.split(":") + ["", ""])[:3]
     if not NOM_LAB.match(lab) or not assistant.existe(params, lab):
         raise ValueError(f"infra inconnue : {lab}")
-    donnees = assistant.lire(params, lab)
+    donnees = en_place(params, lab)
     if zone not in donnees.get("zones", {}):
         raise ValueError(f"zone inconnue dans {lab} : {zone}")
     donnees.setdefault("machines", [])
+    projet = projets.place(params, projets.cle_lab(lab))
+    if _un(champs, "projet") not in (projet, "sans" if projet == projets.SANS else projet):
+        raise ValueError("cette zone est dans un autre projet : choisis d'abord le projet")
     lignes = lignes_de(donnees)
     ligne.zone = zone
-    return _assembler(params, champs, donnees, lignes + [ligne], donnees["zones"], lab, donnees.get("hyperviseur"))
+    compo = _assembler(params, champs, donnees, lignes + [ligne], donnees["zones"], lab, donnees.get("hyperviseur"),
+                       pris=projets.noms_vm(params, projet, sauf_lab=lab), projet=projet)
+    if "ad" in ligne.fonctions and lignes:
+        compo.alertes.append("Les VM déjà en place ne rejoignent pas le domaine toutes seules et gardent le DNS du pare-feu.")
+    return compo
+
+
+def _pare_feu_seul(params: Parametres, champs: dict) -> Composition:
+    """Pare-feu OPNsense et ses zones, sans autre machine : les VM viendront une à une."""
+    projet, nom = _projet(params, champs)
+    if projet == projets.SANS:
+        raise ValueError("un pare-feu va dans un projet : choisis-en un, ou crée-le")
+    if projet and projets.infra(params, projet):
+        raise ValueError(f"le projet « {nom} » a déjà son pare-feu")
+    demande = {**champs, "onglet": ["infra"], "infra": [""], "exemple": [""], "nom": [nom], "pare_feu": ["1"], "ligne": [],
+               "zone": champs.get("pf_zone", []), "zperso_nom": [], "zperso_vlan": [], "site": [""], "domaine": [""], "netbios": [""]}
+    return _infra(params, {c: v for c, v in demande.items() if not c.startswith("vlan_")})
 
 
 def _site(params: Parametres, champs: dict, lab: str, base: dict | None = None, domaine: bool = False) -> dict:
@@ -241,18 +311,28 @@ def _infra(params: Parametres, champs: dict) -> Composition:
     deployee = origine and any(l["nom"] == origine for l in catalogue.labs(params))
     erreurs: list[str] = []
     lignes = [lire_ligne(champs, cle) for cle in champs.get("ligne", []) if re.fullmatch(r"m\w{1,12}", cle)][:20]
-    lab = origine or _un(champs, "nom").lower() or nom_libre(params, exemple or "mon-lab")
-    if not NOM_LAB.match(lab):
-        erreurs.append(f"nom de l'infra « {lab} » : minuscules, chiffres et tirets seulement")
-    elif not origine and (assistant.existe(params, lab) or any(l["nom"] == lab for l in catalogue.labs(params))):
-        erreurs.append(f"une infra {lab} existe déjà : choisis un autre nom")
+    avec_pare_feu = _un(champs, "pare_feu") == "1"
+    if origine:
+        lab, projet = origine, projets.place(params, projets.cle_lab(origine))
+        projet_nom = projets.nom(params, projet)
+    else:
+        voulu = _un(champs, "nom") or (exemple if exemple and projets.par_nom(params, exemple) is None else projets.nom_libre(params))
+        try:
+            projet, projet_nom = _projet_nomme(params, voulu)
+        except ValueError as exc:
+            erreurs.append(str(exc))
+            projet, projet_nom = None, projets.nom_libre(params)
+        lab = nom_libre(params, projets.slug(projet_nom, 36))
+        if projet and avec_pare_feu and projets.infra(params, projet):
+            erreurs.append(f"le projet « {projet_nom} » a déjà son pare-feu : ajoute tes machines avec l'onglet « Une VM », ou change de nom")
+    pris = projets.noms_vm(params, projet, sauf_lab=lab) if projet is not None else set()
     donnees = copy.deepcopy(base)
     donnees.update({"lab": lab, **_entete(params, champs)})
     a_un_domaine = any("ad" in l.fonctions for l in lignes)
     donnees["site"] = base["site"] if deployee else _site(params, champs, lab, base.get("site"), a_un_domaine)
     if not a_un_domaine:
         donnees.pop("utilisateurs", None)
-    if _un(champs, "pare_feu") == "1":
+    if avec_pare_feu:
         if donnees.get("pare-feu", {}).get("type") == "aucun":
             donnees.pop("pare-feu")
         zones = _zones(champs, base.get("zones", {}), erreurs)
@@ -263,7 +343,8 @@ def _infra(params: Parametres, champs: dict) -> Composition:
             ligne.zone = reseau if reseau in RESEAUX_SIMPLES else "nat"
             ligne.ip = ""
             ligne.fonctions.discard("publier")
-    return _assembler(params, champs, donnees, lignes, zones, lab, donnees["hyperviseur"], erreurs, bool(deployee))
+    return _assembler(params, champs, donnees, lignes, zones, lab, donnees["hyperviseur"], erreurs, bool(deployee),
+                      pris, projet, projet_nom)
 
 
 def _zones(champs: dict, anciennes: dict, erreurs: list[str]) -> dict:
@@ -387,9 +468,11 @@ def _hote(ligne: Ligne, nom: str, zone: str, site: int, vlan: int, erreurs: list
 
 
 def _assembler(params: Parametres, champs: dict, donnees: dict, lignes: list[Ligne], zones: dict, lab: str,
-               hyperviseur: str | None, erreurs: list[str] | None = None, deployee: bool = True) -> Composition:
+               hyperviseur: str | None, erreurs: list[str] | None = None, deployee: bool = True,
+               pris: set[str] | None = None, projet: str | None = projets.SANS, projet_nom: str = "") -> Composition:
     erreurs = [] if erreurs is None else erreurs
-    compo = Composition(donnees, lignes, not deployee, lab, erreurs)
+    compo = Composition(donnees, lignes, not deployee, lab, erreurs, projet=projet, projet_nom=projet_nom or projets.nom(params, projet or ""),
+                        pris=pris or set())
     anciennes = {m["nom"]: m for m in donnees.get("machines", [])}
     simple = donnees.get("pare-feu", {}).get("type") == "aucun"
 
@@ -405,11 +488,13 @@ def _assembler(params: Parametres, champs: dict, donnees: dict, lignes: list[Lig
         donnees.pop("zones", None)
 
     # 1. Noms : ceux qui sont tapés d'abord, puis les noms proposés.
-    pris: set[str] = set()
+    pris = set(compo.pris) | ({"FW-01"} if not simple else set())
     noms: dict[str, str] = {}
     for ligne in lignes:
         if ligne.nom:
             noms[ligne.cle] = ligne.nom.upper()
+            if ligne.nom.upper() in pris and not ligne.ancien:
+                erreurs.append(f"« {compo.projet_nom} » a déjà une VM {ligne.nom.upper()} : choisis un autre nom")
             pris.add(ligne.nom.upper())
     for ligne in lignes:
         if not ligne.nom:
@@ -471,7 +556,7 @@ def _assembler(params: Parametres, champs: dict, donnees: dict, lignes: list[Lig
                    else f"10.{site}.{zone['vlan']}.{machine['ip']}")
         _retenir(ligne, machine, donnees, adresse)
     donnees["machines"] = machines
-    if not lignes:
+    if not lignes and simple:   # avec un pare-feu, il peut être installé seul
         erreurs.append("ajoute au moins une machine")
     if simple and len(lignes) > 1 and hyperviseur == "virtualbox" and place[lignes[0].cle] == "nat":
         compo.alertes.append("Sous VirtualBox, les VM en NAT ont Internet mais ne se voient pas entre elles : "
@@ -498,6 +583,8 @@ def _verifier(params: Parametres, compo: Composition) -> Composition:
     topo, erreurs = charger_donnees(copy.deepcopy(compo.donnees), catalogue.dossier_infras(params))
     if compo.donnees.get("utilisateurs"):   # le fichier d'utilisateurs d'un exemple est recopié à la création
         erreurs = [x for x in erreurs if "tilisateurs" not in x and ".csv" not in x]
+    if any("a déjà une VM" in x for x in compo.erreurs):   # déjà dit, et mieux
+        erreurs = [x for x in erreurs if "nom déjà utilisé" not in x]
     compo.erreurs += [x for x in erreurs if x not in compo.erreurs]
     if topo is None:
         return compo
@@ -512,6 +599,7 @@ def _verifier(params: Parametres, compo: Composition) -> Composition:
     if not compo.nouvelle:
         deja = sum(vm.get("memoire", 0) for vm in _etat_deploye(params, compo.lab).get("plan", {}).get("vms", {}).values())
     compo.memoire = max(0, plan.memoire_totale - deja)
+    _doublons_bridge(params, compo)
     pc = resume(params.racine)
     if pc["memoire_totale"] and compo.memoire * 1024**2 > pc["memoire_dispo"]:
         compo.alertes.append(f"Mémoire insuffisante en ce moment : {compo.memoire / 1024:.1f} Go demandés, "
@@ -531,6 +619,33 @@ def _verifier(params: Parametres, compo: Composition) -> Composition:
             pris_en_charge = CATALOGUE
         compo.manquants = sorted({vm.modele for vm in plan.vms if vm.modele in pris_en_charge and vm.modele not in prets})
     return compo
+
+
+def _doublons_bridge(params: Parametres, compo: Composition) -> None:
+    """Deux VM en bridge du même nom se gênent : elles sont toutes les deux sur le vrai réseau."""
+    siennes = {m["nom"].upper() for m in compo.donnees["machines"] if m["zone"] == "pont"}
+    if not siennes:
+        return
+    autres = {n.upper() for l in catalogue.labs(params) if l["nom"] != compo.lab
+              for n, m in _etat_deploye(params, l["nom"])["machines"].items() if m.get("segment") == "pont"}
+    if siennes & autres:
+        compo.alertes.append(f"{', '.join(sorted(siennes & autres))} : une autre VM en bridge porte ce nom. Sur le vrai réseau, "
+                             "elles se gêneront : change le nom, ou n'allume pas les deux en même temps.")
+
+
+def verifier_hyperviseur(compo: Composition) -> None:
+    """Au moment de créer : une VM VirtualBox de ce nom, créée sans ForgeWright, bloque la création (et reste intacte)."""
+    if not compo.nouvelle or compo.donnees.get("hyperviseur") != "virtualbox":
+        return
+    from forgewright.virtualbox import ErreurVirtualBox, VirtualBox
+    from forgewright.virtualbox_lab import nom_vm
+    try:
+        presentes = {n.upper() for n in VirtualBox().vms()}
+    except (ErreurVirtualBox, OSError):
+        return   # la création dira elle-même ce qui ne va pas
+    doubles = [nom_vm(compo.lab, vm.nom) for vm in compo.plan.vms if nom_vm(compo.lab, vm.nom).upper() in presentes]
+    if doubles:
+        raise ValueError(f"VirtualBox a déjà une VM {', '.join(doubles)}, créée sans ForgeWright : choisis un autre nom")
 
 
 def _etat_deploye(params: Parametres, lab: str) -> dict:

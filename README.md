@@ -73,7 +73,7 @@ pour Windows et pour Linux. Sous Windows, dans un PowerShell normal (pas en admi
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.5.0/forgewright-2.5.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.6.0/forgewright-2.6.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -97,9 +97,10 @@ En ligne de commande, ForgeWright se lance par `python -m forgewright` (noté `f
 ## Premier lab
 
 **Avec l'application** (icône ForgeWright) : choisir son mot de passe maître au premier lancement, puis cliquer sur
-**Créer mon lab**. Une seule page : une VM seule ou une infra (zones, machines et fonctionnalités à cocher, valeurs par
-défaut dans les champs vides), un résumé en direct, un bouton Créer. **Mes VMs**, en bas de la même page, gère ensuite
-chaque VM (état, démarrage, arrêt, écran, instantané, suppression). Un guide complet est intégré.
+**Créer mon lab**. Une seule page : le projet, puis une VM seule ou toute une infra (zones, machines et fonctionnalités à
+cocher, valeurs par défaut dans les champs vides). **Mes VMs**, en bas de la même page, range tout par projet : démarrer,
+arrêter, écran, connexion, instantané. Un projet se ramène à son point de départ pour refaire un TP, et son schéma réseau
+se télécharge pour un compte rendu.
 
 **En ligne de commande :**
 
