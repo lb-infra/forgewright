@@ -8,6 +8,9 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - `forgewright virtualbox controler` et le déploiement VirtualBox contrôlent aussi les services, comme
   `forgewright lab verifier` : flux de service et port témoin, GLPI et Nextcloud qui répondent, services publiés
   ouverts en HTTPS depuis ce PC (127.0.0.1, certificat vérifié avec l'AC du lab).
+- Dépendances : cryptography 49 et paramiko 5 au minimum (failles connues dans les versions antérieures,
+  relevées par pip-audit et les alertes du dépôt).
+- Labs VirtualBox : les VM sont rangées directement dans `labs\<lab>\` (plus de sous-dossiers par groupe).
 
 ## 2.2.0 - 21/12/2026
 
