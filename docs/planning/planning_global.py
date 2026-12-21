@@ -26,7 +26,7 @@ TACHES = [
     ("T15", "Note de justification et guide (v1)", 2, 10, 15, "fait"),
     ("T16", "Matériel : mini-PC et switch Zyxel", 4, 14, 15, "en cours"),
     ("T17", "Fournisseur VirtualBox (version 2.2.0)", 5, 14, 16, "fait"),
-    ("T18", "Nom ForgeWright, docs finales, Gantt, PERT", 3, 15, 17, "fait"),
+    ("T18", "Docs finales, version téléchargeable 2.4.0, site", 3, 15, 17, "fait"),
     ("T19", "Infrastructure de l'épreuve E6", 6, 17, 18, "à venir"),
     ("T20", "Portfolio E5 et site de présentation", 4, 17, 19, "en cours"),
     ("T21", "Répétition de l'oral E6", 2, 18, 20, "à venir"),

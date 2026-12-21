@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForgeWright - labs SISR automatisés</title>
+<meta name="description" content="ForgeWright déploie et vérifie automatiquement des infrastructures d'entreprise virtuelles pour le BTS SIO SISR : Active Directory, OPNsense, GLPI, Nextcloud, reverse proxy HTTPS. Windows et Linux, libre (MIT).">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div class="ciel" aria-hidden="true"></div>
+<header>
+  <div class="ligne">
+    <a class="marque" href="#accueil"><img src="favicon.png" alt=""><span><b>FORGEWRIGHT</b><small>LABS SISR</small></span></a>
+    <nav aria-label="Navigation principale">
+      <a href="#fonctionnement">FONCTIONNEMENT</a>
+      <a href="#application">L'APPLICATION</a>
+      <a href="#telecharger">TÉLÉCHARGER</a>
+      <a href="https://github.com/lb-infra/forgewright/blob/main/docs/guide-etudiant.md">GUIDE</a>
+    </nav>
+  </div>
+  <a class="bouton" href="https://github.com/lb-infra/forgewright">GITHUB</a>
+</header>
+
+<main>
+<section id="accueil" class="heros">
+  <div class="heros-texte">
+    <span class="pastille">PROJET BTS SIO SISR - LIBRE (MIT) - VERSION @VERSION@</span>
+    <h1>FORGE TON LAB.<br><em>ENTRAÎNE-TOI.</em></h1>
+    <p class="chapo">ForgeWright déploie et vérifie automatiquement une infrastructure d'entreprise complète : Active
+      Directory, pare-feu OPNsense, GLPI, Nextcloud et reverse proxy HTTPS, sur VMware Workstation, VirtualBox ou
+      Proxmox VE.</p>
+    <div class="ligne">
+      <a class="bouton grand" href="#telecharger">TÉLÉCHARGER</a>
+      <a class="bouton grand secondaire" href="#fonctionnement">FONCTIONNEMENT</a>
+    </div>
+    <p class="discret">Windows 10/11 et Linux. Gratuit, sans compte, sans droits administrateur.</p>
+  </div>
+  <div class="panneau verification">
+    <div class="entre">
+      <div><span class="sur-titre">EXEMPLE DE VÉRIFICATION</span><b class="titre-panneau">LAB TP-AD-GLPI</b></div>
+      <span class="badge ok">CONFORME</span>
+    </div>
+    <ul class="controles">
+      <li><span>Annuaire SRV-DC01 : DNS, DHCP, LDAPS</span><code class="ok">ok</code></li>
+      <li><span>LAN vers GLPI en DMZ (HTTPS)</span><code class="ok">ok</code></li>
+      <li><span>Internet vers la base MariaDB</span><code class="or">bloqué, attendu</code></li>
+      <li><span>GLPI : connexion LDAP à l'annuaire</span><code class="ok">ok</code></li>
+      <li><span>Publication HTTPS par le reverse proxy</span><code class="ok">ok</code></li>
+      <li><span>Poste CLI-W11-01 joint au domaine</span><code class="ok">ok</code></li>
+    </ul>
+  </div>
+</section>
+
+<section id="fonctionnement">
+  <h2>DE LA DESCRIPTION AU LAB VÉRIFIÉ</h2>
+  <div class="grille">
+    <div class="panneau etape"><div class="ligne"><span class="icone">I</span><h3>DÉCRIRE</h3></div>
+      <p>Un fichier YAML : zones réseau, machines, rôles et services. Contrôlé avant tout déploiement.</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">II</span><h3>FORGER</h3></div>
+      <p>Clones des modèles, pare-feu configuré, puis les rôles dans l'ordre : annuaire, DNS, DHCP, bases, applications.</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">III</span><h3>VÉRIFIER</h3></div>
+      <p>Flux autorisés et bloqués testés depuis chaque machine, services et publication HTTPS contrôlés.</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">IV</span><h3>S'ENTRAÎNER</h3></div>
+      <p>Sujets d'épreuve E6 tirés au sort, pannes injectées, minutage des phases et recette automatique.</p></div>
+  </div>
+</section>
+
+<section id="application" class="application">
+  <div class="application-texte">
+    <h2>L'APPLICATION</h2>
+    <p>Un raccourci « ForgeWright » ouvre l'interface dans votre navigateur. Elle reste sur votre PC : rien n'est
+      joignable depuis le réseau.</p>
+    <ul class="puces">
+      <li><b>Hyperviseurs détectés</b> et modèles de VM prêts ou à construire, en un clic.</li>
+      <li><b>Catalogue d'infrastructures</b> : zones, VLAN, adresses, flux ouverts sur le pare-feu.</li>
+      <li><b>Fiche de chaque machine</b> : rôle, adresses, services, comptes ; mots de passe à la demande.</li>
+      <li><b>Déploiement suivi en direct</b>, avec la commande équivalente pour apprendre la ligne de commande.</li>
+      <li><b>Accès depuis le PC</b> : liens HTTPS des services publiés et certificat du lab.</li>
+    </ul>
+  </div>
+  <figure class="capture">
+    <img src="interface.png" width="1440" height="900" alt="Interface de ForgeWright : page d'une infrastructure avec ses chiffres clés, le choix de l'hyperviseur et le plan réseau.">
+  </figure>
+</section>
+
+<section id="contenu">
+  <h2>CE QUE CONTIENT UN LAB</h2>
+  <div class="grille">
+    <div class="panneau brique"><h3>Pare-feu OPNsense</h3><p>Zones en VLAN, refus par défaut, relais DHCP.</p></div>
+    <div class="panneau brique"><h3>Active Directory</h3><p>Windows Server 2025 : forêt, DNS, DHCP, LDAPS.</p></div>
+    <div class="panneau brique"><h3>GLPI</h3><p>Parc et assistance, connexion par l'annuaire.</p></div>
+    <div class="panneau brique"><h3>MariaDB et Nextcloud</h3><p>Base isolée, partage de fichiers de l'entreprise.</p></div>
+    <div class="panneau brique"><h3>Reverse proxy HTTPS</h3><p>Publication en DMZ, autorité de certification du lab.</p></div>
+    <div class="panneau brique"><h3>Postes et serveurs</h3><p>Windows 11 et Debian joints au domaine.</p></div>
+  </div>
+</section>
+
+<section id="telecharger">
+  <h2>TÉLÉCHARGER</h2>
+  <p class="chapo">Version @VERSION@. ForgeWright s'installe dans un environnement Python à part, en trois commandes à
+    copier. Il ne contient aucun exécutable à signer : il fonctionne avec Smart App Control activé, puisque seul
+    Python (signé par la Python Software Foundation) s'exécute.</p>
+
+  <div class="grille deux">
+    <div class="panneau systeme">
+      <h3>WINDOWS 10 ET 11</h3>
+      <p class="discret">Prérequis : un hyperviseur (VMware Workstation Pro ou VirtualBox 7, gratuits) et Python 3.12 ou
+        plus récent. Sans Python, dans un PowerShell : <code>winget install -e --id Python.Python.3.13</code>, puis
+        rouvrez PowerShell.</p>
+      <ol class="commandes">
+        <li><span>Environnement Python de ForgeWright (PowerShell normal, pas administrateur)</span>
+          <pre id="w1">py -m venv "$env:LOCALAPPDATA\ForgeWright\python"</pre><button class="copier" data-cible="w1">COPIER</button></li>
+        <li><span>Installation de ForgeWright @VERSION@</span>
+          <pre id="w2">&amp; "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v@VERSION@/forgewright-@VERSION@-py3-none-any.whl</pre><button class="copier" data-cible="w2">COPIER</button></li>
+        <li><span>Raccourci dans le menu Démarrer et sur le Bureau</span>
+          <pre id="w3">&amp; "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau</pre><button class="copier" data-cible="w3">COPIER</button></li>
+      </ol>
+      <p>Ouvrez ensuite <b>ForgeWright</b> depuis le menu Démarrer. Données : <code>C:\ForgeWright</code>.</p>
+    </div>
+    <div class="panneau systeme">
+      <h3>LINUX</h3>
+      <p class="discret">Prérequis : VirtualBox 7 ou VMware Workstation, Python 3.12 ou plus récent avec le module
+        venv (Debian et Ubuntu : <code>sudo apt install python3-venv</code>).</p>
+      <ol class="commandes">
+        <li><span>Environnement Python de ForgeWright</span>
+          <pre id="l1">python3 -m venv ~/.local/share/forgewright/python</pre><button class="copier" data-cible="l1">COPIER</button></li>
+        <li><span>Installation de ForgeWright @VERSION@</span>
+          <pre id="l2">~/.local/share/forgewright/python/bin/python -m pip install https://github.com/lb-infra/forgewright/releases/download/v@VERSION@/forgewright-@VERSION@-py3-none-any.whl</pre><button class="copier" data-cible="l2">COPIER</button></li>
+        <li><span>Raccourci dans la liste des applications</span>
+          <pre id="l3">~/.local/share/forgewright/python/bin/python -m forgewright raccourci</pre><button class="copier" data-cible="l3">COPIER</button></li>
+      </ol>
+      <p>Ouvrez ensuite <b>ForgeWright</b> depuis vos applications. Données : <code>~/ForgeWright</code>.</p>
+    </div>
+  </div>
+
+  <div class="grille trois">
+    <details class="panneau"><summary>METTRE À JOUR</summary>
+      <p>Relancez la commande 2 : elle installe toujours la version annoncée sur cette page. Les labs, modèles et le
+        coffre (dans le dossier de données) sont conservés.</p></details>
+    <details class="panneau"><summary>DÉSINSTALLER</summary>
+      <p>Windows : <code>&amp; "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --retirer</code>
+        puis supprimez le dossier <code>%LOCALAPPDATA%\ForgeWright</code>. Linux : même commande avec
+        <code>~/.local/share/forgewright/python/bin/python</code>, puis supprimez ce dossier. Le dossier de données
+        n'est jamais supprimé automatiquement.</p></details>
+    <details class="panneau"><summary>VÉRIFIER LE TÉLÉCHARGEMENT</summary>
+      <p>Chaque version est construite par GitHub Actions depuis le code public, avec ses empreintes
+        (<a href="https://github.com/lb-infra/forgewright/releases/latest">SHA256SUMS.txt</a>) et une attestation de
+        provenance : <code>gh attestation verify forgewright-@VERSION@-py3-none-any.whl --repo lb-infra/forgewright</code>.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <span>ForgeWright @VERSION@ - licence MIT - Léo B. (lb-infra)</span>
+  <span>Ce site ne dépose aucun cookie et ne charge rien depuis un autre site.</span>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

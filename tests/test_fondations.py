@@ -83,6 +83,7 @@ def test_ancien_dossier_de_donnees_repris(tmp_path, monkeypatch):
     nouveau, ancien = tmp_path / "ForgeWright", tmp_path / "VForge"
     monkeypatch.setattr(config, "RACINE", nouveau)
     monkeypatch.setattr(config, "RACINE_HISTORIQUE", ancien)
+    monkeypatch.setattr(config, "RACINE_PERSONNELLE", nouveau)   # Linux : dossier personnel de l'étudiant
     monkeypatch.delenv("FORGEWRIGHT_RACINE", raising=False)
     monkeypatch.delenv("VFORGE_RACINE", raising=False)
     assert Parametres.charger().racine == nouveau          # installation neuve

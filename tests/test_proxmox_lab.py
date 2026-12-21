@@ -5,7 +5,7 @@ from forgewright import proxmox_lab as pl
 from forgewright.lab import guestinfo_vm
 from forgewright.topologie import charger
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "pve-essai.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "pve-essai.yml"
 
 
 def _plan():
@@ -82,13 +82,13 @@ def test_executant_proxmox_petit_fichier_par_agent_gros_par_le_pc(tmp_path, monk
 
 
 def test_lab_de_services_proxmox_valide():
-    topo, erreurs = charger(Path(__file__).parent.parent / "exemples" / "pve-web.yml")
+    topo, erreurs = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "pve-web.yml")
     assert not erreurs
     plan = plans.planifier(topo, set(pl.MODELES))
     assert plan.proxy and plan.bdd and any("glpi" in vm.services for vm in plan.vms)
 
 
-EXEMPLE_AD = Path(__file__).parent.parent / "exemples" / "pve-ad.yml"
+EXEMPLE_AD = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "pve-ad.yml"
 
 
 def _plan_ad():
@@ -202,7 +202,7 @@ def test_controles_des_roles_windows_et_de_la_jonction(monkeypatch):
 
 def test_recette_proxmox_tient_dans_l_hote_agrandi():
     from forgewright.plan import RESSOURCES_PROXMOX
-    topo, erreurs = charger(Path(__file__).parent.parent / "exemples" / "pve-recette.yml")
+    topo, erreurs = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "pve-recette.yml")
     assert not erreurs
     plan = plans.planifier(topo, set(pl.MODELES))
     assert not plan.avertissements

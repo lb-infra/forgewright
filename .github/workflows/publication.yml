@@ -1,0 +1,60 @@
+# Publication d'une version : à l'envoi d'un tag vX.Y.Z, le paquet est construit, essayé, attesté, puis joint à
+# une release GitHub créée avec les notes de CHANGELOG.md. C'est ce fichier .whl que la page de téléchargement
+# fait installer (Windows et Linux).
+name: Publication
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  paquet:
+    name: Paquet et release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # créer la release et y joindre les fichiers
+      id-token: write        # attestation de provenance (signée par GitHub, vérifiable avec gh attestation verify)
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Le tag correspond à la version du paquet
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME différent de la version $version"; exit 1; }
+      - name: Construction
+        run: |
+          python -m pip install --quiet build
+          python -m build
+      - name: Essai du paquet installé (exemples, interface et polices bien inclus)
+        run: |
+          python -m venv /tmp/essai
+          /tmp/essai/bin/pip install --quiet dist/*.whl
+          /tmp/essai/bin/python -m forgewright version
+          /tmp/essai/bin/python -m forgewright exemples | grep -q essai-glpi
+          /tmp/essai/bin/python -c "import forgewright, pathlib; r = pathlib.Path(forgewright.__file__).parent / 'ressources' / 'web'; assert (r / 'style.css').is_file() and (r / 'forgewright.ico').is_file() and any((r / 'polices').glob('*.woff2'))"
+      - name: Empreintes SHA-256
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*.whl, dist/*.tar.gz"
+      - name: Notes de version (section du CHANGELOG)
+        run: python outils/notes_version.py "${GITHUB_REF_NAME#v}" > notes.md
+      - name: Release GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "ForgeWright ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

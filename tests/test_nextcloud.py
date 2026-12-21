@@ -10,7 +10,7 @@ from forgewright.config import Parametres
 from forgewright.modifications import comparer, resume_plan
 from forgewright.topologie import charger
 
-EXEMPLES = Path(__file__).parent.parent / "exemples"
+EXEMPLES = Path(__file__).parent.parent / "src" / "forgewright" / "exemples"
 
 
 @pytest.fixture

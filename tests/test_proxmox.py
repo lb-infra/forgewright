@@ -4,7 +4,7 @@ from forgewright import fiche, lab
 from forgewright.plan import planifier
 from forgewright.topologie import charger
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "essai-proxmox.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-proxmox.yml"
 
 
 def test_hote_proxmox_sur_le_nat_avec_virtualisation_imbriquee():

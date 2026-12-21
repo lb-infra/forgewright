@@ -197,6 +197,24 @@ def valider(topo: Topologie) -> list[str]:
     return erreurs
 
 
+EXEMPLES = Path(__file__).parent / "exemples"
+
+
+def resoudre(chemin: Path | str) -> Path:
+    """Fichier de topologie tel qu'indiqué, ou à défaut l'exemple fourni du même nom.
+
+    « exemples/essai-glpi.yml », « essai-glpi.yml » et « essai-glpi » désignent l'exemple livré avec ForgeWright
+    quand aucun fichier de ce nom n'existe : les commandes du guide marchent avec le dépôt cloné comme avec le
+    paquet installé (où les exemples sont rangés dans le paquet).
+    """
+    chemin = Path(chemin)
+    if chemin.is_file():
+        return chemin
+    nom = chemin.name if chemin.suffix in (".yml", ".yaml") else f"{chemin.name}.yml"
+    exemple = EXEMPLES / nom
+    return exemple if exemple.is_file() else chemin
+
+
 def charger(chemin: Path) -> tuple[Topologie | None, list[str]]:
     """Charge un fichier de topologie. Renvoie (topologie, erreurs)."""
     try:

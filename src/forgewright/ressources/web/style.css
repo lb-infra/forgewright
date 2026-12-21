@@ -1,0 +1,125 @@
+/* Interface locale de ForgeWright - charte « Braise » (fond crépusculaire, titres or en majuscules). */
+@font-face{font-family:"Montserrat";font-weight:800;font-display:swap;src:url(/static/polices/montserrat-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:400;font-display:swap;src:url(/static/polices/nunito-sans-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:700;font-display:swap;src:url(/static/polices/nunito-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:800;font-display:swap;src:url(/static/polices/nunito-sans-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url(/static/polices/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+
+:root{
+  --fond:#2b2836;--fond-2:#33303f;--panneau:rgba(52,46,62,.72);--panneau-2:rgba(36,32,46,.6);
+  --or:#f0b54a;--or-clair:#ffd27e;--texte:#f2e8dc;--texte-2:#d6c6b3;--texte-3:#a8998a;
+  --bord:rgba(232,184,102,.18);--bord-fort:rgba(232,184,102,.45);
+  --ok:#8ee6b9;--ok-fond:rgba(70,200,140,.14);--ko:#ff9a8a;--ko-fond:rgba(220,80,60,.16);
+  --attention:#f0b54a;--attention-fond:rgba(240,181,74,.12);
+  --titre:"Montserrat",system-ui,sans-serif;--mono:"JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{background:var(--fond)}
+body{margin:0;min-height:100vh;font:15px/1.55 "Nunito Sans",system-ui,sans-serif;color:var(--texte);
+  background:
+    radial-gradient(55% 40% at 12% 0%,rgba(92,120,150,.28),transparent 70%),
+    radial-gradient(45% 35% at 85% 8%,rgba(190,70,52,.26),transparent 70%),
+    radial-gradient(60% 35% at 40% 100%,rgba(240,140,90,.16),transparent 70%),
+    linear-gradient(180deg,var(--fond-2),var(--fond));background-attachment:fixed}
+a{color:var(--or)}a:hover{color:var(--or-clair)}
+a.badge{text-decoration:none}
+code,pre,.mono{font-family:var(--mono);font-size:13px}
+code{background:rgba(24,22,32,.6);border:1px solid var(--bord);border-radius:5px;padding:1px 6px;color:var(--texte)}
+
+/* En-tête */
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;
+  padding:0 32px;min-height:68px;background:rgba(34,30,44,.9);border-bottom:1px solid var(--bord);backdrop-filter:blur(8px)}
+.marque{display:flex;align-items:center;gap:12px;text-decoration:none}
+.marque img{width:36px;height:36px}
+.marque span{display:flex;flex-direction:column;line-height:1}
+.marque b{font-family:var(--titre);font-weight:800;font-size:19px;letter-spacing:.2em;color:var(--or)}
+.marque small{font-size:9px;font-weight:800;letter-spacing:.42em;color:var(--texte-3);padding-top:5px}
+nav{display:flex;flex-wrap:wrap;gap:4px 26px;font-family:var(--titre);font-weight:800;font-size:12px;letter-spacing:.14em}
+nav a{color:var(--texte-2);text-decoration:none;padding:24px 0 21px;border-bottom:3px solid transparent}
+nav a.actif,nav a:hover{color:var(--or);border-bottom-color:var(--or)}
+.entete-droite{display:flex;align-items:center;gap:14px;font-size:12px;color:var(--texte-3)}
+
+main{max-width:1200px;margin:0 auto;padding:28px 32px 60px}
+h1,h2,h3{font-family:var(--titre);font-weight:800;text-transform:uppercase;letter-spacing:.08em;margin:0}
+h1{font-size:26px;color:#fff}h1 em{font-style:normal;color:var(--or)}
+h2{font-size:16px;color:var(--or);margin:34px 0 14px}
+h3{font-size:14px;color:#fff;letter-spacing:.06em}
+.intro{color:var(--texte-2);max-width:820px;margin:8px 0 0}
+.fil{font-size:12px;font-weight:800;letter-spacing:.14em;color:var(--texte-3);text-transform:uppercase;margin-bottom:8px}
+.fil a{color:var(--texte-3);text-decoration:none}.fil a:hover{color:var(--or)}
+
+/* Panneaux et grilles */
+.panneau{background:var(--panneau);border:1px solid var(--bord);border-radius:14px;padding:20px}
+.grille{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(var(--min,300px),1fr))}
+.ligne{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.entre{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
+.carte{display:flex;flex-direction:column;gap:10px;background:var(--panneau);border:1px solid var(--bord);border-radius:14px;padding:18px;color:inherit;text-decoration:none}
+a.carte:hover{border-color:var(--bord-fort);background:rgba(62,54,72,.8)}
+.carte p{margin:0;color:var(--texte-2);font-size:14px}
+.discret{color:var(--texte-3);font-size:13px}
+.chiffre{font-family:var(--titre);font-weight:800;font-size:28px;color:#fff;line-height:1}
+
+/* Badges */
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;
+  letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--bord);color:var(--texte-2);background:var(--panneau-2);white-space:nowrap}
+.badge.ok{color:var(--ok);background:var(--ok-fond);border-color:rgba(70,200,140,.45)}
+.badge.ko{color:var(--ko);background:var(--ko-fond);border-color:rgba(220,80,60,.45)}
+.badge.attention{color:var(--attention);background:var(--attention-fond);border-color:var(--bord-fort)}
+.ok{color:var(--ok)}.ko{color:var(--ko)}.attention{color:var(--attention)}
+
+/* Tableaux */
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--panneau-2);border:1px solid var(--bord);border-radius:12px;overflow:hidden}
+th,td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid rgba(232,184,102,.1)}
+th{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--texte-3);background:rgba(24,22,32,.4)}
+tr:last-child td{border-bottom:0}
+td a{font-weight:700}
+
+/* Formulaires et boutons */
+form{margin:0}
+.formulaire{display:flex;flex-direction:column;gap:12px}
+label{font-size:13px;font-weight:700;color:var(--texte-2)}
+input[type=password],input[type=text]{font:inherit;color:var(--texte);background:rgba(24,22,32,.7);border:1px solid var(--bord);
+  border-radius:8px;padding:9px 12px;min-width:240px}
+input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--or);outline-offset:2px}
+.choix{display:flex;flex-direction:column;gap:8px}
+.option{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--bord);border-radius:10px;background:var(--panneau-2);cursor:pointer}
+.option:has(input:checked){border-color:var(--or);background:rgba(240,181,74,.08)}
+.option.inactif{opacity:.55;cursor:not-allowed}
+.option input{margin-top:4px;accent-color:var(--or)}
+.option b{display:block;color:#fff}
+.option span{font-size:13px;color:var(--texte-3)}
+button,.bouton{font-family:var(--titre);font-weight:800;font-size:12px;letter-spacing:.12em;text-transform:uppercase;cursor:pointer;
+  padding:11px 20px;border-radius:9px;border:1px solid var(--or);background:var(--or);color:#1a1406;text-decoration:none;display:inline-block}
+button:hover,.bouton:hover{background:var(--or-clair);color:#1a1406}
+button.secondaire,.bouton.secondaire{background:transparent;color:var(--texte)}
+button.secondaire:hover{background:rgba(240,181,74,.1)}
+button.danger{background:transparent;color:var(--ko);border-color:rgba(220,80,60,.6)}
+button.danger:hover{background:var(--ko-fond)}
+button.petit{padding:6px 12px;font-size:11px}
+button:disabled{opacity:.45;cursor:not-allowed}
+
+/* Fiches des machines */
+.fiche{display:flex;flex-direction:column;gap:12px;background:var(--panneau);border:1px solid var(--bord);border-radius:14px;padding:18px}
+.fiche .titre{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.fiche .titre b{font-family:var(--titre);font-size:16px;letter-spacing:.06em;color:#fff}
+.fiche .titre span{display:block;font-size:13px;color:var(--texte-3)}
+.fiche dl{display:grid;grid-template-columns:96px 1fr;gap:6px 12px;margin:0;font-size:14px}
+.fiche dt{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--or);padding-top:3px}
+.fiche dd{margin:0;color:var(--texte-2)}
+.fiche dd ul{margin:0;padding-left:16px}
+.compte{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 12px;padding:8px 10px;border-radius:8px;background:rgba(24,22,32,.55);border:1px solid rgba(232,184,102,.1);margin-bottom:6px}
+.compte .usage{flex:1 0 100%;font-size:12px;color:var(--texte-3)}
+.compte .mono{color:#fff;word-break:break-all}
+.secret{color:var(--or-clair)}
+details{border-top:1px solid rgba(232,184,102,.12);padding-top:8px}
+summary{cursor:pointer;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--texte-3)}
+details ul{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--texte-2)}
+
+/* Journal d'une tâche */
+pre.journal{margin:0;max-height:62vh;overflow:auto;padding:16px;border-radius:12px;background:rgba(18,16,24,.85);
+  border:1px solid var(--bord);white-space:pre-wrap;color:var(--texte);line-height:1.6}
+pre.commande{margin:0;padding:12px 14px;border-radius:10px;background:rgba(18,16,24,.75);border:1px solid var(--bord);white-space:pre-wrap;color:var(--texte)}
+.alerte{padding:14px 16px;border-radius:12px;border:1px solid rgba(220,80,60,.45);background:var(--ko-fond);color:#ffd9d2}
+.note{padding:14px 16px;border-radius:12px;border:1px solid var(--bord-fort);background:var(--attention-fond);color:var(--texte)}
+footer{max-width:1200px;margin:0 auto;padding:18px 32px 40px;border-top:1px solid var(--bord);font-size:12px;color:var(--texte-3);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media (max-width:700px){header,main,footer{padding-left:16px;padding-right:16px}.fiche dl{grid-template-columns:1fr}}

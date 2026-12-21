@@ -1,0 +1,87 @@
+/* Site de ForgeWright - charte « Braise ». Polices servies par le site lui-même (aucun appel à un autre site). */
+@font-face{font-family:"Montserrat";font-weight:800;font-display:swap;src:url(polices/montserrat-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:400;font-display:swap;src:url(polices/nunito-sans-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:700;font-display:swap;src:url(polices/nunito-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito Sans";font-weight:800;font-display:swap;src:url(polices/nunito-sans-latin-800-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url(polices/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+:root{--or:#f0b54a;--or-clair:#ffd27e;--texte:#f2e8dc;--texte-2:#d6c6b3;--texte-3:#b9a793;--bord:rgba(232,184,102,.2);
+  --titre:"Montserrat",system-ui,sans-serif;--mono:"JetBrains Mono",Consolas,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;background:#33303f}
+body{margin:0;font:16px/1.6 "Nunito Sans",system-ui,sans-serif;color:var(--texte);background:#33303f;overflow-x:hidden}
+.ciel{position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+  radial-gradient(55% 34% at 15% 8%,rgba(92,120,150,.45),transparent 70%),
+  radial-gradient(50% 34% at 80% 18%,rgba(190,70,52,.42),transparent 70%),
+  radial-gradient(45% 30% at 45% 36%,rgba(120,190,170,.14),transparent 70%),
+  radial-gradient(65% 30% at 35% 60%,rgba(215,110,64,.28),transparent 70%),
+  radial-gradient(50% 32% at 88% 66%,rgba(160,60,78,.36),transparent 70%),
+  radial-gradient(70% 24% at 25% 100%,rgba(240,160,110,.32),transparent 70%),
+  linear-gradient(180deg,#36324a 0%,#2c2838 60%,#221e2c 100%)}
+a{color:var(--or)}a:hover{color:var(--or-clair)}
+code{font-family:var(--mono);font-size:13px;background:rgba(24,22,32,.65);border:1px solid var(--bord);border-radius:5px;padding:1px 6px;color:var(--texte);word-break:break-word}
+.ligne{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.entre{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:0 40px;min-height:76px;background:rgba(38,34,48,.82);border-bottom:1px solid rgba(232,184,102,.15);backdrop-filter:blur(8px)}
+header .ligne{gap:40px}
+.marque{display:flex;align-items:center;gap:12px;text-decoration:none}
+.marque img{width:38px;height:38px}
+.marque span{display:flex;flex-direction:column;line-height:1}
+.marque b{font-family:var(--titre);font-weight:800;font-size:22px;letter-spacing:.22em;color:var(--or)}
+.marque small{font-size:10px;font-weight:700;letter-spacing:.42em;color:var(--texte-3);padding-top:5px}
+nav{display:flex;flex-wrap:wrap;gap:6px 30px;font-family:var(--titre);font-size:13px;font-weight:800;letter-spacing:.14em}
+nav a{color:#d9c9b6;text-decoration:none;padding:26px 0 23px;border-bottom:3px solid transparent}
+nav a:hover{color:var(--or);border-bottom-color:var(--or)}
+.bouton{display:inline-block;padding:13px 24px;border-radius:8px;background:var(--or);color:#1a1406;font-family:var(--titre);font-weight:800;font-size:13px;letter-spacing:.16em;text-decoration:none;border:1px solid var(--or)}
+.bouton:hover{background:var(--or-clair);color:#1a1406}
+.bouton.grand{padding:16px 28px;font-size:14px;border-radius:10px}
+.bouton.secondaire{background:rgba(52,46,62,.5);color:var(--texte);border-color:rgba(232,184,102,.5)}
+.bouton.secondaire:hover{background:rgba(240,181,74,.12)}
+main{max-width:1240px;margin:0 auto;padding:0 40px}
+section{padding-bottom:88px;scroll-margin-top:90px}
+h1,h2,h3{font-family:var(--titre);font-weight:800;margin:0}
+h1{font-size:50px;line-height:1.08;letter-spacing:.03em;color:#fff}h1 em{font-style:normal;color:var(--or)}
+h2{font-size:32px;letter-spacing:.08em;color:var(--or);margin-bottom:24px}
+h3{font-size:16px;letter-spacing:.12em;color:#fff}
+.chapo{font-size:18px;line-height:1.6;color:var(--texte-2);max-width:900px;margin:0 0 24px}
+.discret{color:var(--texte-3);font-size:14px}
+.panneau{background:rgba(52,46,62,.62);border:1px solid var(--bord);border-radius:14px;padding:24px;backdrop-filter:blur(8px)}
+.grille{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+.grille.deux{grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));margin-bottom:18px}
+.grille.trois{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.heros{display:flex;flex-wrap:wrap;align-items:center;gap:48px;padding:72px 0 88px}
+.heros-texte{flex:1 1 440px;min-width:0;display:flex;flex-direction:column;gap:22px}
+.heros-texte .chapo{margin:0}
+.pastille{align-self:flex-start;padding:7px 14px;border-radius:999px;border:1px solid rgba(240,181,74,.45);background:rgba(240,181,74,.08);font-size:12px;font-weight:800;letter-spacing:.14em;color:var(--or)}
+.verification{flex:1 1 460px;min-width:0;display:flex;flex-direction:column;gap:16px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.sur-titre{display:block;font-size:11px;font-weight:800;letter-spacing:.18em;color:var(--or)}
+.titre-panneau{font-family:var(--titre);font-size:20px;letter-spacing:.06em;color:#fff}
+.badge{padding:6px 12px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.1em}
+.badge.ok{background:rgba(70,200,140,.14);border:1px solid rgba(70,200,140,.45);color:#8ee6b9}
+.controles{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.controles li{display:flex;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;background:rgba(36,32,46,.5);border:1px solid rgba(232,184,102,.12);color:#eadcc9}
+.controles code{background:none;border:0;padding:0;font-size:13px}
+code.ok{color:#8ee6b9}code.or{color:var(--or)}
+.etape p,.brique p{margin:12px 0 0;color:#cdbba7;font-size:15px}
+.icone{width:44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:linear-gradient(180deg,#5a4434,#3d2f2a);border:1px solid rgba(240,181,74,.4);font-family:var(--titre);font-weight:800;color:var(--or)}
+.application{display:flex;flex-wrap:wrap;gap:40px;align-items:center}
+.application-texte{flex:1 1 340px;min-width:0}
+.application-texte p{color:var(--texte-2)}
+.puces{padding-left:20px;color:var(--texte-2)}.puces li{margin-bottom:8px}.puces b{color:#fff}
+.capture{flex:2 1 560px;min-width:0;margin:0}
+.capture img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--bord);box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.systeme{display:flex;flex-direction:column;gap:12px}
+.systeme p{margin:0}
+.commandes{margin:0;padding:0;list-style:none;counter-reset:etape;display:flex;flex-direction:column;gap:14px}
+.commandes li{counter-increment:etape;display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:start}
+.commandes li span{grid-column:1/-1;font-size:14px;font-weight:700;color:var(--texte-2)}
+.commandes li span::before{content:counter(etape) ". ";color:var(--or);font-family:var(--titre)}
+.commandes pre{margin:0;padding:12px 14px;border-radius:10px;background:rgba(24,22,32,.82);border:1px solid rgba(232,184,102,.15);font-family:var(--mono);font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-all;color:var(--texte)}
+.copier{font-family:var(--titre);font-weight:800;font-size:11px;letter-spacing:.12em;padding:10px 12px;border-radius:8px;border:1px solid rgba(232,184,102,.5);background:rgba(52,46,62,.5);color:var(--texte);cursor:pointer}
+.copier:hover{background:rgba(240,181,74,.12)}
+.copier.fait{color:#8ee6b9;border-color:rgba(70,200,140,.6)}
+details summary{cursor:pointer;font-family:var(--titre);font-weight:800;font-size:13px;letter-spacing:.12em;color:var(--or)}
+details p{color:var(--texte-2);font-size:14px;margin:12px 0 0}
+footer{max-width:1240px;margin:0 auto;padding:26px 40px 40px;border-top:1px solid rgba(232,184,102,.18);display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;font-size:14px;color:#eadfd2}
+:focus-visible{outline:2px solid var(--or);outline-offset:3px}
+@media (max-width:720px){header{position:static;padding-top:10px;padding-bottom:10px}header,main,footer{padding-left:18px;padding-right:18px}h1{font-size:36px}h2{font-size:24px}nav{display:none}.heros{padding-top:36px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

@@ -11,7 +11,7 @@ from forgewright.config import Parametres
 from forgewright.lab import ErreurLab
 from forgewright.topologie import charger
 
-EXEMPLES = Path(__file__).resolve().parent.parent / "exemples"
+EXEMPLES = Path(__file__).resolve().parent.parent / "src" / "forgewright" / "exemples"
 
 
 class FausseVirtualBox:

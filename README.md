@@ -3,6 +3,8 @@
 [![Tests](https://github.com/lb-infra/forgewright/actions/workflows/tests.yml/badge.svg)](https://github.com/lb-infra/forgewright/actions/workflows/tests.yml)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
+**[Site et téléchargement (Windows, Linux)](https://lb-infra.github.io/forgewright/)**
+
 *Un « wright » est un artisan bâtisseur : ForgeWright forge des infrastructures de lab. Projet anciennement nommé VForge.*
 
 **ForgeWright monte automatiquement des infrastructures d'entreprise virtuelles pour s'entraîner au BTS SIO SISR.**
@@ -26,9 +28,9 @@ machines:
 ```
 
 ```powershell
-forgewright lab deployer exemples\tp-ad-glpi.yml   # crée et configure tout le lab
-forgewright lab verifier exemples\tp-ad-glpi.yml   # teste les flux autorisés, les blocages et les services
-forgewright lab arreter tp-ad-glpi                 # fin du TP : tout est éteint proprement
+forgewright lab deployer tp-ad-glpi   # crée et configure tout le lab (exemple livré, ou chemin d'un fichier)
+forgewright lab verifier tp-ad-glpi   # teste les flux autorisés, les blocages et les services
+forgewright lab arreter tp-ad-glpi    # fin du TP : tout est éteint proprement
 ```
 
 ## Ce que fait ForgeWright
@@ -55,41 +57,59 @@ forgewright lab arreter tp-ad-glpi                 # fin du TP : tout est étein
 
 | Élément | Minimum | Conseillé |
 |---|---|---|
-| Système | Windows 10 ou 11 (64 bits) | Windows 11 |
+| Système | Windows 10 ou 11 (64 bits), ou Linux | Windows 11 |
 | Mémoire vive | 16 Go | 32 Go |
 | Disque libre | 150 Go | 250 Go |
 | Processeur | virtualisation matérielle activée (VT-x ou AMD-V) | 8 cœurs |
-| Logiciels | VMware Workstation Pro (gratuit, site de Broadcom), [Python 3.12 ou plus récent](https://www.python.org/downloads/), [Git](https://git-scm.com/downloads) | - |
+| Logiciels | un hyperviseur : VMware Workstation Pro (gratuit, site de Broadcom) ou VirtualBox 7 ; [Python 3.12 ou plus récent](https://www.python.org/downloads/) | - |
 
 Aucun droit administrateur n'est nécessaire pour utiliser ForgeWright. Sous Linux, les tests automatiques passent mais
 le déploiement réel n'a pas encore été validé : Windows est la plateforme de référence de cette version.
 
 ## Installation
 
-Dans un PowerShell normal (pas en administrateur) :
+La [page de téléchargement](https://lb-infra.github.io/forgewright/#telecharger) donne les trois commandes à copier
+pour Windows et pour Linux. Sous Windows, dans un PowerShell normal (pas en administrateur) :
+
+```powershell
+py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.4.0/forgewright-2.4.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
+```
+
+ForgeWright s'ouvre ensuite par son raccourci (menu Démarrer, Bureau) : l'interface s'affiche dans le navigateur. Le
+paquet ne contient aucun exécutable : seul Python, signé par la Python Software Foundation, s'exécute, ce qui fonctionne
+avec Smart App Control activé. Chaque version est construite par GitHub Actions, avec empreintes SHA-256 et attestation
+de provenance.
+
+**Depuis le code source** (développement) :
 
 ```powershell
 git clone https://github.com/lb-infra/forgewright.git C:\Dev\forgewright
 cd C:\Dev\forgewright
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
-.\.venv\Scripts\python -m forgewright init
-.\.venv\Scripts\python -m forgewright diagnostic --corriger
+.\.venv\Scripts\python -m forgewright web
 ```
 
-ForgeWright se lance toujours par `.\.venv\Scripts\python -m forgewright` (noté `forgewright` dans la documentation) : cette forme
-fonctionne même avec Smart App Control et sans autoriser les scripts PowerShell. Les commandes courtes
-`.\.venv\Scripts\forgewright` et son alias `.\.venv\Scripts\fw` sont aussi installées, quand Windows autorise leur lanceur.
+En ligne de commande, ForgeWright se lance par `python -m forgewright` (noté `forgewright` dans la documentation).
 
 ## Premier lab
 
+**Avec l'interface** (raccourci ForgeWright, ou `forgewright web`) : l'accueil indique les hyperviseurs détectés et
+propose de créer le coffre de secrets ; la page **Modèles de VM** construit les modèles (une seule fois, sans
+surveillance) ; la page **Infrastructures** montre pour chaque lab d'exemple son plan réseau et la fiche de chaque
+machine, puis le déploie sur l'hyperviseur choisi, avec le journal en direct et la commande équivalente.
+
+**En ligne de commande :**
+
 1. **Créer le coffre de secrets** (mot de passe maître de 12 caractères minimum, enregistré nulle part) :
    `forgewright coffre creer`
-2. **Récupérer les images officielles :** `forgewright depot telecharger debian13` et `forgewright depot telecharger opnsense` ;
-   pour Windows, télécharger les ISO d'évaluation sur le site de Microsoft puis `forgewright depot enregistrer <fichier>.iso`.
+2. **Récupérer les images officielles :** Debian et OPNsense sont téléchargés automatiquement ; pour Windows,
+   télécharger les ISO d'évaluation sur le site de Microsoft puis `forgewright depot enregistrer <fichier>.iso`.
 3. **Construire les modèles** (une seule fois, 1 h 30 environ, sans surveillance) : `forgewright modele preparer`
-4. **Déployer un lab :** `forgewright lab plan exemples\tp-ad-glpi.yml` pour voir ce qui va être créé, puis
-   `forgewright lab deployer exemples\tp-ad-glpi.yml`
+4. **Déployer un lab :** `forgewright exemples` liste les labs livrés ; `forgewright lab plan tp-ad-glpi` montre ce qui
+   va être créé, puis `forgewright lab deployer tp-ad-glpi`
 5. **En fin de TP :** `forgewright lab arreter tp-ad-glpi`, et `forgewright lab detruire tp-ad-glpi` quand le lab ne sert plus.
 
 Tout est détaillé dans le **[guide de l'étudiant](docs/guide-etudiant.md)** : prérequis, installation pas à pas,
@@ -128,11 +148,12 @@ solutions.
 | Dossier | Contenu |
 |---|---|
 | `src/forgewright/` | code source |
-| `exemples/` | labs prêts à l'emploi |
+| `src/forgewright/exemples/` | labs prêts à l'emploi (livrés avec le paquet) |
+| `site/` | site du projet (GitHub Pages) |
 | `tests/` | tests automatisés |
 | `docs/` | guide de l'étudiant, journal de projet, planning |
 
-Les données (ISO, modèles, labs, coffre, journaux) vivent hors du dépôt, dans `C:\ForgeWright` (`/srv/forgewright` sous
+Les données (ISO, modèles, labs, coffre, journaux) vivent hors du dépôt, dans `C:\ForgeWright` (`~/ForgeWright` sous
 Linux, ou le dossier indiqué par la variable `FORGEWRIGHT_RACINE`), et ne sont jamais versionnées.
 
 ## Licence

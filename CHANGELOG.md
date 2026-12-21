@@ -3,6 +3,29 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## 2.4.0 - 21/12/2026
+
+Version téléchargeable : installation en trois commandes sous Windows et Linux, raccourci, interface complète.
+
+- **Interface** refaite en assistant, dans la charte « Braise » : accueil (hyperviseurs détectés, création du coffre,
+  labs déployés), modèles de VM (état VMware et VirtualBox, construction, enregistrement d'un ISO Windows), catalogue
+  d'infrastructures (chiffres clés, plan réseau, flux ouverts, fiche de chaque machine, compatibilité par hyperviseur),
+  déploiement suivi en direct, page de lab (état, vérification, démarrage, arrêt, destruction confirmée, accès HTTPS
+  depuis le PC, mots de passe à la demande). Chaque action affiche la commande équivalente.
+- Les actions lancent la commande ForgeWright dans un processus à part ; le mot de passe maître lui parvient par un tube
+  (entrée standard), jamais en argument, variable d'environnement ou fichier. Politique de sécurité du contenu stricte
+  (styles, scripts et polices servis par l'interface, aucun appel extérieur).
+- `forgewright raccourci [--bureau] [--retirer]` : ForgeWright dans le menu Démarrer (Windows, sans console) ou la
+  liste des applications (Linux). Fonctionne avec Smart App Control : seul Python, signé, s'exécute.
+- Les exemples sont livrés dans le paquet : `forgewright exemples [--copier <nom>]`, et toutes les commandes acceptent
+  le nom d'un exemple (`forgewright lab deployer essai-glpi`). Les anciens chemins `exemples\...` restent acceptés,
+  y compris ceux enregistrés par les labs déjà déployés.
+- Publication automatique : un tag `vX.Y.Z` construit et essaie le paquet, publie la release GitHub avec le fichier
+  `.whl`, les empreintes SHA-256 et une attestation de provenance. Site du projet sur GitHub Pages, avec la page de
+  téléchargement.
+- Linux : données dans `~/ForgeWright` par défaut (sans droits administrateur) ; `/srv/forgewright` reste utilisé s'il
+  existe.
+
 ## 2.3.0 - 21/12/2026
 
 Version de finalisation : contrôles complets sous VirtualBox, dépendances à jour.

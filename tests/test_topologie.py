@@ -4,7 +4,7 @@ import pytest
 
 from forgewright.topologie import Topologie, charger, valider
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "tp-ad-glpi.yml"
 
 
 def base() -> dict:
@@ -88,7 +88,7 @@ def test_serveur_de_bases_joignable_par_glpi():
 
 
 def test_exemple_essai_web_valide():
-    _, erreurs = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    _, erreurs = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-web.yml")
     assert erreurs == []
 
 

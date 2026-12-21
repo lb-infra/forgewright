@@ -1,7 +1,8 @@
 """Emplacement des données de ForgeWright.
 
 Les données (ISO, modèles, labs, secrets, journaux) vivent hors du dépôt de
-code, sous un dossier racine : C:\\ForgeWright sous Windows, /srv/forgewright sous Linux.
+code, sous un dossier racine : C:\\ForgeWright sous Windows ; sous Linux ~/ForgeWright (dossier personnel,
+sans droits administrateur), ou /srv/forgewright s'il existe déjà (installations antérieures à la 2.4.0).
 La variable d'environnement FORGEWRIGHT_RACINE permet de choisir un autre dossier,
 par exemple un disque externe ou un mini PC.
 
@@ -20,12 +21,15 @@ SOUS_DOSSIERS = ("depot/iso", "depot/paquets", "modeles", "paquets", "labs", "co
 
 
 RACINE = Path("C:/ForgeWright") if os.name == "nt" else Path("/srv/forgewright")
+RACINE_PERSONNELLE = Path.home() / "ForgeWright"   # Linux : installation sans droits administrateur
 RACINE_HISTORIQUE = Path("C:/VForge") if os.name == "nt" else Path("/srv/vforge")
 
 
 def racine_par_defaut() -> Path:
     if not RACINE.exists() and RACINE_HISTORIQUE.is_dir():
         return RACINE_HISTORIQUE  # installation faite sous l'ancien nom (VForge 1.0.0), pas encore migrée
+    if os.name != "nt" and not RACINE.exists():
+        return RACINE_PERSONNELLE   # paquet installé par un étudiant : pas d'accès en écriture à /srv
     return RACINE
 
 

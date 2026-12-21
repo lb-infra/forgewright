@@ -3,7 +3,7 @@ from pathlib import Path
 from forgewright import annuaire, plan
 from forgewright.topologie import charger
 
-EXEMPLES = Path(__file__).parent.parent / "exemples"
+EXEMPLES = Path(__file__).parent.parent / "src" / "forgewright" / "exemples"
 
 
 def ecrire(tmp_path, texte):

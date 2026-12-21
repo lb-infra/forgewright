@@ -4,7 +4,7 @@ from forgewright import fiche
 from forgewright.plan import planifier
 from forgewright.topologie import charger
 
-EXEMPLES = Path(__file__).parent.parent / "exemples"
+EXEMPLES = Path(__file__).parent.parent / "src" / "forgewright" / "exemples"
 
 
 def _plan(nom="essai-web.yml"):

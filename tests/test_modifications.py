@@ -5,7 +5,7 @@ from forgewright import plan
 from forgewright.modifications import comparer, resume_plan
 from forgewright.topologie import Topologie, charger
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "essai-web.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-web.yml"
 
 
 def plans():

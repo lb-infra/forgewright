@@ -9,7 +9,7 @@ from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE
 from forgewright.topologie import charger
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "tp-ad-glpi.yml"
 VERIFIER_PLACE = lab.verifier_place  # gardée avant que la fixture place_suffisante ne la remplace
 
 
@@ -253,7 +253,7 @@ def test_guestinfo_encode_le_caractere_d_echappement_vmware(tmp_path):
 def test_base_glpi_sur_serveur_dedie(params, archive_glpi):
     """essai-web : MariaDB avant GLPI, compte de base limité à l'adresse de GLPI, mot de passe hors de l'hôte."""
     from forgewright import pki, roles
-    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    topo, _ = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-web.yml")
     p = plan.planifier(topo)
     assert p.bdd == ("SRV-BDD", "10.5.10.11")
     vmx = {vm.nom: params.racine / f"{vm.nom}.vmx" for vm in p.vms}
@@ -338,7 +338,7 @@ def test_instantane_puis_restauration(params, tmp_path, monkeypatch):
 
 def test_verification_des_flux_de_service(params, tmp_path):
     """Chaque port de service testé doit passer, le port témoin 3389 doit rester bloqué."""
-    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web-modif.yml")
+    topo, _ = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-web-modif.yml")
     p = plan.planifier(topo)
     etat = {"lab": p.lab, "machines": {vm.nom: {"vmx": str(tmp_path / f"{vm.nom}.vmx"), "modele": vm.modele}
                                        for vm in p.vms}}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgewright"
-version = "2.3.0"
+version = "2.4.0"
 description = "Déploiement automatisé d'infrastructures réseau virtuelles pour labs BTS SIO SISR"
 readme = "README.md"
 license = "MIT"
@@ -35,7 +35,7 @@ fw = "forgewright.cli:app"   # alias court pour le quotidien
 where = ["src"]
 
 [tool.setuptools.package-data]
-forgewright = ["gabarits/**/*"]
+forgewright = ["gabarits/**/*", "exemples/*", "ressources/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

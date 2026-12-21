@@ -45,6 +45,25 @@ Aucun droit administrateur n'est nécessaire pour utiliser ForgeWright : tout se
 
 ## 2. Installation
 
+**Installation simple (recommandée).** La [page de téléchargement](https://lb-infra.github.io/forgewright/#telecharger)
+donne trois commandes à copier dans un PowerShell normal (pas en administrateur) :
+
+```powershell
+py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.4.0/forgewright-2.4.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
+```
+
+La première crée un environnement Python réservé à ForgeWright, la deuxième y installe la version publiée sur GitHub,
+la troisième ajoute le raccourci **ForgeWright** au menu Démarrer et au Bureau. Le raccourci ouvre l'interface dans le
+navigateur, sans fenêtre de console. Sous Linux, mêmes étapes avec `python3 -m venv ~/.local/share/forgewright/python`
+(voir la page de téléchargement) ; le raccourci s'ajoute à la liste des applications.
+
+Pourquoi pas un `.exe` : Smart App Control bloque tout exécutable non signé, sans exception possible. ForgeWright n'en
+contient aucun : seul Python (signé par la Python Software Foundation) s'exécute.
+
+**Installation depuis le code source** (pour modifier ForgeWright) :
+
 ```powershell
 git clone https://github.com/lb-infra/forgewright.git C:\Dev\forgewright
 cd C:\Dev\forgewright
@@ -72,7 +91,8 @@ la forme `.\.venv\Scripts\python -m forgewright` fonctionne partout, y compris a
 - `diagnostic --corriger` vérifie Python, les dossiers, le coffre, VMware, les images et le pare-feu de Windows, et
   corrige ce qui peut l'être.
 
-**Mettre à jour ForgeWright plus tard :**
+**Mettre à jour ForgeWright plus tard :** installation simple, relancer la deuxième commande avec l'adresse de la
+nouvelle version (page de téléchargement) ; depuis le code source :
 
 ```powershell
 cd C:\Dev\forgewright
@@ -140,7 +160,10 @@ l'hyperviseur). Le modèle Windows 11 contourne les contrôles TPM et Secure Boo
 
 ## 5. Décrire un lab
 
-Le dossier `exemples` contient des labs prêts à copier. Exemple complet (`exemples\tp-ad-glpi.yml`) :
+ForgeWright est livré avec des labs d'exemple : `forgewright exemples` les liste, et les commandes acceptent leur nom
+seul (`forgewright lab deployer tp-ad-glpi`). Pour en adapter un, `forgewright exemples --copier tp-ad-glpi` le
+recopie dans `C:\ForgeWright\infras`, où l'interface le présente comme « mon infra » (le déploiement depuis l'interface
+fait cette copie tout seul). Exemple complet (`tp-ad-glpi.yml`) :
 
 ```yaml
 lab: tp-ad-glpi              # nom du lab : minuscules, chiffres et tirets
@@ -212,15 +235,26 @@ exposée en DMZ.
 | `forgewright lab acces <fichier>` | comment ouvrir depuis le PC les services publiés en HTTPS (fichier hosts, autorité de certification du lab) ; rien n'est modifié sans l'utilisateur |
 | `forgewright lab console <lab> <machine>` | ouvre la machine dans VMware Workstation et rappelle le compte à utiliser |
 | `forgewright lab etat <lab>` | machines, adresses prévues et vues, état |
-| `forgewright web` | interface web locale : labs, machines, fiche, journaux, vérifier ou déployer depuis le navigateur |
+| `forgewright web` | interface locale (voir plus bas) |
 
 Les machines des labs apparaissent dans la bibliothèque de VMware Workstation, dans un dossier **ForgeWright** avec un
 sous-dossier par lab. La bibliothèque n'est mise à jour que Workstation fermé (sinon `forgewright lab bibliotheque` plus
 tard), car Workstation la réécrit en quittant.
 
-**Interface web :** `forgewright web` affiche une adresse `http://127.0.0.1:<port>/?jeton=...` et ouvre le navigateur.
-Elle n'est joignable que depuis le PC ; le jeton change à chaque lancement et ne doit pas être partagé. Laisser la
-fenêtre PowerShell ouverte, Ctrl+C arrête l'interface.
+**Interface :** le raccourci ForgeWright (ou `forgewright web`) ouvre l'interface dans le navigateur, à une adresse
+`http://127.0.0.1:<port>` joignable depuis ce PC seulement, protégée par un jeton qui change à chaque lancement.
+
+| Page | Contenu |
+|---|---|
+| Accueil | hyperviseurs détectés, création du coffre, labs déployés |
+| Modèles de VM | état de chaque modèle pour VMware et VirtualBox, construction en un clic, enregistrement d'un ISO Windows |
+| Infrastructures | catalogue des labs (exemples et vos fichiers) : chiffres clés, plan réseau, flux ouverts, fiche de chaque machine ; choix de l'hyperviseur et déploiement |
+| Lab | état des machines, vérification, démarrage, arrêt, destruction, accès HTTPS depuis le PC, fiches avec les mots de passe à la demande |
+| Tâches | journal en direct de chaque action, avec la commande équivalente |
+
+Chaque action lance la commande ForgeWright correspondante, affichée sur la page : on apprend la ligne de commande en
+utilisant l'interface. Le mot de passe maître est vérifié puis transmis à la commande par un tube, jamais écrit. Le
+bouton **Quitter** ferme l'interface (refusé tant qu'une tâche tourne).
 
 ## 7. Fin de TP et place disque
 
@@ -404,4 +438,5 @@ filtrage d'une machine, même sans réseau), `forgewright ecran` (capture de l'�
 | `entrainement sujets / demarrer / etat / procedure / recette / terminer` | entraînement à l'E6 |
 | `proxmox verifier / reseau / modele-* / deployer / arreter / demarrer / executer / detruire` | Proxmox VE |
 | `lab diagnostic`, `ecran`, `ssh` | diagnostic |
-| `web` | interface web locale |
+| `web`, `raccourci [--bureau / --retirer]` | interface locale et son raccourci |
+| `exemples [--copier <nom>]` | labs d'exemple livrés |

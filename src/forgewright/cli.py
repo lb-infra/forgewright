@@ -1,6 +1,8 @@
 """Ligne de commande de ForgeWright."""
 
+import os
 from pathlib import Path
+import sys
 import time
 
 import typer
@@ -10,8 +12,21 @@ from forgewright.coffre import Coffre, ErreurCoffre, generer_mot_de_passe
 from forgewright.config import Parametres
 from forgewright.journal import obtenir_journal
 from forgewright import depot, diagnostic, modeles
-from forgewright.topologie import charger
+from forgewright.topologie import charger, resoudre
 from forgewright import horloge
+
+ENTREE_MAITRE = "FORGEWRIGHT_MAITRE_ENTREE"   # mot de passe maître lu sur l'entrée standard (interface web)
+
+
+def _topologie(valeur: Path | None) -> Path | None:
+    """Fichier de topologie existant, ou exemple livré du même nom (voir topologie.resoudre)."""
+    if valeur is None:
+        return None
+    chemin = resoudre(valeur)
+    if not chemin.is_file():
+        raise typer.BadParameter(f"fichier introuvable : {valeur} (ni fichier, ni exemple livré de ce nom ; "
+                                 f"liste des exemples : forgewright exemples)")
+    return chemin
 
 app = typer.Typer(help="ForgeWright : déploiement automatisé de labs réseau.", no_args_is_help=True)
 coffre_app = typer.Typer(help="Gérer le coffre de secrets chiffré.", no_args_is_help=True)
@@ -82,7 +97,7 @@ def infos() -> None:
 
 
 @app.command()
-def valider(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+def valider(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
     """Vérifie un fichier de topologie et affiche le plan d'adressage."""
     _, journal = _contexte()
     topo, erreurs = charger(fichier)
@@ -105,7 +120,12 @@ def valider(fichier: Path = typer.Argument(..., exists=True, readable=True, help
 
 
 def _maitre(confirmer: bool = False) -> str:
+    if os.environ.get(ENTREE_MAITRE) == "1":
+        # Commande lancée par l'interface web : le mot de passe arrive par l'entrée standard (un tube entre les deux
+        # processus), jamais par la ligne de commande, une variable d'environnement ou un fichier.
+        return sys.stdin.readline().rstrip("\r\n")
     return typer.prompt("Mot de passe maître du coffre", hide_input=True, confirmation_prompt=confirmer)
+
 
 
 def _erreur(exc: ErreurCoffre) -> None:
@@ -587,25 +607,71 @@ def web(
     port: int = typer.Option(0, "--port", help="Port local (0 : un port libre est choisi)"),
     ouvrir: bool = typer.Option(True, "--ouvrir/--sans-ouvrir", help="Ouvrir le navigateur"),
 ) -> None:
-    """Interface web locale : labs, machines, fiche, journaux ; vérifier ou déployer depuis le navigateur."""
+    """Interface web locale : hyperviseurs, modèles, catalogue d'infrastructures, déploiement, fiches des labs."""
     import webbrowser
 
     from forgewright.web import Interface
 
     params, journal = _contexte()
+    params.initialiser()   # premier lancement depuis le raccourci : dossiers de données créés sans commande
     interface = Interface(params, port)
     journal.info("Interface web ouverte sur le port %s (127.0.0.1 seulement)", interface.port)
     typer.secho("Interface web de ForgeWright (accessible depuis ce PC seulement)", bold=True)
     typer.echo(f"  {interface.adresse}")
-    typer.echo("  Laissez cette fenêtre ouverte ; Ctrl+C pour arrêter.")
+    typer.echo("  Laissez cette fenêtre ouverte ; bouton « Quitter » de la page ou Ctrl+C pour arrêter.")
     if ouvrir:
         webbrowser.open(interface.adresse)
     try:
         interface.serveur.serve_forever()
     except KeyboardInterrupt:
-        typer.echo("Interface web arrêtée.")
+        pass
     finally:
         interface.serveur.server_close()
+        journal.info("Interface web arrêtée")
+        typer.echo("Interface web arrêtée.")
+
+
+@app.command("raccourci")
+def raccourci(
+    bureau: bool = typer.Option(False, "--bureau", help="Ajouter aussi un raccourci sur le Bureau (Windows)"),
+    retirer: bool = typer.Option(False, "--retirer", help="Retirer les raccourcis"),
+) -> None:
+    """Ajoute ForgeWright au menu Démarrer (Windows) ou aux applications (Linux) : un clic ouvre l'interface."""
+    from forgewright import raccourcis
+
+    try:
+        chemins = raccourcis.retirer() if retirer else raccourcis.creer(bureau=bureau)
+    except raccourcis.ErreurRaccourci as exc:
+        _erreur(exc)
+    for chemin in chemins:
+        typer.echo(f"  {'retiré' if retirer else 'créé'} : {chemin}")
+    if not retirer:
+        typer.secho("ForgeWright est dans vos applications : cherchez « ForgeWright » dans le menu.",
+                    fg=typer.colors.GREEN)
+
+
+@app.command("exemples")
+def exemples(copier: str = typer.Option("", "--copier", help="Recopie cet exemple dans le dossier infras pour le modifier")) -> None:
+    """Liste les infrastructures d'exemple livrées, ou en recopie une pour l'adapter."""
+    from forgewright import catalogue
+
+    params = Parametres.charger()
+    if copier:
+        try:
+            infra = catalogue.trouver(params, Path(copier).stem)
+        except ValueError as exc:
+            _erreur(exc)
+        if infra.origine == "perso":
+            typer.echo(f"Déjà dans vos infrastructures : {infra.fichier}")
+            return
+        typer.secho(f"Copié : {catalogue.copier_infra(params, infra)}", fg=typer.colors.GREEN)
+        return
+    for infra in catalogue.infras(params):
+        marque = "  (mon infra)" if infra.origine == "perso" else ""
+        typer.secho(f"{infra.nom}{marque}", bold=True)
+        if infra.description:
+            typer.echo(f"  {infra.description[:150]}")
+    typer.echo(f"\nVos fichiers : {catalogue.dossier_infras(params)} ; déploiement : forgewright lab deployer <nom>")
 
 
 @app.command("ecran")
@@ -637,7 +703,7 @@ def ecran() -> None:
 
 
 @lab_app.command("plan")
-def lab_plan(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+def lab_plan(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
     """Montre ce que le déploiement du lab va créer, sans rien toucher."""
     from forgewright import plan as plans
 
@@ -698,7 +764,7 @@ def _plan_valide(fichier: Path, params):
 
 
 @lab_app.command("deployer")
-def lab_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+def lab_deployer(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
     """Crée les machines du lab (seulement celles qui manquent) et attend qu'elles soient prêtes."""
     from forgewright import lab as labs
     from forgewright.vmware import ErreurVMware
@@ -743,7 +809,7 @@ def lab_etat(lab: str = typer.Argument(..., help="Nom du lab, par exemple tp-ad-
 
 @lab_app.command("fiche")
 def lab_fiche(
-    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML"),
     machine: str = typer.Argument("", help="Nom d'une machine (toutes si absent)"),
     secrets: bool = typer.Option(False, "--secrets", help="Afficher les mots de passe (demande le mot de passe maître)"),
     sortie: Path | None = typer.Option(None, "--sortie", help="Écrire les fiches en Markdown, sans aucun mot de passe"),
@@ -860,7 +926,7 @@ def lab_console(
 
 
 @lab_app.command("acces")
-def lab_acces(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+def lab_acces(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
     """Indique comment ouvrir depuis ce PC les services publiés en HTTPS (rien n'est modifié sur le PC)."""
     from forgewright import lab as labs
 
@@ -916,7 +982,7 @@ def lab_diagnostic(
 
 
 @lab_app.command("plan-modif")
-def lab_plan_modif(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie modifié")) -> None:
+def lab_plan_modif(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie modifié")) -> None:
     """Montre ce qui changerait dans le lab déployé si on appliquait le fichier modifié (rien n'est touché)."""
     from forgewright import lab as labs
     from forgewright.modifications import comparer
@@ -952,7 +1018,7 @@ def lab_plan_modif(fichier: Path = typer.Argument(..., exists=True, readable=Tru
 
 @lab_app.command("appliquer")
 def lab_appliquer(
-    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie modifié"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie modifié"),
     oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
 ) -> None:
     """Applique le fichier modifié au lab déployé : instantané, changements, vérification, retour arrière si échec."""
@@ -1150,7 +1216,7 @@ def lab_detruire(
 
 
 @lab_app.command("verifier")
-def lab_verifier(fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML")) -> None:
+def lab_verifier(fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML")) -> None:
     """Vérifie le cloisonnement : pings depuis chaque machine, comparés à la politique attendue."""
     from forgewright import lab as labs
 
@@ -1341,7 +1407,7 @@ def proxmox_modele_windows(
 @proxmox_app.command("deployer")
 def proxmox_deployer(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
-    fichier: Path = typer.Argument(..., help="Topologie du lab à déployer dans Proxmox"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Topologie du lab à déployer dans Proxmox"),
 ) -> None:
     """Déploie un lab dans Proxmox (pare-feu OPNsense, zones en VLAN, Debian et Windows, rôles), puis le vérifie."""
     from forgewright import plan as plans
@@ -1396,7 +1462,7 @@ def proxmox_deployer(
 @proxmox_app.command("executer")
 def proxmox_executer(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
-    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Topologie du lab déployé dans Proxmox"),
     machine: str = typer.Argument(..., help="Nom de la machine (ex. CLI-W11-01)"),
     commande: str = typer.Argument(..., help="Commande PowerShell (Windows) ou bash (Linux)"),
 ) -> None:
@@ -1427,7 +1493,7 @@ def proxmox_executer(
 @proxmox_app.command("arreter")
 def proxmox_arreter(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
-    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Topologie du lab déployé dans Proxmox"),
 ) -> None:
     """Éteint proprement les VM d'un lab dans Proxmox (fin de TP) : elles ne consomment plus rien."""
     from forgewright import plan as plans
@@ -1452,7 +1518,7 @@ def proxmox_arreter(
 @proxmox_app.command("demarrer")
 def proxmox_demarrer(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
-    fichier: Path = typer.Argument(..., help="Topologie du lab déployé dans Proxmox"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Topologie du lab déployé dans Proxmox"),
 ) -> None:
     """Rallume les VM d'un lab déployé dans Proxmox (pare-feu d'abord, postes en dernier)."""
     from forgewright import plan as plans
@@ -1478,7 +1544,7 @@ def proxmox_demarrer(
 @proxmox_app.command("detruire")
 def proxmox_detruire(
     lab: str = typer.Argument(..., help="Nom du lab qui contient l'hôte Proxmox"),
-    fichier: Path = typer.Argument(..., help="Topologie du lab à supprimer de Proxmox"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Topologie du lab à supprimer de Proxmox"),
     oui: bool = typer.Option(False, "--oui", help="Ne pas demander de confirmation"),
 ) -> None:
     """Arrête et supprime de Proxmox toutes les VM d'un lab (les modèles ne sont jamais touchés)."""
@@ -1525,7 +1591,7 @@ def proxmox_essai(
 
 @entrainement_app.command("sujets")
 def entrainement_sujets(
-    fichier: Path | None = typer.Argument(None, help="Topologie YAML : indique les sujets réalisables sur ce lab"),
+    fichier: Path | None = typer.Argument(None, callback=_topologie, help="Topologie YAML : indique les sujets réalisables sur ce lab"),
 ) -> None:
     """Liste le catalogue de sujets d'entraînement."""
     from forgewright import entrainement as ent
@@ -1542,7 +1608,7 @@ def entrainement_sujets(
 
 @entrainement_app.command("demarrer")
 def entrainement_demarrer(
-    fichier: Path = typer.Argument(..., exists=True, readable=True, help="Fichier de topologie YAML du lab déployé"),
+    fichier: Path = typer.Argument(..., callback=_topologie, help="Fichier de topologie YAML du lab déployé"),
     sujet: str = typer.Option("", "--sujet", help="Identifiant du sujet (tiré au sort si absent)"),
     type_sujet: str = typer.Option("", "--type", help="evolution, modification ou depannage"),
     examen: bool = typer.Option(False, "--examen", help="Conditions d'examen : ni procédure ni questions affichées"),
@@ -1862,7 +1928,7 @@ def _plan_virtualbox(fichier: Path, params):
 
 
 @virtualbox_app.command("deployer")
-def virtualbox_deployer(fichier: Path = typer.Argument(..., exists=True, readable=True,
+def virtualbox_deployer(fichier: Path = typer.Argument(..., callback=_topologie,
                                                        help="Fichier de topologie YAML")) -> None:
     """Déploie un lab sous VirtualBox : clones liés des modèles, un réseau interne par zone, puis contrôle."""
     from forgewright import lab as labs
@@ -1927,7 +1993,8 @@ def virtualbox_controler(lab: str = typer.Argument(..., help="Nom du lab")) -> N
 
     params, _ = _contexte()
     fichier = vl.lire_etat(params, lab).get("fichier")
-    plan = _plan_virtualbox(Path(fichier), params)[1] if fichier and Path(fichier).exists() else None
+    fichier = resoudre(fichier) if fichier else None   # exemple déplacé dans le paquet depuis la 2.4.0
+    plan = _plan_virtualbox(fichier, params)[1] if fichier and fichier.exists() else None
     if plan is None:
         typer.echo("Fichier du lab introuvable : contrôle du réseau seulement (pas des services).")
     resultats = vl.verifier(params, lab, _maitre(), afficher=typer.echo, plan=plan)
@@ -1981,7 +2048,7 @@ def virtualbox_detruire(
 
 
 @virtualbox_app.command("acces")
-def virtualbox_acces(fichier: Path = typer.Argument(..., exists=True, readable=True,
+def virtualbox_acces(fichier: Path = typer.Argument(..., callback=_topologie,
                                                     help="Fichier de topologie YAML")) -> None:
     """Indique comment ouvrir depuis ce PC les services publiés par un lab VirtualBox (rien n'est modifié)."""
     from forgewright import virtualbox_lab as vl

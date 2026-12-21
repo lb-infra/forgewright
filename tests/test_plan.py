@@ -3,7 +3,7 @@ from pathlib import Path
 from forgewright import plan
 from forgewright.topologie import charger
 
-EXEMPLE = Path(__file__).parent.parent / "exemples" / "tp-ad-glpi.yml"
+EXEMPLE = Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "tp-ad-glpi.yml"
 
 
 def test_plan_du_lab_de_reference():
@@ -43,7 +43,7 @@ def test_description_lisible():
 def test_dmz_utilise_le_resolveur_du_pare_feu():
     from pathlib import Path
     from forgewright.topologie import charger
-    topo, _ = charger(Path(__file__).parent.parent / "exemples" / "essai-web.yml")
+    topo, _ = charger(Path(__file__).parent.parent / "src" / "forgewright" / "exemples" / "essai-web.yml")
     vms = {vm.nom: vm for vm in plan.planifier(topo).vms}
     assert vms["SRV-RP"].dns == "10.5.20.254"   # la DMZ ne joint pas le contrôleur de domaine
     assert vms["SRV-GLPI"].dns == "10.5.10.1"
