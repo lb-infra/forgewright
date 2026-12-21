@@ -117,10 +117,11 @@ class Chantier:
         with self.fichier_journal.open("a", encoding="utf-8") as fichier:
             fichier.write(horodatee + "\n")
 
-    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool, controleur: str = "sata") -> None:
+    def creer(self, memoire: int, disque_mo: int, carte: str, windows: bool, controleur: str = "sata",
+              firmware: str = "efi") -> None:
         self.suivre("==> Création de la VM et du disque virtuel")
         self.vbox.creer_vm(self.nom, TYPES_OS[self.modele], self.parent)
-        options = ["--memory", str(memoire), "--cpus", "4" if windows else "2", "--firmware", "efi",
+        options = ["--memory", str(memoire), "--cpus", "4" if windows else "2", "--firmware", firmware,
                    "--rtc-use-utc", "off" if windows else "on", "--audio-enabled", "off",
                    "--graphicscontroller", "vboxsvga" if windows else "vmsvga", "--vram", "64" if windows else "16",
                    "--nic1", "nat", "--nic-type1", carte, "--nat-localhostreachable1", "on",
@@ -289,7 +290,9 @@ def construire_opnsense(params: Parametres, vbox: VirtualBox, iso: Path, emprein
     journal.info("Modèle VirtualBox opnsense : construction de la version %s depuis %s", chantier.version, iso.name)
     try:
         # 3 Go pendant la construction (l'installateur avertit en dessous) ; les clones reçoivent la mémoire du plan.
-        chantier.creer(3072, 12288, "virtio", windows=False)
+        # BIOS comme sous VMware et Proxmox : l'installateur prépare alors un amorçage classique, sans dépendre
+        # de l'entrée de démarrage EFI.
+        chantier.creer(3072, 12288, "virtio", windows=False, firmware="bios")
         vbox.attacher_dvd(chantier.nom, iso, port=PORT_ISO)
         suivre("==> Démarrage du système d'installation (environ 2 minutes)")
         vbox.demarrer(chantier.nom)
@@ -303,7 +306,9 @@ def construire_opnsense(params: Parametres, vbox: VirtualBox, iso: Path, emprein
         etape("derniere-chance", [("touche", "bas"), ("touche", "entree")], attente=5)
         etape("copie", [("touche", "entree")], attente=30)
         suivre("==> Copie du système sur le disque (quelques minutes)")
-        for minute in range(1, 5):
+        # Copie plus lente sous VirtualBox que sous VMware (90 % au bout de 4 min) : 8 min avant de taper le mot
+        # de passe, sinon il part dans l'écran de progression.
+        for minute in range(1, 9):
             time.sleep(60)
             etape(f"copie-{minute}min", [], attente=0)
         etape("mot-de-passe-root", [("touche", "entree"), ("attente", 2),
