@@ -329,9 +329,10 @@ n'est pas disponible. Il reprend les mêmes fichiers de lab et le même principe
 | Contrôle | commandes lancées dans les machines par `VBoxManage guestcontrol` |
 
 Disponible aujourd'hui : modèles Debian 13, Windows Server 2025 Core et GUI, OPNsense ; labs avec pare-feu
-(il relie les zones et les mène à Internet par sa carte NAT), sans rôles. Pas encore : rôles et services, Windows 11
-(installation bloquée par le disque virtuel sous VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes
-Windows 11).
+(il relie les zones et les mène à Internet par sa carte NAT), rôles et services (annuaire, DNS, DHCP, LDAPS, GLPI...),
+avec les mêmes scripts que sous VMware. Pas encore : accès aux services depuis le PC (les réseaux internes de
+VirtualBox sont isolés du PC), service Proxmox imbriqué, Windows 11 (installation bloquée par le disque virtuel sous
+VirtualBox 7.2 : utiliser VMware ou Proxmox pour les postes Windows 11).
 
 VirtualBox et VMware ne peuvent pas faire tourner de VM en même temps (la virtualisation du processeur sert à
 un seul hyperviseur) : ForgeWright refuse de démarrer un lab VirtualBox tant qu'une VM VMware est allumée.
