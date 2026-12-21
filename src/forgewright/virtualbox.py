@@ -243,13 +243,52 @@ class VirtualBox:
 
     # --- Commandes dans la VM (Guest Additions) --------------------------------------------------------------
 
+    @staticmethod
+    def identite(utilisateur: str, mot_de_passe: str) -> list[str]:
+        """Options d'identité de guestcontrol ; « DOMAINE\\compte » devient --domain DOMAINE --username compte
+        (Windows ouvre la session d'un compte du domaine, pas d'un compte local du même nom)."""
+        options = ["--password", mot_de_passe]
+        if "\\" in utilisateur:
+            domaine, compte = utilisateur.split("\\", 1)
+            return ["--username", compte, "--domain", domaine, *options]
+        return ["--username", utilisateur, *options]
+
     def executer(self, nom: str, utilisateur: str, mot_de_passe: str, programme: str, *arguments: str,
                  delai: int = 300) -> tuple[int, str]:
         """Lance un programme dans la VM et renvoie (code de sortie, sortie)."""
         commande = [self.vboxmanage, "-q", "guestcontrol", nom, "run", "--exe", programme,
-                    "--username", utilisateur, "--password", mot_de_passe, "--timeout", str(delai * 1000),
+                    *self.identite(utilisateur, mot_de_passe), "--timeout", str(delai * 1000),
                     "--wait-stdout", "--wait-stderr", "--", *arguments]  # après « -- » : les arguments seuls
         return self._executer(commande, delai + 30)
+
+    def copier_vers(self, nom: str, utilisateur: str, mot_de_passe: str, source: Path, cible: str) -> None:
+        """Copie un fichier du PC vers la VM sous le chemin complet cible (nom de fichier compris)."""
+        import shutil
+        import tempfile
+
+        separateur = "\\" if "\\" in cible else "/"
+        dossier, _, fichier = cible.rpartition(separateur)
+        taille_mo = source.stat().st_size / 1024**2
+        with tempfile.TemporaryDirectory() as tampon:
+            copie = Path(tampon) / fichier  # même nom qu'à l'arrivée : --target-directory garde le nom
+            shutil.copyfile(source, copie)
+            self.vbox("guestcontrol", nom, "copyto", *self.identite(utilisateur, mot_de_passe),
+                      f"--target-directory={dossier or separateur}", str(copie), delai=int(120 + 2 * taille_mo))
+
+    def copier_depuis(self, nom: str, utilisateur: str, mot_de_passe: str, source: str, cible: Path) -> bool:
+        """Copie un fichier de la VM vers le PC (cible : chemin complet) ; False si impossible."""
+        separateur = "\\" if "\\" in source else "/"
+        fichier = source.rpartition(separateur)[2]
+        cible.parent.mkdir(parents=True, exist_ok=True)
+        arrive = cible.parent / fichier
+        arrive.unlink(missing_ok=True)  # pas de faux succès avec une copie d'un passage précédent
+        self.vbox("guestcontrol", nom, "copyfrom", *self.identite(utilisateur, mot_de_passe),
+                  f"--target-directory={cible.parent}", source, accepter_echec=True)
+        if not arrive.exists():
+            return False
+        if arrive != cible:
+            arrive.replace(cible)
+        return True
 
     # --- Instantanés et clones ---------------------------------------------------------------------------------
 

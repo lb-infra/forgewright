@@ -6,8 +6,9 @@ lié de la dernière version de son modèle, configurée au premier démarrage p
 /ForgeWright/* (nom, adresse, passerelle, DNS, mot de passe), lues dans la VM par les Guest Additions.
 
 Le pare-feu OPNsense relie les zones et les mène à Internet par sa carte NAT (WAN) ; tant que son modèle VirtualBox
-n'est pas construit, il est laissé de côté (zones isolées, sans Internet). Pas encore pris en charge : Windows 11,
-rôles et services (annuaire, GLPI, web...), refusés avant toute création.
+n'est pas construit, il est laissé de côté (zones isolées, sans Internet). Rôles et services : mêmes scripts que
+sous VMware, lancés dans les machines par VBoxManage guestcontrol (ExecutantVirtualBox). Pas encore pris en charge :
+Windows 11 et le service imbriqué Proxmox, refusés avant toute création.
 """
 
 from __future__ import annotations
@@ -101,9 +102,89 @@ def refus(plan: Plan) -> list[str]:
     for vm in machines(plan, pare_feu=False):
         if vm.modele not in MODELES_PRIS_EN_CHARGE:
             messages.append(f"{vm.nom} : modèle {vm.modele} pas encore pris en charge sous VirtualBox")
-        elif vm.roles or vm.services or vm.domaine:
-            messages.append(f"{vm.nom} : rôles et services pas encore appliqués sous VirtualBox")
+        elif "proxmox" in vm.services:
+            messages.append(f"{vm.nom} : service Proxmox (hyperviseur imbriqué) pas encore pris en charge sous VirtualBox")
     return messages
+
+
+class ExecutantVirtualBox:
+    """Mêmes méthodes que roles.Executant (VMware Tools), par VBoxManage guestcontrol des Guest Additions :
+    copie de fichiers et commandes lancées sous le compte demandé (« DOMAINE\\compte » pour un compte du domaine)."""
+
+    def __init__(self, vbox: VirtualBox, vm: str, utilisateur: str, mot_de_passe: str, journaux: Path,
+                 afficher=print, linux: bool = False):
+        self.vbox, self.vm, self.utilisateur, self.mot_de_passe = vbox, vm, utilisateur, mot_de_passe
+        self.journaux, self.afficher, self.linux = journaux, afficher, linux
+
+    def deposer(self, source: Path, cible: str) -> None:
+        from forgewright.roles import ErreurRole
+        try:
+            self.vbox.copier_vers(self.vm, self.utilisateur, self.mot_de_passe, source, cible)
+        except ErreurVirtualBox as exc:
+            raise ErreurRole(f"Copie de {source.name} dans {self.vm} impossible ({exc})") from None
+
+    def commande(self, programme: str, *arguments: str, delai: int = 120) -> bool:
+        try:
+            code, _ = self.vbox.executer(self.vm, self.utilisateur, self.mot_de_passe, programme, *arguments,
+                                         delai=delai)
+        except ErreurVirtualBox:
+            return False
+        return code == 0
+
+    def _journal(self, source: str, nom: str, prefixes: tuple[str, ...]) -> tuple[list[str], Path]:
+        journal = self.journaux / f"role-{nom}.log"
+        lignes: list[str] = []
+        if self.vbox.copier_depuis(self.vm, self.utilisateur, self.mot_de_passe, source, journal):
+            texte = journal.read_text(encoding="utf-8-sig", errors="replace")
+            lignes = [l for l in texte.splitlines() if l.startswith(prefixes)]
+            for ligne in lignes:
+                self.afficher(f"      {ligne}")
+        return lignes, journal
+
+    def script_linux(self, nom: str, delai: int = 3600) -> None:
+        from forgewright.roles import DOSSIER_ROLES, ErreurRole
+        cible = f"/tmp/role-{nom}.sh"
+        self.deposer(DOSSIER_ROLES / f"{nom}.sh", cible)
+        reussi = self.commande("/bin/sh", "-c", f"sudo sh {cible} > /tmp/role-{nom}.log 2>&1", delai=delai)
+        _, journal = self._journal(f"/tmp/role-{nom}.log", nom, ("==>", "Déjà"))
+        if not reussi:
+            fin = journal.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if journal.exists() else []
+            raise ErreurRole(f"Rôle {nom} en échec : {fin[0] if fin else 'voir le journal'} ({journal})")
+
+    def script(self, nom: str, *arguments: str, delai: int = 1800, redemarre: bool = False) -> None:
+        from forgewright.roles import DOSSIER_INVITE, DOSSIER_ROLES, POWERSHELL, ErreurRole
+        cible = f"{DOSSIER_INVITE}\\role-{nom}.ps1"
+        self.deposer(DOSSIER_ROLES / f"{nom}.ps1", cible)
+        reussi = self.commande(POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cible,
+                               *arguments, delai=delai)
+        if redemarre:
+            # Le script programme un redémarrage : la commande peut être coupée avant d'avoir rendu son code ;
+            # le contrôle qui suit (attendre) dira si le rôle a réussi. Une erreur déjà écrite au journal
+            # arrête tout de suite, sans attendre en vain le redémarrage.
+            if not reussi:
+                erreurs = [l for l in self.recuperer_journal(nom) if l.startswith("ERREUR")]
+                if erreurs:
+                    raise ErreurRole(f"Rôle {nom} en échec : {erreurs[0]} ({self.journaux / f'role-{nom}.log'})")
+            return
+        lignes = self.recuperer_journal(nom)
+        if not reussi:
+            detail = next((l for l in lignes if l.startswith("ERREUR")), "voir le journal")
+            raise ErreurRole(f"Rôle {nom} en échec : {detail} ({self.journaux / f'role-{nom}.log'})")
+
+    def recuperer_journal(self, nom: str) -> list[str]:
+        from forgewright.roles import DOSSIER_INVITE
+        return self._journal(f"{DOSSIER_INVITE}\\role-{nom}.log", nom, ("==>", "ERREUR", "Déjà"))[0]
+
+    def attendre(self, controle: tuple[str, ...] = (), delai: int = 1200) -> None:
+        """Attend la machine (après un redémarrage qu'elle a programmé) et qu'un contrôle réussisse."""
+        from forgewright.roles import ErreurRole
+        time.sleep(60 if not self.linux else 30)
+        limite = horloge.secondes() + delai
+        controle = controle or ((r"C:\Windows\System32\cmd.exe", "/c", "exit 0") if not self.linux else ("/bin/true",))
+        while not self.commande(*controle, delai=60):
+            if horloge.secondes() > limite:
+                raise ErreurRole(f"{self.vm} ne répond pas après son redémarrage ({delai // 60} min).")
+            time.sleep(15)
 
 
 def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, maitre: str, examen: bool,
@@ -161,6 +242,28 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         vbox.demarrer(etat["machines"][machine]["vm"])
         afficher(f"  > {machine} : démarrée")
     attendre_prets(vbox, etat, a_demarrer, afficher)
+    ecrire_etat(params, etat)
+
+    deployees = [vm for vm in machines(plan, pare_feu) if vm.modele != "opnsense"]
+    if any(vm.roles or vm.domaine or vm.services for vm in deployees):
+        from forgewright import roles
+        from forgewright.lab import parametres_roles
+
+        afficher("Rôles et services :")
+
+        def fabrique(vm: VMPlanifiee, utilisateur: str) -> ExecutantVirtualBox:
+            machine = etat["machines"][vm.nom]
+            linux = machine.get("systeme") == "linux"
+            return ExecutantVirtualBox(vbox, machine["vm"], "forgewright" if linux else utilisateur, mot_de_passe,
+                                       dossier_lab(params, plan.lab) / vm.nom, afficher, linux=linux)
+
+        reglages = parametres_roles(params, maitre, plan, etat, afficher)
+        reglages["enregistrer"] = lambda: ecrire_etat(params, etat)  # état du lab VirtualBox, pas VMware
+        try:
+            roles.appliquer(plan, etat, mot_de_passe, dossier_lab(params, plan.lab), journal, fabrique=fabrique,
+                            **reglages)
+        except roles.ErreurRole as exc:
+            raise ErreurLab(f"{exc} Relancer « forgewright virtualbox deployer » reprend là où ça s'est arrêté.") from None
     from forgewright.modifications import resume_plan
     etat["plan"] = resume_plan(plan)
     ecrire_etat(params, etat)

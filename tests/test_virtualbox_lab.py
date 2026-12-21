@@ -92,10 +92,10 @@ def test_deploiement_clones_reseau_interne_et_proprietes(tmp_path, monkeypatch):
     assert not vbox.reglages
 
 
-def test_roles_refuses_sous_virtualbox(tmp_path, monkeypatch):
+def test_proxmox_imbrique_refuse_sous_virtualbox(tmp_path, monkeypatch):
     params, plan, vbox = preparer(tmp_path, monkeypatch)
-    plan.vms[-1].roles.append("ad")
-    with pytest.raises(ErreurLab, match="rôles et services"):
+    plan.vms[-1].services.append("proxmox")
+    with pytest.raises(ErreurLab, match="Proxmox"):
         vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True, vbox=vbox)
     assert not vbox.reglages
 
@@ -116,3 +116,35 @@ def test_pare_feu_deploye_quand_son_modele_existe(tmp_path, monkeypatch):
     resultats = vl.verifier(params, "essai-reseau", "maitre", vbox=vbox, afficher=lambda _: None)
     assert len(resultats) == 6 and all(r["ok"] for r in resultats)  # passerelle, Internet, l'autre machine
     assert any(c == "1.1.1.1" for _, _, c in vbox.pings)
+
+
+def test_executant_virtualbox_roles(tmp_path, monkeypatch):
+    from forgewright.roles import ErreurRole
+
+    class Hote:
+        def __init__(self):
+            self.copies, self.commandes, self.journal = [], [], "==> Rôle en cours\nERREUR : panne\n"
+
+        def copier_vers(self, vm, utilisateur, mdp, source, cible):
+            self.copies.append((utilisateur, source.name, cible))
+
+        def copier_depuis(self, vm, utilisateur, mdp, source, cible):
+            cible.parent.mkdir(parents=True, exist_ok=True)
+            cible.write_text(self.journal, encoding="utf-8")
+            return True
+
+        def executer(self, vm, utilisateur, mdp, programme, *arguments, delai=300):
+            self.commandes.append((utilisateur, programme, arguments))
+            return 1, ""
+
+    hote, lignes = Hote(), []
+    executant = vl.ExecutantVirtualBox(hote, "lab-DC01", "CORP\\Administrateur", "Mdp", tmp_path, lignes.append)
+    with pytest.raises(ErreurRole, match="panne"):
+        executant.script("dhcp", "-Domaine", "corp.lan")
+    assert hote.copies == [("CORP\\Administrateur", "dhcp.ps1", r"C:\ForgeWright\role-dhcp.ps1")]
+    assert hote.commandes[0][2][-2:] == ("-Domaine", "corp.lan")
+    assert "      ==> Rôle en cours" in lignes
+    with pytest.raises(ErreurRole, match="panne"):  # redémarrage annoncé mais erreur déjà écrite : arrêt immédiat
+        executant.script("ad-foret", redemarre=True)
+    hote.journal = "==> Promotion\n"
+    executant.script("ad-foret", redemarre=True)  # pas d'erreur écrite : on laisse attendre() juger
