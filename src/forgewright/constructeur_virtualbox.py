@@ -299,7 +299,8 @@ def construire_opnsense(params: Parametres, vbox: VirtualBox, iso: Path, emprein
         suivre("==> Installateur : clavier, puis installation sur disque (UFS)")
         etape("menu-taches", [("touche", "entree")])
         etape("liste-disques", [("touche", "bas"), ("touche", "entree")], attente=5)
-        etape("derniere-chance", [("touche", "entree")], attente=5)
+        # Sous VirtualBox, le lecteur CD (cd0) est listé avant le disque (ada0) : on descend d'une ligne.
+        etape("derniere-chance", [("touche", "bas"), ("touche", "entree")], attente=5)
         etape("copie", [("touche", "entree")], attente=30)
         suivre("==> Copie du système sur le disque (quelques minutes)")
         for minute in range(1, 5):
