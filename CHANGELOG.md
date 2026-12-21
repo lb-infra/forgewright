@@ -3,7 +3,9 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## En cours (2.3.0)
+## 2.3.0 - 21/12/2026
+
+Version de finalisation : contrôles complets sous VirtualBox, dépendances à jour.
 
 - `forgewright virtualbox controler` et le déploiement VirtualBox contrôlent aussi les services, comme
   `forgewright lab verifier` : flux de service et port témoin, GLPI et Nextcloud qui répondent, services publiés
