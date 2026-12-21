@@ -47,9 +47,9 @@ forgewright lab arreter tp-ad-glpi                 # fin du TP : tout est étein
   minutage des quatre phases, mode opératoire, recette automatique.
 - **Sobriété :** aucune machine ne tourne sans utilisation, les modèles inutilisés sont compressés, une commande
   montre ce qui occupe le disque et libère ce qui ne sert plus.
-- **Hyperviseurs :** VMware Workstation Pro (gratuit) et Proxmox VE 9, avec les mêmes fichiers de lab ;
-  Oracle VirtualBox (libre et gratuit) est en cours de développement : modèles Debian 13, Windows Server 2025 et
-  OPNsense, labs avec pare-feu, rôles et services déjà utilisables.
+- **Hyperviseurs :** VMware Workstation Pro (gratuit), Proxmox VE 9 et Oracle VirtualBox 7 (libre et gratuit,
+  depuis la version 2.2.0), avec les mêmes fichiers de lab. Sous VirtualBox, les postes Windows 11 ne sont pas
+  encore pris en charge.
 
 ## Prérequis
 

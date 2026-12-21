@@ -17,7 +17,7 @@ n'importe quelle commande affiche ses options.
 8. [Faire évoluer un lab](#8-faire-évoluer-un-lab)
 9. [S'entraîner à l'épreuve E6](#9-sentraîner-à-lépreuve-e6)
 10. [Proxmox VE](#10-proxmox-ve)
-11. [VirtualBox (en cours)](#11-virtualbox-en-cours)
+11. [VirtualBox](#11-virtualbox)
 12. [Dépannage](#12-dépannage)
 13. [Aide-mémoire](#13-aide-mémoire)
 
@@ -315,7 +315,7 @@ Interface web de Proxmox : `https://<adresse de SRV-PVE>:8006`, compte `admin`, 
 server ». Pour faire tourner Proxmox dans Workstation, Hyper-V et la sécurité basée sur la virtualisation doivent
 être désactivés sur le PC (`forgewright diagnostic` le vérifie).
 
-## 11. VirtualBox (en cours)
+## 11. VirtualBox
 
 Oracle VirtualBox 7 est le troisième hyperviseur de ForgeWright, libre et gratuit, pour les PC où VMware Workstation
 n'est pas disponible. Il reprend les mêmes fichiers de lab et le même principe, sans Extension Pack :
