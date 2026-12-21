@@ -262,33 +262,20 @@ class VirtualBox:
         return self._executer(commande, delai + 30)
 
     def copier_vers(self, nom: str, utilisateur: str, mot_de_passe: str, source: Path, cible: str) -> None:
-        """Copie un fichier du PC vers la VM sous le chemin complet cible (nom de fichier compris)."""
-        import shutil
-        import tempfile
-
-        separateur = "\\" if "\\" in cible else "/"
-        dossier, _, fichier = cible.rpartition(separateur)
+        """Copie un fichier du PC vers la VM sous le chemin complet cible (nom de fichier compris).
+        VirtualBox 7.2 : « copyto <source> <destination> » ; --target-directory y désigne la destination
+        elle-même, d'où l'erreur « already exists and is a directory » avec un dossier."""
         taille_mo = source.stat().st_size / 1024**2
-        with tempfile.TemporaryDirectory() as tampon:
-            copie = Path(tampon) / fichier  # même nom qu'à l'arrivée : --target-directory garde le nom
-            shutil.copyfile(source, copie)
-            self.vbox("guestcontrol", nom, "copyto", *self.identite(utilisateur, mot_de_passe),
-                      f"--target-directory={dossier or separateur}", str(copie), delai=int(120 + 2 * taille_mo))
+        self.vbox("guestcontrol", nom, "copyto", *self.identite(utilisateur, mot_de_passe), str(source), cible,
+                  delai=int(120 + 2 * taille_mo))
 
     def copier_depuis(self, nom: str, utilisateur: str, mot_de_passe: str, source: str, cible: Path) -> bool:
         """Copie un fichier de la VM vers le PC (cible : chemin complet) ; False si impossible."""
-        separateur = "\\" if "\\" in source else "/"
-        fichier = source.rpartition(separateur)[2]
         cible.parent.mkdir(parents=True, exist_ok=True)
-        arrive = cible.parent / fichier
-        arrive.unlink(missing_ok=True)  # pas de faux succès avec une copie d'un passage précédent
-        self.vbox("guestcontrol", nom, "copyfrom", *self.identite(utilisateur, mot_de_passe),
-                  f"--target-directory={cible.parent}", source, accepter_echec=True)
-        if not arrive.exists():
-            return False
-        if arrive != cible:
-            arrive.replace(cible)
-        return True
+        cible.unlink(missing_ok=True)  # pas de faux succès avec une copie d'un passage précédent
+        self.vbox("guestcontrol", nom, "copyfrom", *self.identite(utilisateur, mot_de_passe), source, str(cible),
+                  accepter_echec=True)
+        return cible.exists()
 
     # --- Instantanés et clones ---------------------------------------------------------------------------------
 
