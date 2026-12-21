@@ -484,6 +484,10 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             assistant.regler_identite(donnees, champ("domaine"), champ("netbios"), int(champ("site") or 1),
                                       champ("profil") or "16go", champ("mode") or "examen")
             assistant.ecrire(params, donnees, champ("description"))
+            return f"{base}?etape=recapitulatif"
+        if len(action) == 2 and action[0] == "zones" and action[1] in assistant.PRESETS:
+            assistant.appliquer_preset(donnees, action[1])
+            assistant.ecrire(params, donnees, texte)
             return f"{base}?etape=zones"
         if action == ["zone", "ajouter"]:
             assistant.ajouter_zone(donnees, champ("zone"), int(champ("vlan") or 0), champ("dhcp") == "1")
@@ -498,6 +502,10 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             return f"{base}?etape=zones"
         if action == ["machine", "enregistrer"]:
             machine = assistant.machine_depuis_formulaire(champs, donnees)
+            if "ad-foret" in machine.get("roles", []) and champ("domaine_ad"):
+                site = donnees.get("site", {})
+                assistant.regler_identite(donnees, champ("domaine_ad"), champ("netbios"), site.get("id", 1),
+                                          donnees.get("profil", "16go"), donnees.get("mode", "examen"))
             assistant.enregistrer_machine(donnees, machine, champ("ancien") or None)
             assistant.ecrire(params, donnees, texte)
             return f"{base}?etape=machines"

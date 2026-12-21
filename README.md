@@ -97,7 +97,7 @@ En ligne de commande, ForgeWright se lance par `python -m forgewright` (noté `f
 ## Premier lab
 
 **Avec l'application** (icône ForgeWright) : l'accueil vérifie l'hyperviseur, crée le coffre et montre les
-ressources du PC ; **Créer une infra** guide en six étapes (hyperviseur, ressources, domaine et adressage, pare-feu
+ressources du PC ; **Créer une infra** guide en cinq étapes (hyperviseur, ressources, domaine et adressage, pare-feu
 et zones, machines pré-remplies, récapitulatif) puis déploie, avec l'avancement visible en permanence ; **Mes infras**
 gère ensuite chaque VM (état, démarrage, arrêt, écran, modifications, destruction).
 

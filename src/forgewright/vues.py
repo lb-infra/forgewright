@@ -221,7 +221,9 @@ class Vues:
             "<label>Description (facultatif)<input type='text' name='description' maxlength='300' "
             "placeholder='ex. TP de BTS : GLPI relié à l’annuaire, publié en HTTPS'></label>"
             f"<div><span class='etiquette'>Hyperviseur {aide('hyperviseur')}</span>{self._choix_hyperviseur()}</div>"
-            f"<label>Point de départ<select name='exemple'>{options}</select></label>"
+            f"<label>Partir d'un exemple (facultatif)<select name='exemple'>{options}</select>"
+            "<span class='discret'>Laissez « Infrastructure vide » pour tout choisir vous-même ; un exemple remplit "
+            "l'assistant avec une infrastructure toute prête, que vous pouvez ensuite modifier.</span></label>"
             "<div><button class='grand'>Commencer</button></div></form>")
         return self.page("Créer une infrastructure", contenu, "creer")
 
@@ -288,7 +290,7 @@ class Vues:
         zones = donnees.get("zones", {})
         machines = donnees.get("machines", [])
         return {"hyperviseur": LIBELLES.get(hyperviseur, hyperviseur),
-                "identite": f"{site.get('domaine', '')} - plan 10.{site.get('id', '?')}.x.x - {donnees.get('mode', '')}",
+                "recapitulatif": f"plan 10.{site.get('id', '?')}.x.x - mode {donnees.get('mode', '')}",
                 "zones": ", ".join(f"{z} (VLAN {v.get('vlan')})" for z, v in zones.items()) or "aucune zone",
                 "machines": f"{len(machines)} machine(s) + pare-feu" if machines else "aucune machine pour l'instant"}
 
@@ -333,9 +335,9 @@ class Vues:
                f"<th>Image</th><th>État</th><th></th></tr>{lignes}</table>" if lignes else "")
             + "<p class='discret'>Un modèle se construit une seule fois (15 à 40 min, sans intervention) ; Debian et "
               "OPNsense se téléchargent tout seuls, les ISO Windows d'évaluation viennent du site de Microsoft.</p>"
-            + self._suite(nom, "identite"))
+            + self._suite(nom, "zones"))
 
-    def _etape_identite(self, nom, donnees, texte, profil, machine, deploye) -> str:
+    def _options(self, nom, donnees, texte, deploye) -> str:
         site = donnees.get("site", {})
         verrou = " readonly" if deploye else ""
         profils = "".join(f"<option value='{p}'{' selected' if donnees.get('profil') == p else ''}>{p}</option>" for p in ("16go", "32go"))
@@ -344,45 +346,51 @@ class Vues:
             f"<form method='post' action='/infra/{e(q(nom))}/identite' class='formulaire'>"
             f"<label>Description<input type='text' name='description' value='{e(texte)}' maxlength='300'></label>"
             "<div class='grille petites'>"
-            f"<label>Domaine Active Directory {aide('domaine')}<input type='text' name='domaine' required value='{e(site.get('domaine', ''))}'{verrou}></label>"
-            f"<label>Nom NetBIOS {aide('netbios')}<input type='text' name='netbios' maxlength='15' value='{e(site.get('netbios', ''))}'{verrou}></label>"
+            + (f"<label>Domaine Active Directory {aide('domaine')}<input type='text' name='domaine' required value='{e(site.get('domaine', ''))}'{verrou}></label>"
+               f"<label>Nom NetBIOS {aide('netbios')}<input type='text' name='netbios' maxlength='15' value='{e(site.get('netbios', ''))}'{verrou}></label>"
+               if assistant.controleur(donnees) else
+               f"<input type='hidden' name='domaine' value='{e(site.get('domaine', ''))}'><input type='hidden' name='netbios' value='{e(site.get('netbios', ''))}'>")
+            +
             f"<label>Numéro de site {aide('site')}<input type='number' name='site' min='1' max='254' value='{e(site.get('id', 1))}'{verrou}></label>"
             f"<label>Profil de mémoire {aide('profil')}<select name='profil'>{profils}</select></label>"
             f"<label>Mode {aide('mode')}<select name='mode'>{modes}</select></label></div>"
             + ("<p class='discret'>Infrastructure déployée : le domaine et l'adressage ne se changent plus (il faudrait "
-               "reconstruire l'annuaire).</p>" if deploye else
-               "<p class='discret'>Le domaine sert à la forêt Active Directory créée sur le contrôleur de domaine, au "
-               "DNS du lab et aux adresses des services publiés (https://glpi.&lt;domaine&gt;).</p>")
-            + "<div><button>Enregistrer et continuer</button></div></form>")
+               "reconstruire l'annuaire).</p>" if deploye else "")
+            + "<div><button class='secondaire'>Enregistrer les options</button></div></form>")
 
     def _etape_zones(self, nom, donnees, texte, profil, machine, deploye) -> str:
         site = donnees.get("site", {}).get("id", 1)
         zones = donnees.get("zones", {})
         base = f"/infra/{e(q(nom))}/zone"
+        presets = "".join(
+            f"<form method='post' action='/infra/{e(q(nom))}/zones/{cle}' class='carte profil'><h3>{e(titre)}</h3>"
+            f"<p>{e(texte_preset)}</p><div><button class='secondaire petit'>Choisir</button></div></form>"
+            for cle, (titre, texte_preset, _) in assistant.PRESETS.items())
         lignes = ""
         for z, v in zones.items():
             dhcp = v.get("dhcp")
             texte_dhcp = f".{dhcp['plage'][0]} à .{dhcp['plage'][1]} par {dhcp['serveur']}" if dhcp else "-"
-            bascule = (f"<form method='post' action='{base}/{e(q(z))}/dhcp'><input type='hidden' name='actif' value='{'0' if dhcp else '1'}'>"
-                       f"<button class='secondaire petit'>{'Retirer le DHCP' if dhcp else 'Activer le DHCP'}</button></form>")
             lignes += (f"<tr><td><b>{e(z)}</b><br><span class='discret'>{e(assistant.ZONES.get(z, (0, ''))[1])}</span></td>"
-                       f"<td>{v.get('vlan')}</td><td class='mono'>10.{site}.{v.get('vlan')}.0/24</td><td class='mono'>10.{site}.{v.get('vlan')}.254</td>"
-                       f"<td>{e(texte_dhcp)}</td>"
-                       f"<td><div class='ligne'>{bascule}<form method='post' action='{base}/{e(q(z))}/retirer'>"
-                       "<button class='danger petit'>Retirer</button></form></div></td></tr>")
+                       f"<td>{v.get('vlan')}</td><td class='mono'>10.{site}.{v.get('vlan')}.0/24</td>"
+                       f"<td class='mono'>10.{site}.{v.get('vlan')}.254</td><td>{e(texte_dhcp)}</td>"
+                       f"<td><form method='post' action='{base}/{e(q(z))}/retirer'><button class='danger petit'>Retirer</button></form></td></tr>")
         rapides = "".join(
             f"<form method='post' action='{base}/ajouter'><input type='hidden' name='zone' value='{z}'>"
             f"<input type='hidden' name='vlan' value='{vlan}'><button class='secondaire petit'>+ {z} (VLAN {vlan})</button></form>"
             for z, (vlan, _) in assistant.ZONES.items() if z not in zones)
         return (
-            f"<p class='discret'>{e(AIDE['zone'])} Le pare-feu <b>FW-01</b> (OPNsense) a une carte par zone, plus une "
-            "carte WAN vers Internet ; il est la passerelle (.254) de chaque zone. Politique : "
-            f"{e(assistant.POLITIQUES['base'])}.</p>"
+            "<p class='note'>Pas sûr ? Gardez la proposition et cliquez sur Continuer : quand vous ajouterez une machine "
+            "qui a besoin d'une autre zone (un poste client, un reverse proxy en DMZ), elle sera créée toute seule.</p>"
+            f"<p class='discret'>{e(AIDE['zone'])} Le pare-feu <b>FW-01</b> (OPNsense) est ajouté d'office : il relie les "
+            "zones entre elles et à Internet, et sert de passerelle (.254) à chacune.</p>"
+            f"<h3>Organisations toutes prêtes</h3><div class='grille petites'>{presets}</div>"
+            "<h3 class='espace'>Zones de cette infrastructure</h3>"
             "<table><tr><th>Zone</th><th>VLAN</th><th>Réseau</th><th>Passerelle</th><th>DHCP " + aide("dhcp") + "</th><th></th></tr>"
-            f"{lignes}</table><h3 class='espace'>Ajouter une zone</h3><div class='ligne'>{rapides}</div>"
+            f"{lignes}</table>"
+            f"<details class='espace'><summary>Ajouter une zone à la main</summary><div class='ligne espace'>{rapides}</div>"
             f"<form method='post' action='{base}/ajouter' class='ligne espace'><label>Nom<input type='text' name='zone' "
             "required pattern='[a-z][a-z0-9-]{0,19}' placeholder='ex. compta'></label><label>VLAN<input type='number' "
-            "name='vlan' min='1' max='254' required placeholder='ex. 60'></label><button class='secondaire'>Ajouter</button></form>"
+            "name='vlan' min='1' max='254' required placeholder='ex. 60'></label><button class='secondaire'>Ajouter</button></form></details>"
             + self._suite(nom, "machines"))
 
     def _etape_machines(self, nom, donnees, texte, profil, machine, deploye) -> str:
@@ -391,6 +399,9 @@ class Vues:
         zones = donnees.get("zones", {})
         if profil or machine:
             return self._formulaire_machine(nom, donnees, profil, machine)
+        erreurs = [x for x in assistant.bilan(self.params, nom).erreurs if not x.startswith("aucune machine")]
+        alerte = (f"<div class='alerte'><b>À corriger :</b><ul>{''.join(f'<li>{e(x)}</li>' for x in erreurs)}</ul></div>"
+                  if erreurs and machines else "")
         cartes = ""
         for m in machines:
             services = [s if isinstance(s, str) else next(iter(s)) for s in m.get("services", [])]
@@ -406,7 +417,9 @@ class Vues:
         profils = "".join(
             f"<a class='carte profil' href='/infra/{e(q(nom))}?etape=machines&profil={p.cle}#machines'><h3>+ {e(p.titre)}</h3>"
             f"<p>{e(p.description)}</p></a>" for p in assistant.PROFILS)
-        return ((f"<div class='grille'>{cartes}</div>" if cartes else "<p class='discret'>Aucune machine pour l'instant.</p>")
+        return (alerte + (f"<div class='grille'>{cartes}</div>" if cartes else
+                          "<p class='note'>Choisissez ci-dessous le type de machine à ajouter : le formulaire s'ouvre "
+                          "pré-rempli (nom, zone, adresse, services), vous n'avez qu'à valider.</p>")
                 + f"<h3 class='espace'>Ajouter une machine</h3><div class='grille petites'>{profils}</div>"
                 + "<p class='espace'>" + self._suite(nom, "recapitulatif", "Voir le récapitulatif") + "</p>")
 
@@ -425,8 +438,11 @@ class Vues:
         modeles = "".join(f"<option value='{k}'{' selected' if k == m['modele'] else ''}>{e(k)} - {e(v.description)}</option>"
                           for k, v in CATALOGUE.items() if k != "opnsense")
         modeles += f"<option value='libre'{' selected' if m['modele'] == 'libre' else ''}>libre - système de votre choix (ISO)</option>"
+        zones_infra = donnees.get("zones", {})
         zones = "".join(f"<option value='{z}'{' selected' if z == m.get('zone') else ''}>{e(z)} (VLAN {v.get('vlan')})</option>"
-                        for z, v in donnees.get("zones", {}).items())
+                        for z, v in zones_infra.items())
+        zones += "".join(f"<option value='{z}'{' selected' if z == m.get('zone') else ''}>{e(z)} (VLAN {vlan}, sera créée)</option>"
+                         for z, (vlan, _) in assistant.ZONES.items() if z not in zones_infra)
         dhcp = m.get("ip") == "dhcp"
         from forgewright.plan import RESSOURCES
         defaut = RESSOURCES.get(donnees.get("profil", "16go"), {}).get(m["modele"], (2048, 2))
@@ -451,9 +467,22 @@ class Vues:
                       f"<label>Disque (Go)<input type='number' name='disque' min='8' max='2048' value='{e(m.get('disque', 40))}'></label>"
                       "<p class='discret'>ForgeWright crée la machine dans sa zone, avec l'ISO monté, et règle le pare-feu ; "
                       "l'installation du système se fait à la main dans la fenêtre de la VM.</p>")
-        joint = "" if systeme in ("libre", "") else (
-            f"<label class='case'><input type='checkbox' name='domaine' value='1'{' checked' if m.get('domaine') else ''}>"
-            "Joindre la machine au domaine</label>")
+        dc = assistant.controleur(donnees)
+        est_dc = "ad-foret" in m.get("roles", [])
+        if systeme in ("libre", "") or est_dc:
+            joint = ""
+        elif dc:
+            joint = (f"<label class='case'><input type='checkbox' name='domaine' value='1'{' checked' if m.get('domaine') else ''}>"
+                     f"Joindre la machine au domaine {e(donnees.get('site', {}).get('domaine', ''))} (contrôleur {e(dc['nom'])})</label>")
+        else:
+            joint = ("<p class='discret'>Jonction au domaine : ajoutez d'abord un contrôleur de domaine à l'infrastructure "
+                     "(type « Contrôleur de domaine »), puis revenez cocher cette option.</p>")
+        if est_dc or (profil == "dc" and not ancien):
+            site = donnees.get("site", {})
+            cases = (f"<div class='grille petites'><label>Domaine Active Directory à créer {aide('domaine')}<input type='text' "
+                     f"name='domaine_ad' required value='{e(site.get('domaine', ''))}'></label>"
+                     f"<label>Nom NetBIOS {aide('netbios')}<input type='text' name='netbios' maxlength='15' "
+                     f"value='{e(site.get('netbios', ''))}'></label></div>") + cases
         titre = f"Modifier {ancien}" if ancien else f"Nouvelle machine : {assistant.PAR_CLE[profil].titre}"
         return (
             f"<form method='post' action='/infra/{e(q(nom))}/machine/enregistrer' class='formulaire'><h3>{e(titre)}</h3>"
@@ -463,7 +492,8 @@ class Vues:
             f"<label>Modèle<select name='modele'>{modeles}</select></label>"
             f"<label>Zone<select name='zone'>{zones}</select></label>"
             f"<label>Adressage<select name='adressage'><option value='fixe'{'' if dhcp else ' selected'}>adresse fixe</option>"
-            f"<option value='dhcp'{' selected' if dhcp else ''}>DHCP (postes)</option></select></label>"
+            + (f"<option value='dhcp'{' selected' if dhcp else ''}>DHCP (postes)</option>" if assistant.controleur(donnees) else "")
+            + "</select></label>"
             f"<label>Hôte (dernier nombre de l'IP)<input type='number' name='ip' min='1' max='253' value='{'' if dhcp else e(m.get('ip', 10))}'></label>"
             f"<label>Mémoire (Mo)<input type='number' name='memoire' min='512' max='65536' step='256' value='{e(m.get('memoire', ''))}' placeholder='{defaut[0]} (profil)'></label>"
             f"<label>Processeurs<input type='number' name='processeurs' min='1' max='16' value='{e(m.get('processeurs', ''))}' placeholder='{defaut[1]} (profil)'></label>"
@@ -473,33 +503,51 @@ class Vues:
 
     def _etape_recapitulatif(self, nom, donnees, texte, profil, machine, deploye) -> str:
         verdict = assistant.bilan(self.params, nom)
-        erreurs = "".join(f"<li>{e(x)}</li>" for x in verdict.erreurs)
-        alertes = "".join(f"<p class='note'>{e(x)}</p>" for x in verdict.alertes)
+        hyperviseur = donnees.get("hyperviseur") or "vmware"
+        options = (f"<details class='espace'><summary>Options : description, numéro de site, profil de mémoire, mode"
+                   f"</summary>{self._options(nom, donnees, texte, deploye)}</details>")
         if verdict.erreurs or verdict.topo is None:
-            return f"<div class='alerte'><b>À corriger avant de déployer :</b><ul>{erreurs}</ul></div>{alertes}"
+            erreurs = "".join(f"<li>{e(x)}</li>" for x in verdict.erreurs)
+            return (f"<div class='alerte'><b>Il reste à corriger avant de déployer :</b><ul>{erreurs}</ul>"
+                    f"{self._suite(nom, 'machines', 'Retour aux machines')}</div>{options}")
         topo, plan = verdict.topo, verdict.plan
-        action = ""
+        pc = ressources(self.params.racine)
+        prets = catalogue.modeles_prets(self.params, hyperviseur) if hyperviseur in catalogue.LOCAUX else set()
+        manquants = sorted({vm.modele for vm in plan.vms if vm.modele in CATALOGUE and vm.modele not in prets})
+        controles = [
+            (True, f"Infrastructure valide : {len(plan.vms)} machine(s), pare-feu compris, {len(topo.zones)} zone(s)"),
+            (not manquants, "Modèles de VM prêts" if not manquants else
+             f"Modèle(s) à construire d'abord : {', '.join(manquants)} (page Modèles de VM)"),
+            (plan.memoire_totale * 1024**2 <= pc["memoire_dispo"],
+             f"Mémoire : {plan.memoire_totale / 1024:.1f} Go pour les VM, {go(pc['memoire_dispo'])} disponibles sur le PC"),
+        ]
+        liste = "".join(f"<li class='{'fait' if ok else 'attention'}'><span class='puce'>{'✓' if ok else '!'}</span>"
+                        f"<div><p>{e(texte_c)}</p></div></li>" for ok, texte_c in controles)
         if deploye:
-            changements = self._changements(deploye, plan)
-            action = (f"<div class='panneau formulaire'><h3>Appliquer les modifications</h3>{changements}"
+            action = (f"<div class='panneau formulaire'><h3>Appliquer les modifications</h3>{self._changements(deploye, plan)}"
+                      "<ol class='consigne'><li>Tapez le mot de passe maître du coffre (celui choisi à la création du coffre).</li>"
+                      "<li>Cliquez sur Appliquer : un instantané est pris avant, et si un contrôle échoue, le lab revient tout seul "
+                      "à son état d'avant.</li></ol>"
                       f"<form method='post' action='/infra/{e(q(nom))}/appliquer' class='ligne'>{champ_maitre()}"
-                      "<button>Appliquer</button></form><p class='discret'>Un instantané est pris avant ; si un contrôle "
-                      "échoue, le lab revient automatiquement à son état d'avant.</p></div>")
+                      "<button>Appliquer</button></form></div>")
         else:
-            hyperviseur = donnees.get("hyperviseur") or "vmware"
-            commande = ("lab deployer" if hyperviseur == "vmware" else "virtualbox deployer")
+            commande = "lab deployer" if hyperviseur == "vmware" else "virtualbox deployer"
             action = (f"<div class='panneau formulaire'><h3>Déployer sur {e(LIBELLES.get(hyperviseur, hyperviseur))}</h3>"
+                      "<ol class='consigne'><li>Tapez le mot de passe maître du coffre (celui choisi à la création du coffre).</li>"
+                      "<li>Cliquez sur « Déployer l'infrastructure ».</li>"
+                      "<li>Suivez l'avancement dans le panneau Activité, en haut : les machines apparaissent dans "
+                      f"{e(LIBELLES.get(hyperviseur, hyperviseur))}, dans le dossier ForgeWright-{e(nom)}. Comptez quelques minutes "
+                      "pour des serveurs Debian, 15 à 20 min avec Active Directory.</li>"
+                      "<li>À la fin, la page « Mes infras » permet d'allumer, d'éteindre, d'ouvrir l'écran ou de vérifier chaque machine.</li></ol>"
                       f"<form method='post' action='/infra/{e(q(nom))}/deployer' class='ligne'>{champ_maitre()}"
                       "<button class='grand'>Déployer l'infrastructure</button></form>"
-                      "<p class='discret'>Durée : quelques minutes pour des serveurs Debian, 15 à 20 min avec Active "
-                      "Directory. L'avancement s'affiche dans le panneau d'activité ; les machines apparaissent dans "
-                      f"l'hyperviseur, rangées dans le dossier ForgeWright-{e(nom)}.</p>"
-                      f"<p class='discret'>Commande équivalente :</p><pre class='commande'>forgewright {commande} "
-                      f"{e(assistant.chemin(self.params, nom))}</pre>"
-                      f"<details class='espace'><summary>Supprimer ce brouillon</summary><form method='post' "
+                      f"<details class='espace'><summary>Commande équivalente</summary><pre class='commande'>forgewright {commande} "
+                      f"{e(assistant.chemin(self.params, nom))}</pre></details>"
+                      f"<details><summary>Supprimer ce brouillon</summary><form method='post' "
                       f"action='/infra/{e(q(nom))}/supprimer' class='ligne'><input type='text' name='confirmer' required "
                       f"placeholder='{e(nom)}'><button class='danger petit'>Supprimer</button></form></details></div>")
-        return (f"{alertes}{self._chiffres(topo, plan)}{action}<h3 class='espace'>Plan réseau</h3>{self._zones(topo, plan)}"
+        return (f"<h3>Vérifications avant déploiement</h3><ol class='parcours'>{liste}</ol>{action}{options}"
+                f"<h3 class='espace'>Plan réseau</h3>{self._zones(topo, plan)}"
                 f"<h3 class='espace'>Fiche de chaque machine</h3>{self._fiches(plan)}")
 
     def _changements(self, deploye: dict, plan) -> str:

@@ -22,9 +22,15 @@ from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE
 from forgewright.topologie import NOM_LAB, charger, noms_services
 
-ETAPES = ("hyperviseur", "ressources", "identite", "zones", "machines", "recapitulatif")
-TITRES = {"hyperviseur": "Hyperviseur", "ressources": "Ressources du PC", "identite": "Nom, domaine et adressage",
-          "zones": "Pare-feu et zones réseau", "machines": "Machines", "recapitulatif": "Récapitulatif et déploiement"}
+ETAPES = ("hyperviseur", "ressources", "zones", "machines", "recapitulatif")
+TITRES = {"hyperviseur": "Hyperviseur", "ressources": "Ressources du PC", "zones": "Réseau : pare-feu et zones",
+          "machines": "Machines", "recapitulatif": "Récapitulatif et déploiement"}
+# Organisations de zones proposées (les zones manquantes sont aussi créées à l'ajout d'une machine qui en a besoin).
+PRESETS = {
+    "minimale": ("Minimale", "serveurs et administration : pour quelques serveurs", ("serveurs", "admin")),
+    "classique": ("Petite entreprise", "serveurs, postes clients, DMZ et administration : le cas de l'épreuve E6",
+                  ("serveurs", "clients", "dmz", "admin")),
+}
 
 # Zones courantes : VLAN conventionnel et rôle, proposés dans l'étape des zones.
 ZONES = {
@@ -162,9 +168,39 @@ def depuis_exemple(params: Parametres, exemple: str, nom: str, hyperviseur: str)
 # Valeurs proposées ----------------------------------------------------------------------------------
 
 def profil_conseille() -> str:
+    """32go seulement si le PC a vraiment de la mémoire libre (pas seulement installée) : 24 Go disponibles."""
     from forgewright.ressources_pc import memoire
-    totale, _ = memoire()
-    return "32go" if totale >= 30 * 1024**3 else "16go"
+    totale, disponible = memoire()
+    return "32go" if totale >= 30 * 1024**3 and disponible >= 24 * 1024**3 else "16go"
+
+
+def appliquer_preset(donnees: dict, preset: str) -> None:
+    zones = donnees.setdefault("zones", {})
+    for nom in PRESETS[preset][2]:
+        if nom not in zones:
+            zones[nom] = {"vlan": ZONES[nom][0]}
+    completer_dhcp(donnees)
+
+
+def assurer_zone(donnees: dict, zone: str) -> None:
+    """Zone courante (clients, DMZ...) créée avec son VLAN conventionnel si une machine y est placée."""
+    zones = donnees.setdefault("zones", {})
+    if zone not in zones and zone in ZONES:
+        zones[zone] = {"vlan": ZONES[zone][0]}
+
+
+def controleur(donnees: dict) -> dict | None:
+    return next((m for m in donnees.get("machines", []) if "ad-foret" in m.get("roles", [])), None)
+
+
+def completer_dhcp(donnees: dict) -> None:
+    """DHCP des zones qui ont des postes en DHCP, assuré par le contrôleur de domaine (rôle dhcp) s'il existe."""
+    dc = controleur(donnees)
+    if not dc or "dhcp" not in dc.get("roles", []):
+        return
+    for nom, zone in donnees.get("zones", {}).items():
+        if not zone.get("dhcp") and any(m.get("zone") == nom and m.get("ip") == "dhcp" for m in donnees["machines"]):
+            zone["dhcp"] = {"plage": [100, 200], "serveur": dc["nom"]}
 
 
 def domaine_conseille(nom: str) -> str:
@@ -202,20 +238,22 @@ def hote_libre(donnees: dict, zone: str, depart: int = 10) -> int:
 
 
 def machine_proposee(donnees: dict, cle: str) -> dict:
-    """Machine pré-remplie pour un profil : nom, zone existante, adresse libre, rôles et services."""
+    """Machine pré-remplie pour un profil : nom, zone (créée à l'enregistrement si besoin), adresse libre, rôles."""
     profil = PAR_CLE[cle]
     zones = donnees.get("zones", {})
-    zone = profil.zone if profil.zone in zones else ("serveurs" if "serveurs" in zones else next(iter(zones), ""))
+    zone = profil.zone if (profil.zone in zones or profil.zone in ZONES) else next(iter(zones), "serveurs")
     machine = {"nom": nom_machine(donnees, profil.prefixe, profil.numerote), "modele": profil.modele, "zone": zone}
-    if profil.dhcp and (zones.get(zone) or {}).get("dhcp"):
-        machine["ip"] = "dhcp"
+    dc = controleur(donnees)
+    if profil.dhcp and dc:
+        machine["ip"] = "dhcp"   # le DHCP de la zone sera assuré par le contrôleur de domaine
     else:
-        machine["ip"] = hote_libre(donnees, zone, profil.premier_hote) if zone else 10
+        essai = dict(donnees, zones={**zones, zone: zones.get(zone, {"vlan": ZONES.get(zone, (1, ""))[0]})})
+        machine["ip"] = hote_libre(essai, zone, profil.premier_hote)
     if profil.roles:
         machine["roles"] = list(profil.roles)
     if profil.services:
         machine["services"] = list(profil.services)
-    if profil.domaine and any("ad-foret" in m.get("roles", []) for m in donnees.get("machines", [])) and zone != "dmz":
+    if profil.domaine and dc and zone != "dmz":
         machine["domaine"] = True
     if profil.cle == "libre":
         machine["disque"] = 40
@@ -284,6 +322,8 @@ def enregistrer_machine(donnees: dict, machine: dict, ancien_nom: str | None = N
         if any(m["nom"].upper() == machine["nom"].upper() for m in machines):
             raise ValueError(f"le nom {machine['nom']} est déjà pris")
         machines.append(machine)
+    assurer_zone(donnees, machine["zone"])
+    completer_dhcp(donnees)
 
 
 def retirer_machine(donnees: dict, nom: str) -> None:

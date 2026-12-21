@@ -12,8 +12,8 @@ puis on la gère, sans ligne de commande.
   s'ouvre dans sa propre fenêtre (mode application d'Edge ou de Chrome), une seule à la fois, et s'arrête seule
   5 minutes après sa fermeture si rien ne tourne. Fond « Braise » de la maquette (lueurs, grain, braises).
 - **Assistant en cascade** : hyperviseur (détecté ou non), ressources du PC (mémoire, disque, processeurs, images
-  et modèles prêts, besoin de l'infra), nom, domaine Active Directory, NetBIOS et plan d'adressage, pare-feu
-  OPNsense et zones (VLAN, DHCP par le contrôleur de domaine), machines pré-remplies selon leur rôle (contrôleur de
+  et modèles prêts, besoin de l'infra), réseau (organisation toute prête ou zones à la main, zones manquantes
+  créées à l'ajout d'une machine, DHCP réglé seul), domaine demandé seulement sur le contrôleur de domaine, machines pré-remplies selon leur rôle (contrôleur de
   domaine, serveur Windows, GLPI, Nextcloud, MariaDB, reverse proxy, Debian, poste Windows 11, machine libre),
   récapitulatif avec plan, flux et fiche de chaque machine, puis déploiement. L'assistant écrit le fichier de
   topologie dans `infras\` : l'infrastructure reste décrite comme du code. Départ possible d'un exemple.

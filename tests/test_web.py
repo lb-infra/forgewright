@@ -128,17 +128,18 @@ def test_assistant_de_bout_en_bout(interface):
     for etape in assistant.ETAPES:
         statut, _, page = requete(interface, f"/infra/tp-durand?etape={etape}", cookie=interface.session)
         assert statut == 200, etape
-    assert envoyer("/infra/tp-durand/identite",
-                   "description=TP&domaine=durand.internal&netbios=&site=12&profil=16go&mode=examen")[0] == 303
+    statut, entetes, _ = envoyer("/infra/tp-durand/identite",
+                                 "description=TP&domaine=tp-durand.internal&netbios=&site=12&profil=16go&mode=examen")
+    assert statut == 303 and entetes["Location"].endswith("etape=recapitulatif")
     assert envoyer("/infra/tp-durand/zone/ajouter", "zone=clients&vlan=20")[0] == 303
     assert envoyer("/infra/tp-durand/zone/ajouter", "zone=autre&vlan=20")[0] == 400       # VLAN déjà pris
     statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=dc", cookie=interface.session)
-    assert statut == 200 and "SRV-DC01" in page and "Active Directory" in page
-    corps = "ancien=&nom=SRV-DC01&modele=winserver2025-core&zone=serveurs&adressage=fixe&ip=1&roles=ad-foret&roles=dhcp&memoire=&processeurs="
+    assert statut == 200 and "SRV-DC01" in page and "Active Directory" in page and "Domaine Active Directory à créer" in page
+    corps = ("ancien=&nom=SRV-DC01&modele=winserver2025-core&zone=serveurs&adressage=fixe&ip=1&roles=ad-foret&roles=dhcp"
+             "&memoire=&processeurs=&domaine_ad=durand.internal&netbios=")
     assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
-    assert envoyer("/infra/tp-durand/zone/clients/dhcp", "actif=1")[0] == 303
     statut, _, page = requete(interface, "/infra/tp-durand?etape=machines&profil=poste", cookie=interface.session)
-    assert "CLI-W11-01" in page
+    assert "CLI-W11-01" in page and "Joindre la machine au domaine durand.internal" in page
     corps = "ancien=&nom=CLI-W11-01&modele=win11&zone=clients&adressage=dhcp&ip=&domaine=1&memoire=4096&processeurs="
     assert envoyer("/infra/tp-durand/machine/enregistrer", corps)[0] == 303
     donnees = yaml.safe_load(assistant.chemin(interface.params, "tp-durand").read_text(encoding="utf-8"))
@@ -236,3 +237,22 @@ def test_mots_de_passe_du_lab_a_la_demande(interface, tmp_path):
     statut, entetes, page = requete(interface, "/lab/virtualbox/essai-glpi/secrets", "POST", interface.session,
                                     corps="maitre=motdepasse-essai", origine=origine)
     assert statut == 200 and "Secret-Du-Lab-42" in page and entetes["Cache-Control"] == "no-store"
+
+
+def test_assistant_sans_controleur_et_organisation_toute_prete(interface):
+    """Un débutant : GLPI seul, sans domaine demandé ; zones créées par l'organisation « petite entreprise »."""
+    import yaml
+    from forgewright import assistant
+
+    origine = f"http://127.0.0.1:{interface.port}"
+    envoyer = lambda chemin, corps: requete(interface, chemin, "POST", interface.session, corps=corps, origine=origine)  # noqa: E731
+    envoyer("/creer", "nom=test-assistant&hyperviseur=virtualbox&exemple=")
+    statut, _, page = requete(interface, "/infra/test-assistant?etape=machines&profil=glpi", cookie=interface.session)
+    assert "ajoutez d'abord un contrôleur de domaine" in page and "name='domaine'" not in page and "DHCP (postes)" not in page
+    corps = "ancien=&nom=SRV-GLPI&modele=debian13&zone=serveurs&adressage=fixe&ip=10&services=glpi&memoire=&processeurs="
+    assert envoyer("/infra/test-assistant/machine/enregistrer", corps)[0] == 303
+    statut, _, page = requete(interface, "/infra/test-assistant?etape=recapitulatif", cookie=interface.session)
+    assert "Vérifications avant déploiement" in page and "Tapez le mot de passe maître" in page
+    assert envoyer("/infra/test-assistant/zones/classique", "")[0] == 303
+    zones = yaml.safe_load(assistant.chemin(interface.params, "test-assistant").read_text(encoding="utf-8"))["zones"]
+    assert set(zones) == {"serveurs", "clients", "dmz", "admin"} and zones["dmz"] == {"vlan": 30}

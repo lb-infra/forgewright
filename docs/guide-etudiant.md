@@ -248,8 +248,8 @@ téléchargements, constructions et déploiements.
 | Page | Contenu |
 |---|---|
 | Accueil | premiers pas (hyperviseur, coffre, modèles, première infra), ressources du PC, réglage des fenêtres des VM |
-| Créer une infra | nom, hyperviseur, point de départ (vide ou exemple), puis l'assistant en six étapes |
-| Assistant | 1 hyperviseur ; 2 ressources du PC ; 3 domaine AD, NetBIOS, numéro de site, mode ; 4 pare-feu et zones (VLAN, DHCP) ; 5 machines pré-remplies selon leur rôle ; 6 récapitulatif, plan, fiches, déploiement ou modifications |
+| Créer une infra | nom, hyperviseur, point de départ (vide ou exemple), puis l'assistant en cinq étapes |
+| Assistant | 1 hyperviseur ; 2 ressources du PC ; 3 réseau (organisation toute prête ou zones à la main) ; 4 machines pré-remplies selon leur rôle (le domaine AD se choisit sur le contrôleur de domaine) ; 5 récapitulatif : vérifications, déploiement ou modifications, options |
 | Mes infras | chaque lab : état des VM, démarrer, arrêter, écran, vérifier, modifier, documentation, détruire |
 | Modèles de VM | modèles VMware et VirtualBox, construction, enregistrement d'un ISO Windows |
 
