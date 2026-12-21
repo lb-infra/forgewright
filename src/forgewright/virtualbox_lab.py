@@ -111,7 +111,9 @@ def options_publication(ports: dict[str, int]) -> list[str]:
 
 def options_vm(vm: VMPlanifiee, lab: str) -> list[str]:
     """Mémoire, processeurs et une carte par réseau du plan (réseau interne de la zone ou NAT)."""
-    options = ["--memory", str(vm.memoire), "--cpus", str(vm.processeurs), "--groups", f"/ForgeWright/{lab}"]
+    # Pas de --groups : VirtualBox déplacerait le dossier de la VM dans un sous-dossier par groupe
+    # (labs/<lab>/ForgeWright/<lab>/...). Les VM restent rangées dans labs/<lab>/<lab>-<machine>.
+    options = ["--memory", str(vm.memoire), "--cpus", str(vm.processeurs)]
     for numero, carte in enumerate(vm.cartes, start=1):
         options += [f"--nic-type{numero}", CARTE_RESEAU[systeme(vm.modele)],
                     f"--macaddress{numero}", mac_virtualbox(lab, vm.nom, numero - 1)]
