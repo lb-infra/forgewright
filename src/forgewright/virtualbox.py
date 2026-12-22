@@ -23,6 +23,7 @@ from forgewright.processus import SANS_FENETRE
 from forgewright import horloge
 
 INSTANTANE_BASE = "forgewright-base"
+VERROUILLEE = "tried to lock the machine"
 PAS_PRET = "guest execution service is not ready"
 DELAI_SERVICE = 120
 PREFIXE_PROPRIETES = "/ForgeWright/"
@@ -105,7 +106,7 @@ class VirtualBox:
     def vbox(self, *arguments: str, delai: int = 120, accepter_echec: bool = False) -> str:
         code, sortie = self._executer([self.vboxmanage, "-q", *arguments], delai)
         if code != 0 and not accepter_echec:
-            raise ErreurVirtualBox(f"VBoxManage {arguments[0]} : {sortie[-400:] or 'échec'}")
+            raise ErreurVirtualBox(f"VBoxManage {arguments[0]} : {sortie[-600:] or 'échec'}")
         return sortie
 
     # --- Informations ----------------------------------------------------------------------------------
@@ -134,7 +135,13 @@ class VirtualBox:
         return [l.split('"')[1] for l in self.vbox("list", "runningvms").splitlines() if l.startswith('"')]
 
     def machine(self, nom: str) -> dict[str, str]:
-        return lire_machine(self.vbox("showvminfo", nom, "--machinereadable"))
+        for essai in range(10):
+            try:
+                return lire_machine(self.vbox("showvminfo", nom, "--machinereadable"))
+            except ErreurVirtualBox as exc:   # VM en train de s'ouvrir : VirtualBox la réserve quelques secondes
+                if VERROUILLEE not in str(exc) or essai == 9:
+                    raise
+                time.sleep(2)
 
     def etat(self, nom: str) -> str:
         """running, poweroff, saved, paused, aborted..."""
@@ -261,8 +268,11 @@ class VirtualBox:
 
     def systeme_demarre(self, nom: str) -> bool:
         """Le système de la VM a chargé ses Guest Additions : une VM figée au démarrage n'arrive jamais jusque-là."""
-        if self.machine(nom).get("GuestAdditionsRunLevel", "0") != "0":
-            return True
+        try:
+            if self.machine(nom).get("GuestAdditionsRunLevel", "0") != "0":
+                return True
+        except ErreurVirtualBox:
+            return False   # simple surveillance : une lecture refusée ne doit jamais faire échouer l'action en cours
         return self.vbox("guestproperty", "get", nom, "/VirtualBox/GuestInfo/OS/Product", accepter_echec=True).startswith("Value:")
 
     def arreter(self, nom: str, force: bool = False, afficher=None) -> None:

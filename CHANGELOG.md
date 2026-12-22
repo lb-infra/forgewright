@@ -3,7 +3,12 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.4 - 22/12/2026
+## 2.6.5 - 22/12/2026
+
+- **Point de départ** : il n'était plus pris à la fin d'une création (régression de la 2.6.4). VirtualBox refuse de répondre
+  pendant les premières secondes du démarrage d'une VM : ForgeWright redemande au lieu d'abandonner.
+
+## 2.6.4 - 22/12/2026 (non publiée)
 
 - **VM Linux figée au démarrage** : sans signe de vie au bout de 3 minutes, elle est éteinte puis rallumée automatiquement (deux
   fois au plus), au lieu d'une attente de 30 minutes. Vaut aussi pour les redémarrages après un instantané.

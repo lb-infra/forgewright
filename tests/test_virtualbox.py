@@ -228,3 +228,21 @@ def test_signe_de_vie_du_systeme():
     assert not vbox({"showvminfo": (0, "GuestAdditionsRunLevel=0")})[0].systeme_demarre("srv")
     assert vbox({"showvminfo": (0, "GuestAdditionsRunLevel=1")})[0].systeme_demarre("srv")
     assert vbox({"guestproperty get srv /VirtualBox/GuestInfo/OS/Product": (0, "Value: Linux")})[0].systeme_demarre("srv")
+
+
+def test_vm_reservee_pendant_son_ouverture():
+    """Juste après startvm, showvminfo est refusé quelques secondes : redemandé, et sans effet sur la surveillance."""
+    refus = [3]
+    message = "error: process (PID=0x00002750) has tried to lock the machine 'srv', while only the process started by LaunchVMProcess " + "x" * 300
+
+    def executer(commande, delai):
+        if refus[0] and commande[2] == "showvminfo":
+            refus[0] -= 1
+            return 1, message
+        return 0, 'VMState="running"\nGuestAdditionsRunLevel=1'
+    v = VirtualBox(Path("VBoxManage.exe"), executer=executer)
+    assert v.etat("srv") == "running"
+    refus[0] = 99
+    assert v.systeme_demarre("srv") is False   # pas d'exception
+    with pytest.raises(ErreurVirtualBox):
+        v.etat("srv")
