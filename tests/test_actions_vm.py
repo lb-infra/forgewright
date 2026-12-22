@@ -123,3 +123,21 @@ def test_adoption_vmware_par_dossier(tmp_path, monkeypatch):
     monkeypatch.setattr(vmware, "VMware", FauxVMware)
     assert {(v["nom"], v["groupe"], v["allumee"]) for v in adoption.autres(params, "vmware")} == {
         ("R1", "TP Routage", True), ("Seule", "", False)}
+
+
+@pytest.mark.parametrize("fin, etat, attendu", [("OnlineSnapshotting", "onlinesnapshotting", True), ("OnlineSnapshotting", "aborted", False),
+                                               ("PoweredOff", None, False)])
+def test_vm_occupee_par_un_instantane_pas_annoncee_eteinte(lab_vbox, fin, etat, attendu):
+    """Pendant un instantané, « list runningvms » ne montre plus la VM. État demandé seulement si le journal laisse un doute."""
+    dossier = vl.dossier_lab(lab_vbox, "tp") / "tp-SRV-GLPI"
+    (dossier / "Logs").mkdir(parents=True)
+    (dossier / "tp-SRV-GLPI.vbox").write_text("")
+    (dossier / "Logs" / "VBox.log").write_text(f"00:01 Console: Machine state changed to 'Running'\n00:02 Console: Machine state changed to '{fin}'\n")
+    vbox = FauxVBox()
+    vbox.vms = lambda: list(FauxVBox.parc)
+    FauxVBox.parc["tp-SRV-GLPI"]["allumee"] = False
+    demandes = []
+    vbox.etat = lambda nom: demandes.append(nom) or etat
+    ligne = next(l for l in vl.etat_lab(lab_vbox, "tp", vbox) if l["nom"] == "SRV-GLPI")
+    assert (ligne["occupee"], ligne["allumee"]) == (attendu, attendu)
+    assert demandes == ([] if etat is None else ["tp-SRV-GLPI"])

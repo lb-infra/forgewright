@@ -27,6 +27,8 @@ import shutil
 import subprocess
 from pathlib import Path, PureWindowsPath
 
+from forgewright.processus import SANS_FENETRE
+
 DOSSIER_RACINE = "ForgeWright"
 DOSSIER_HISTORIQUE = "VForge"  # nom du dossier avant la version 2.0.0, renommé au premier passage
 LIGNE = re.compile(r'^\s*([^=]+?)\s*=\s*"(.*)"\s*$')
@@ -44,9 +46,9 @@ def workstation_ouvert() -> bool:
     try:
         if os.name == "nt":
             sortie = subprocess.run(["tasklist", "/FI", "IMAGENAME eq vmware.exe", "/NH"], capture_output=True,
-                                    text=True, timeout=30).stdout
+                                    text=True, timeout=30, **SANS_FENETRE).stdout
             return "vmware.exe" in sortie.lower()
-        return subprocess.run(["pgrep", "-x", "vmware"], capture_output=True, timeout=30).returncode == 0
+        return subprocess.run(["pgrep", "-x", "vmware"], capture_output=True, timeout=30, **SANS_FENETRE).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return True  # dans le doute, on ne touche pas au fichier
 

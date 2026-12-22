@@ -16,6 +16,8 @@ from __future__ import annotations
 from forgewright.reglages import vm_visibles
 
 import json
+import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -28,7 +30,7 @@ from forgewright.constructeur_virtualbox import (MODELES_PRIS_EN_CHARGE, dossier
                                                  verifier_vmware_arrete)
 from forgewright.lab import DELAI_PRET, ErreurLab, adresse_mac, guestinfo_vm, mot_de_passe_lab
 from forgewright.plan import Plan, VMPlanifiee
-from forgewright.virtualbox import ErreurVirtualBox, VirtualBox
+from forgewright.virtualbox import ErreurVirtualBox, VirtualBox, occupee
 
 CARTE_RESEAU = {"windows": "82540EM", "linux": "virtio", "opnsense": "virtio"}
 CIBLE_INTERNET = "1.1.1.1"
@@ -578,20 +580,42 @@ def verifier_services(params: Parametres, plan: Plan, etat: dict, mot_de_passe: 
     return resultats
 
 
+FIN_JOURNAL = re.compile(r"Console: Machine state changed to '(\w+)'")
+
+
+def _peut_etre_occupee(dossier: Path) -> bool:
+    """Le journal de la VM ne se termine pas par un arrêt. Lu sur le disque : pas un appel à VirtualBox par VM éteinte."""
+    try:
+        with open(dossier / "Logs" / "VBox.log", "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 400_000))
+            etats = FIN_JOURNAL.findall(f.read().decode("utf-8", errors="replace"))
+    except OSError:
+        return False
+    return bool(etats) and etats[-1] not in ("PoweredOff", "Saved", "Aborted", "AbortedSaved")
+
+
 def etat_lab(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> list[dict]:
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
     if not etat["machines"]:
         return []
     existantes, en_marche = set(vbox.vms()), set(vbox.en_marche())
+    dossiers = {f.stem: f.parent for f in dossier_lab(params, lab).rglob("*.vbox")}
     lignes = []
     for nom, m in etat["machines"].items():
-        allumee, vue = m["vm"] in en_marche, ""
+        allumee, vue, prise = m["vm"] in en_marche, "", False
+        if not allumee and m["vm"] in existantes and m["vm"] in dossiers and _peut_etre_occupee(dossiers[m["vm"]]):
+            # Pendant un instantané, VirtualBox retire la VM de « list runningvms » alors qu'elle n'est pas éteinte.
+            try:
+                prise = occupee(vbox.etat(m["vm"]))
+            except ErreurVirtualBox:
+                pass
         if allumee and m["adresse"] == "dhcp":   # adresse reçue, publiée par les Guest Additions
             sortie = vbox.vbox("guestproperty", "get", m["vm"], "/VirtualBox/GuestInfo/Net/0/V4/IP", accepter_echec=True)
             vue = sortie.split("Value:", 1)[1].strip() if sortie.startswith("Value:") else ""
         lignes.append({"nom": nom, "modele": m["modele"], "adresse": m["adresse"], "vue": vue,
-                       "existe": m["vm"] in existantes, "allumee": allumee, "pret": m.get("pret", False),
+                       "existe": m["vm"] in existantes, "allumee": allumee or prise, "occupee": prise, "pret": m.get("pret", False),
                        "port_web": m.get("port_web", 0)})
     return lignes
 

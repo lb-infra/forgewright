@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
+
 NOM = "ForgeWright"
 ICONES = Path(__file__).parent / "ressources" / "web"
 
@@ -33,7 +35,7 @@ def interpreteur_graphique() -> Path:
 def _powershell(script: str, variables: dict[str, str]) -> str:
     """Exécute un script PowerShell ; les chemins passent par l'environnement (aucun échappement à gérer)."""
     resultat = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, env=dict(os.environ, **variables), timeout=60)
+                              capture_output=True, text=True, env=dict(os.environ, **variables), timeout=60, **SANS_FENETRE)
     if resultat.returncode != 0:
         raise ErreurRaccourci(f"PowerShell : {resultat.stderr.strip() or resultat.stdout.strip()}")
     return resultat.stdout.strip()

@@ -3,7 +3,15 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.2 - 22/12/2026
+## 2.6.3 - 22/12/2026
+
+- **Fenêtres noires sous Windows** : ouverte par son raccourci, l'interface faisait apparaître une console à chaque question
+  posée à VirtualBox ou VMware. Toutes les commandes se lancent maintenant sans fenêtre.
+- **VM « introuvable »** : bouton « Réparer » pour une VM d'une infra VirtualBox dont les fichiers sont toujours là. Il retire de
+  la liste de VirtualBox un disque d'instantané disparu, ou réinscrit la VM ; aucun fichier n'est effacé.
+- Une VM occupée par un instantané s'affiche « occupée » au lieu de « éteinte ».
+
+## 2.6.2 - 22/12/2026 (non publiée)
 
 - **Quitter** : la dernière page garde son aspect, puis la fenêtre se ferme toute seule sous Windows.
 - **Fond** : plus de lignes de raccord ; le grain est dessiné d'un seul tenant à la taille de la fenêtre.

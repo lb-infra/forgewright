@@ -124,3 +124,78 @@ def test_arret_pendant_un_instantane(monkeypatch):
     assert sim.appels == [["controlvm", "SRV-GLPI", "acpipowerbutton"]]
     with pytest.raises(ErreurVirtualBox, match="même l'arrêt forcé"):   # toujours « running »
         v.attendre_arret("SRV-GLPI", 30, eteindre_ensuite=True)
+
+
+def test_toute_commande_se_lance_sans_fenetre():
+    """Sous Windows, chaque appel sans cette option ferait surgir une console quand l'interface vient du raccourci."""
+    import ast
+
+    import forgewright
+    racine, fautifs = Path(forgewright.__file__).parent, []
+    for fichier in racine.glob("*.py"):
+        for n in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
+                    and n.func.value.id == "subprocess" and n.func.attr in ("run", "Popen", "call", "check_output", "check_call")
+                    and not any(isinstance(k.value, ast.Name) and k.value.id in ("SANS_FENETRE", "options")
+                                for k in n.keywords if k.arg is None)):
+                fautifs.append(f"{fichier.name}:{n.lineno}")
+    assert fautifs == []
+
+
+class ParcCasse:
+    """VirtualBox dont une VM est bloquée par un disque d'instantané effacé, ou sortie de la liste."""
+
+    def __init__(self, dossier, inscrite=True, fantome=True):
+        self.dossier, self.inscrite, self.fantome, self.appels = dossier, inscrite, fantome, []
+        self.fichier = dossier / "tp-FW-01" / "tp-FW-01.vbox"
+        (dossier / "tp-FW-01" / "Snapshots").mkdir(parents=True)
+        self.fichier.write_text("<VirtualBox/>")
+        (dossier / "tp-FW-01" / "Snapshots" / "a.vdi").write_text("disque")
+
+    def __call__(self, commande, delai):
+        c = commande[2:]
+        self.appels.append(c)
+        if c[:2] == ["list", "vms"]:
+            nom = "<inaccessible>" if self.fantome else "tp-FW-01"
+            return 0, f'"modele" {{u0}}\n"{nom}" {{u1}}' if self.inscrite else '"modele" {u0}'
+        if c[:2] == ["list", "hdds"]:
+            s = self.dossier / "tp-FW-01" / "Snapshots"
+            blocs = ["UUID: d0\nParent UUID: base\nLocation: /ailleurs/disque-absent.vdi", f"UUID: d1\nParent UUID: d0\nLocation: {s / 'a.vdi'}"]
+            blocs += [f"UUID: d2\nParent UUID: d1\nState: inaccessible\nLocation: {s / 'b.vdi'}"] if self.fantome else []
+            return 0, "\n\n".join(blocs)
+        if c[0] == "showvminfo":
+            return 0, f"Name: <inaccessible!>\nConfig file:     {self.fichier}\nAccess error details:\nhas 1 differencing child"
+        if c[0] == "closemedium":
+            self.fantome = False
+        if c[0] == "registervm":
+            self.inscrite = True
+        return 0, ""
+
+
+@pytest.fixture(autouse=True)
+def sans_attente(monkeypatch):
+    monkeypatch.setattr("forgewright.virtualbox.time.sleep", lambda s: None)
+
+
+def test_reparer_retire_seulement_le_disque_fantome(tmp_path):
+    parc = ParcCasse(tmp_path)
+    VirtualBox(Path("VBoxManage.exe"), executer=parc).reparer("tp-FW-01", tmp_path, afficher=lambda t: None)
+    assert [a for a in parc.appels if a[0] in ("closemedium", "registervm")] == [["closemedium", "disk", "d2"]]   # ni --delete, ni d1
+    assert (tmp_path / "tp-FW-01" / "Snapshots" / "a.vdi").exists()
+
+
+def test_reparer_reinscrit_une_vm_sortie_de_la_liste(tmp_path):
+    parc = ParcCasse(tmp_path, inscrite=False, fantome=False)
+    VirtualBox(Path("VBoxManage.exe"), executer=parc).reparer("tp-FW-01", tmp_path, afficher=lambda t: None)
+    assert ["registervm", str(parc.fichier)] in parc.appels
+
+
+def test_reparer_explique_ce_qu_il_ne_sait_pas_faire(tmp_path):
+    parc = ParcCasse(tmp_path)
+    (tmp_path / "tp-FW-01" / "Snapshots" / "b.vdi").write_text("présent")   # pas un fantôme : on n'y touche pas
+    v = VirtualBox(Path("VBoxManage.exe"), executer=parc)
+    with pytest.raises(ErreurVirtualBox, match="differencing child"):
+        v.reparer("tp-FW-01", tmp_path, afficher=lambda t: None)
+    with pytest.raises(ErreurVirtualBox, match="n'existent plus"):
+        v.reparer("tp-SRV", tmp_path, afficher=lambda t: None)
+    assert not any(a[0] == "closemedium" for a in parc.appels)

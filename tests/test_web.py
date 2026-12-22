@@ -373,6 +373,21 @@ def test_action_sur_une_vm_sans_changer_de_page(interface, virtualbox, lancement
     assert lancements[-1] == (["virtualbox", "detruire", "test-assistant", "--oui"], True)
 
 
+def test_vm_introuvable_reparable_et_vm_occupee(interface, virtualbox, lancements, monkeypatch):
+    from forgewright import virtualbox_lab as vl
+    lab_glpi(interface)
+    vm = {"modele": "opnsense", "adresse": "dhcp", "vue": "", "pret": True}
+    monkeypatch.setattr(vl, "etat_lab", lambda params, nom: [
+        {**vm, "nom": "FW-01", "existe": False, "allumee": False, "occupee": False},
+        {**vm, "nom": "SRV-GLPI", "modele": "debian13", "existe": True, "allumee": True, "occupee": True}])
+    page = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]
+    base = "/lab/virtualbox/test-assistant/vm"
+    assert f"{base}/FW-01/reparer" in page and "occupée" in page and "éteinte" not in page
+    assert f"{base}/SRV-GLPI/arreter" not in page
+    assert poster(interface, f"{base}/FW-01/reparer")[0] == 200
+    assert lancements == [(["machine", "reparer", "test-assistant", "FW-01"], False)]
+
+
 def test_infra_pas_terminee_se_reprend(interface, virtualbox, lancements):
     lab_glpi(interface, complet=False)
     page = requete(interface, "/fragment/mes-vms", cookie=interface.session)[2]

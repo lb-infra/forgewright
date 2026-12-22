@@ -26,7 +26,7 @@ DUREES = {"debian13": "15 min", "opnsense": "10 à 15 min", "winserver2025-core"
 EN_COURS = {"demarrer": "Démarrage en cours", "arreter": "Arrêt en cours", "console": "Ouverture en cours",
             "instantane": "Instantané en cours", "supprimer": "Suppression en cours", "detruire": "Suppression en cours",
             "deployer": "Création en cours", "appliquer": "Modification en cours", "verifier": "Contrôles en cours",
-            "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours"}
+            "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours", "reparer": "Réparation en cours"}
 EXEMPLES_MASQUES = ("essai-proxmox", "essai-web-nextcloud")   # cas particuliers, réservés à la ligne de commande
 
 
@@ -697,7 +697,10 @@ class Vues:
         if en_cours is not None:
             actions = f"<span class='occupe-texte'>{e(EN_COURS.get(en_cours.action, 'Action en cours'))}...</span>"
         elif not m["existe"]:
-            actions = f"<button type='button' class='lien' data-action='{base}/relacher'>Retirer de la liste</button>" if adoptee else ""
+            actions = (f"<button type='button' class='lien' data-action='{base}/relacher'>Retirer de la liste</button>" if adoptee else
+                       f"<button type='button' class='lien' data-action='{base}/reparer'>Réparer</button>" if h == "virtualbox" else "")
+        elif m.get("occupee"):
+            actions = "<span class='occupe-texte'>VirtualBox travaille dessus...</span>"
         else:
             bouton = lambda a, t: f"<button type='button' class='lien' data-action='{base}/{a}'>{t}</button>"  # noqa: E731
             panneau = lambda a, t: f"<button type='button' class='lien' data-panneau='/fragment/vm/{h}/{e(q(lab))}/{e(q(cle))}/{a}'>{t}</button>"  # noqa: E731
@@ -726,6 +729,8 @@ class Vues:
     def _etat_vm(m: dict) -> str:
         if not m["existe"]:
             return badge("introuvable", "ko")
+        if m.get("occupee"):
+            return badge("occupée", "attention")
         if m.get("allumee"):
             return badge("en marche" if m.get("pret", True) else "premier démarrage", "ok")
         return badge("éteinte")

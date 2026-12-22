@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
 from forgewright.coffre import Coffre
 from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE, trouver_iso, ErreurModele
@@ -39,7 +40,7 @@ class Controle:
 
 def _powershell(script: str) -> subprocess.CompletedProcess:
     return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=60, **SANS_FENETRE)
 
 
 def trouver_vmrun() -> Path | None:
@@ -53,7 +54,7 @@ def trouver_vmrun() -> Path | None:
 
 def _version(commande: list[str]) -> str:
     try:
-        sortie = subprocess.run(commande, capture_output=True, text=True, timeout=30)
+        sortie = subprocess.run(commande, capture_output=True, text=True, timeout=30, **SANS_FENETRE)
         return (sortie.stdout or sortie.stderr).strip().splitlines()[0]
     except (OSError, IndexError, subprocess.SubprocessError):
         return "version inconnue"

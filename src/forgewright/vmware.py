@@ -16,6 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
 from forgewright.diagnostic import trouver_vmrun
 from forgewright import horloge
 
@@ -83,7 +84,7 @@ class VMware:
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sortie_fichier:
             try:
                 resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, stdout=sortie_fichier,
-                                          stderr=subprocess.STDOUT, timeout=delai)
+                                          stderr=subprocess.STDOUT, timeout=delai, **SANS_FENETRE)
             except subprocess.TimeoutExpired:
                 raise ErreurVMware(f"vmrun {operation} : pas de réponse après {delai} s") from None
             sortie_fichier.seek(0)

@@ -29,6 +29,7 @@ from logging import Logger
 from pathlib import Path
 from typing import Callable
 
+from forgewright.processus import SANS_FENETRE
 from forgewright import __version__
 from forgewright.config import Parametres
 from forgewright.modeles import CATALOGUE, Modele, clones_dependants, versions
@@ -88,7 +89,7 @@ def convertir_vdiskmanager(source: Path, destination: Path, type_disque: int) ->
 
     outil = outil_vmware("vmware-vdiskmanager", VMware())
     resultat = subprocess.run([str(outil), "-r", str(source), "-t", str(type_disque), str(destination)],
-                              capture_output=True, text=True, timeout=4 * 3600)
+                              capture_output=True, text=True, timeout=4 * 3600, **SANS_FENETRE)
     if resultat.returncode != 0 or not destination.exists():
         raise ErreurPaquet(f"Conversion du disque refusée par vmware-vdiskmanager : "
                            f"{(resultat.stdout + ' ' + resultat.stderr).strip()[-400:]}")

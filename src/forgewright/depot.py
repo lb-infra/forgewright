@@ -14,6 +14,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
 from forgewright.config import Parametres
 
 TAILLE_BLOC = 1024 * 1024
@@ -169,7 +170,7 @@ def signatures_microsoft(iso: Path) -> dict[str, str]:
         "finally { Dismount-DiskImage -ImagePath $iso | Out-Null }"
     )
     resultat = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, timeout=180)
+                              capture_output=True, text=True, timeout=180, **SANS_FENETRE)
     if resultat.returncode != 0:
         raise ErreurDepot(f"Lecture de l'ISO impossible : {resultat.stderr.strip()}")
     return json.loads(resultat.stdout)
@@ -233,7 +234,7 @@ def _signature_fichier(chemin: Path) -> str:
     script = (f"$s = Get-AuthenticodeSignature '{chemin}'; "
               "\"$($s.Status)|$($s.SignerCertificate.Subject)\"")
     resultat = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=60, **SANS_FENETRE)
     return resultat.stdout.strip()
 
 

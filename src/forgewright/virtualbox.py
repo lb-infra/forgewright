@@ -12,12 +12,14 @@ d'écran passent par VBoxManage controlvm, les commandes dans la VM par VBoxMana
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
 from forgewright import horloge
 
 INSTANTANE_BASE = "forgewright-base"
@@ -68,6 +70,11 @@ def lire_machine(texte: str) -> dict[str, str]:
     return valeurs
 
 
+def occupee(etat: str) -> bool:
+    """VirtualBox travaille sur la VM (instantané, démarrage...) : il refuse tout arrêt jusqu'à la fin."""
+    return "snapshot" in etat or etat in ("saving", "restoring", "starting", "stopping")
+
+
 ETEINTE = ("poweroff", "aborted", "saved", "aborted-saved")
 
 
@@ -87,7 +94,7 @@ class VirtualBox:
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as sortie:
             try:
                 resultat = subprocess.run(commande, stdin=subprocess.DEVNULL, stdout=sortie,
-                                          stderr=subprocess.STDOUT, timeout=delai)
+                                          stderr=subprocess.STDOUT, timeout=delai, **SANS_FENETRE)
             except subprocess.TimeoutExpired:
                 return -1, f"pas de réponse après {delai} s"
             sortie.seek(0)
@@ -130,6 +137,52 @@ class VirtualBox:
     def etat(self, nom: str) -> str:
         """running, poweroff, saved, paused, aborted..."""
         return self.machine(nom).get("VMState", "")
+
+    def disques(self) -> list[dict[str, str]]:
+        """Disques connus de VirtualBox : UUID, Parent UUID, State, Location..."""
+        disques = []
+        for bloc in re.split(r"\n\s*\n", self.vbox("list", "hdds")):
+            valeurs = {c.strip(): v.strip() for c, v in (l.split(":", 1) for l in bloc.splitlines() if ":" in l)}
+            if "UUID" in valeurs:
+                disques.append(valeurs)
+        return disques
+
+    def reparer(self, nom: str, dossier: Path, afficher=print) -> None:
+        """Rend à VirtualBox une VM de ce dossier qu'il ne sait plus ouvrir. Deux causes traitées : VM sortie de sa
+        liste (réinscrite), ou disque d'instantané effacé mais resté dans sa liste (PC coupé au mauvais moment). Seule la
+        liste de VirtualBox change : aucun fichier n'est effacé."""
+        fichier = next(iter(sorted(dossier.rglob(f"{nom}.vbox"))), None)
+        if fichier is None:
+            raise ErreurVirtualBox(f"les fichiers de {nom} n'existent plus : supprime l'infra, puis recrée-la")
+        for _ in range(10):   # un disque fantôme peut en cacher un autre
+            if nom in self.vms():
+                return
+            cause = self._refus(fichier)
+            if cause is None:
+                afficher("  VM absente de la liste de VirtualBox : réinscription")
+                self.vbox("registervm", str(fichier))
+                continue
+            disques = self.disques()
+            parents = {d.get("Parent UUID") for d in disques}
+            fantome = next((d for d in disques if d["UUID"] not in parents and d.get("Location")
+                            and Path(d["Location"]).is_relative_to(fichier.parent) and not Path(d["Location"]).exists()), None)
+            if fantome is None:
+                raise ErreurVirtualBox(f"VirtualBox refuse d'ouvrir {nom}, et ce cas n'est pas réparable automatiquement : {cause}")
+            afficher(f"  Disque effacé mais encore dans la liste de VirtualBox : {Path(fantome['Location']).name}, retiré de la liste")
+            self.vbox("closemedium", "disk", fantome["UUID"])
+            time.sleep(2)   # VirtualBox relit la VM
+        raise ErreurVirtualBox(f"{nom} reste refusée par VirtualBox malgré la réparation")
+
+    def _refus(self, fichier: Path) -> str | None:
+        """Raison donnée par VirtualBox pour une VM « inaccessible » de ce fichier ; None si elle n'est pas dans sa liste."""
+        for ligne in self.vbox("list", "vms").splitlines():
+            if not ligne.startswith('"<inaccessible>"'):
+                continue
+            detail = self.vbox("showvminfo", ligne.rsplit("{", 1)[1].rstrip("} "), accepter_echec=True)
+            chemin = next((l.split(":", 1)[1].strip() for l in detail.splitlines() if l.startswith("Config file:")), "")
+            if chemin and os.path.normcase(chemin) == os.path.normcase(str(fichier)):
+                return " ".join(detail.partition("Access error details:")[2].split())[:400] or "raison inconnue"
+        return None
 
     # --- Création ----------------------------------------------------------------------------------------
 
@@ -194,7 +247,7 @@ class VirtualBox:
         limite, dit = horloge.secondes() + delai, False
         while True:
             etat = self.etat(nom)
-            if "snapshot" not in etat and etat not in ("saving", "restoring", "starting", "stopping"):
+            if not occupee(etat):
                 return
             if horloge.secondes() > limite:
                 raise ErreurVirtualBox(f"{nom} : VirtualBox est encore occupé par un instantané (état « {etat} ») et refuse d'arrêter "

@@ -760,7 +760,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 raise ValueError("suppression non confirmée")
             arguments.append("--oui")
         libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Écran", "instantane": "Instantané",
-                   "supprimer": "Suppression"}[action]
+                   "supprimer": "Suppression", "reparer": "Réparation"}[action]
         return self.app.lancer(f"{libelle} de {affiche}", f"vm-{nom}-{machine}", arguments, "/creer#mes-vms", action=action,
                                lab="" if adoptee else nom, hyperviseur=hyperviseur,
                                apres=(lambda: projets.oublier(params, projets.cle_adoptee(hyperviseur, machine)))

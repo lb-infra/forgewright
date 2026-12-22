@@ -34,6 +34,7 @@ from pathlib import Path
 
 import paramiko
 
+from forgewright.processus import SANS_FENETRE
 from forgewright.gabarits import rendre
 from forgewright.iso import creer_iso
 from forgewright.vmware import VMware
@@ -70,14 +71,14 @@ def outil_vmware(nom: str, vmware: VMware) -> Path:
 def creer_disque(vmware: VMware, chemin: Path, taille_mo: int) -> None:
     outil = outil_vmware("vmware-vdiskmanager", vmware)
     resultat = subprocess.run([str(outil), "-c", "-s", f"{taille_mo}MB", "-a", "lsilogic", "-t", "0", str(chemin)],
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, timeout=120, **SANS_FENETRE)
     if resultat.returncode != 0:
         raise ErreurConstruction(f"Création du disque impossible : {resultat.stdout} {resultat.stderr}".strip())
 
 
 def compacter_disque(vmware: VMware, chemin: Path) -> None:
     outil = outil_vmware("vmware-vdiskmanager", vmware)
-    subprocess.run([str(outil), "-k", str(chemin)], capture_output=True, text=True, timeout=1800)
+    subprocess.run([str(outil), "-k", str(chemin)], capture_output=True, text=True, timeout=1800, **SANS_FENETRE)
 
 
 def ip_hote_nat() -> str:
@@ -86,10 +87,10 @@ def ip_hote_nat() -> str:
         resultat = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              "(Get-NetIPAddress -InterfaceAlias 'VMware Network Adapter VMnet8' -AddressFamily IPv4).IPAddress"],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30, **SANS_FENETRE)
     else:
         resultat = subprocess.run(["sh", "-c", "ip -4 -o addr show vmnet8 | awk '{print $4}' | cut -d/ -f1"],
-                                  capture_output=True, text=True, timeout=30)
+                                  capture_output=True, text=True, timeout=30, **SANS_FENETRE)
     adresse = resultat.stdout.strip().splitlines()[0] if resultat.stdout.strip() else ""
     if not adresse:
         raise ErreurConstruction("Réseau NAT de VMware (VMnet8) introuvable : vérifier l'installation de VMware.")

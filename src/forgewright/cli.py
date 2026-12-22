@@ -925,6 +925,8 @@ def lab_console(
     import os
     import subprocess
 
+    from forgewright.processus import SANS_FENETRE
+
     from forgewright import lab as labs
 
     params, _ = _contexte()
@@ -936,7 +938,7 @@ def lab_console(
     if hasattr(os, "startfile"):
         os.startfile(vmx)  # noqa: S606 (.vmx associé à VMware Workstation)
     else:
-        subprocess.Popen(["vmware", str(vmx)])  # noqa: S603,S607
+        subprocess.Popen(["vmware", str(vmx)], **SANS_FENETRE)  # noqa: S603,S607
     from forgewright.modeles import CATALOGUE
 
     modele = CATALOGUE.get(machines[nom].get("modele", ""))
@@ -2219,8 +2221,8 @@ def _action_vm(action: str, lab: str, machine: str) -> None:
     params, journal = _contexte()
     try:
         cible = actions_vm.trouver(params, lab, machine)
-        if action == "supprimer":
-            actions_vm.supprimer(params, cible, afficher=typer.echo)
+        if action in ("supprimer", "reparer"):
+            getattr(actions_vm, action)(params, cible, afficher=typer.echo)
         else:
             getattr(actions_vm, action)(cible, afficher=typer.echo)
     except (actions_vm.ErreurAction, ErreurLab, ErreurVirtualBox, ErreurVMware, ErreurConstruction, OSError) as exc:
@@ -2251,6 +2253,12 @@ def machine_console(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
 def machine_instantane(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
     """Prend un instantané de la VM (pour y revenir : gestionnaire d'instantanés de l'hyperviseur)."""
     _action_vm("instantane", lab, machine)
+
+
+@machine_app.command("reparer")
+def machine_reparer(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Rend à VirtualBox une VM « introuvable » dont les fichiers sont toujours là (aucun fichier effacé)."""
+    _action_vm("reparer", lab, machine)
 
 
 @machine_app.command("supprimer")

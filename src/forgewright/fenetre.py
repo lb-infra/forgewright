@@ -21,6 +21,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
+
 FICHIER = "interface.json"
 
 
@@ -44,7 +46,7 @@ def ouvrir(adresse: str) -> None:
         try:
             subprocess.Popen([navigateur, f"--app={adresse}", "--window-size=1440,920"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                             **SANS_FENETRE)
             return
         except OSError:
             pass

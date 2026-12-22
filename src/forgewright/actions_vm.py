@@ -18,12 +18,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from forgewright.processus import SANS_FENETRE
 from forgewright import horloge
 from forgewright.config import Parametres
 from forgewright.reglages import vm_visibles
 
 DELAI_ARRET = 180
-ACTIONS = ("demarrer", "arreter", "console", "instantane", "supprimer")
+ACTIONS = ("demarrer", "arreter", "console", "instantane", "supprimer", "reparer")
 
 
 class ErreurAction(Exception):
@@ -121,7 +122,7 @@ def console(cible: Cible, afficher=print) -> None:
         if hasattr(os, "startfile"):
             os.startfile(cible.ref)  # noqa: S606 (.vmx associé à VMware Workstation)
         else:
-            subprocess.Popen(["vmware", cible.ref])  # noqa: S603,S607
+            subprocess.Popen(["vmware", cible.ref], **SANS_FENETRE)  # noqa: S603,S607
         afficher(f"Écran de {cible.nom} ouvert dans VMware Workstation.")
         return
     from forgewright.virtualbox import VirtualBox
@@ -137,7 +138,7 @@ def console(cible: Cible, afficher=print) -> None:
         if fenetre is None:
             raise ErreurAction("Programme d'affichage de VirtualBox introuvable : ouvrir la VM depuis le gestionnaire.")
         subprocess.Popen([str(fenetre), "--startvm", cible.ref, "--separate"],  # noqa: S603
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                         **SANS_FENETRE)
     afficher(f"Écran de {cible.nom} ouvert dans VirtualBox.")
 
 
@@ -176,6 +177,17 @@ def supprimer(params: Parametres, cible: Cible, afficher=print) -> None:
     ref = _effacer(cible, None)
     adoption.relacher(params, cible.hyperviseur, [ref])
     afficher(f"{cible.nom} supprimée.")
+
+
+def reparer(params: Parametres, cible: Cible, afficher=print) -> None:
+    """VM d'une infra que VirtualBox n'affiche plus alors que ses fichiers sont là ; aucun fichier n'est effacé."""
+    if cible.hyperviseur != "virtualbox" or not cible.lab:
+        raise ErreurAction("Réparation prévue seulement pour les VM d'une infra VirtualBox.")
+    from forgewright.virtualbox import VirtualBox
+    from forgewright.virtualbox_lab import dossier_lab
+    afficher(f"Recherche de ce qui empêche VirtualBox d'ouvrir {cible.nom}...")
+    VirtualBox().reparer(cible.ref, dossier_lab(params, cible.lab), afficher=afficher)
+    afficher(f"{cible.nom} est de nouveau utilisable.")
 
 
 def _effacer(cible: Cible, racine: Path | None) -> str:
