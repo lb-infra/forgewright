@@ -17,7 +17,7 @@ EXEMPLES = Path(__file__).resolve().parent.parent / "src" / "forgewright" / "exe
 class FausseVirtualBox:
     def __init__(self, modeles):
         self.machines = set(modeles)
-        self.allumees = set()
+        self.allumees, self.configurees = set(), set()
         self.reglages, self.proprietes, self.pings = {}, {}, []
 
     def vms(self):
@@ -44,7 +44,11 @@ class FausseVirtualBox:
 
     def demarrer(self, nom, visible=False):
         self.allumees.add(nom)
-        self.proprietes.setdefault(nom, {})["etat"] = "pret"  # premier démarrage immédiat
+        proprietes = self.proprietes.setdefault(nom, {})
+        proprietes.pop("etat", None)
+        if nom not in self.configurees:   # comme en vrai : signalé au tout premier démarrage seulement
+            proprietes["etat"] = "pret"
+            self.configurees.add(nom)
 
     def systeme_demarre(self, nom):
         return nom in self.allumees

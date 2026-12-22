@@ -124,7 +124,8 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
             afficher(f"  {nom} : {apres['memoire']} Mo, {apres['processeurs']} vCPU")
             _redemarrer(vbox, etat["machines"][nom]["vm"],
                         ["--memory", str(apres["memoire"]), "--cpus", str(apres["processeurs"])])
-            vl.attendre_prets(vbox, etat, [nom], afficher, delai=600)
+            # Pas attendre_prets : la VM ne signale « prête » qu'à son tout premier démarrage, déjà passé ici.
+            vl.attendre_reponse(vbox, etat, [nom], mot_de_passe, afficher)
 
     # Déplacements (Debian seulement, refusés sinon par la comparaison).
     deplacees = [n for n in communes if (deploye["vms"][n]["zone"], deploye["vms"][n]["adresse"])

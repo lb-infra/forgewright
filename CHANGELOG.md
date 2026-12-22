@@ -3,7 +3,13 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.5 - 22/12/2026
+## 2.6.6 - 22/12/2026
+
+- **Changer la mémoire ou les processeurs sous VirtualBox** : la modification échouait après 10 minutes d'attente, puis était
+  annulée. ForgeWright attendait un signal que la VM n'envoie qu'à son tout premier démarrage ; il vérifie maintenant
+  qu'elle répond.
+
+## 2.6.5 - 22/12/2026 (non publiée)
 
 - **Point de départ** : il n'était plus pris à la fin d'une création (régression de la 2.6.4). VirtualBox refuse de répondre
   pendant les premières secondes du démarrage d'une VM : ForgeWright redemande au lieu d'abandonner.
