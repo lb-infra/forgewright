@@ -1976,7 +1976,7 @@ def virtualbox_deployer(fichier: Path = typer.Argument(..., callback=_topologie,
     try:
         vl.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
         suivre("[étape 5/5] Contrôle du réseau et des services (depuis chaque machine et depuis ce PC)")
-        resultats = vl.verifier(params, plan.lab, maitre, afficher=suivre, plan=plan)
+        resultats = vl.verifier(params, plan.lab, maitre, afficher=suivre, plan=plan, patience=60)
         mot_de_passe = labs.mot_de_passe_lab(params, maitre, plan.lab, topo.mode == "examen")
     except (labs.ErreurLab, ErreurVirtualBox, ErreurConstruction, ErreurCoffre) as exc:
         suivre(f"ÉCHEC : {exc}")

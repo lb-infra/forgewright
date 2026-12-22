@@ -318,7 +318,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     mot_de_passe = mot_de_passe_lab(params, maitre, plan.lab, examen)
     existantes = set(vbox.vms())
     en_marche = set(vbox.en_marche())
-    a_demarrer = []
+    a_demarrer, rallumees = [], []
     pare_feu = version_courante(params, "opnsense") is not None
     if plan.pare_feu and not pare_feu:
         afficher("  ! modèle OPNsense VirtualBox pas encore construit (forgewright virtualbox modele opnsense) : "
@@ -332,6 +332,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
             else:
                 vbox.demarrer(nom, visible=vm_visibles())
                 afficher(f"  = {vm.nom} : déjà déployée, rallumée")
+                rallumees.append(vm.nom)
             continue
         if vm.modele == "libre":
             creer_vm_libre(params, vbox, plan, vm, nom)
@@ -387,6 +388,7 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
         afficher(f"  > {machine} : démarrée")
     afficher("[étape 3/5] Premier démarrage : nom, adresse et réseau de chaque machine")
     attendre_prets(vbox, etat, a_demarrer, afficher)
+    attendre_reponse(vbox, etat, rallumees, mot_de_passe, afficher)   # un pare-feu tout juste rallumé ne laisse rien passer
     ecrire_etat(params, etat)
 
     afficher("[étape 4/5] Rôles et services (annuaire, DNS, DHCP, applications)")
@@ -509,11 +511,24 @@ def lancer(vbox: VirtualBox, machine: dict, mot_de_passe: str, programme: str, *
     return code == 0
 
 
+def _insister(essai, attendu: bool, limite: float) -> bool:
+    """Résultat de l'essai ; ce qui doit passer est retenté jusqu'à la limite (un pare-feu qui finit de démarrer)."""
+    obtenu = essai()
+    while attendu and not obtenu and horloge.secondes() < limite:
+        time.sleep(5)
+        obtenu = essai()
+    return obtenu
+
+
 def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None = None,
-             afficher=print, plan: Plan | None = None) -> list[dict]:
+             afficher=print, plan: Plan | None = None, patience: int = 0) -> list[dict]:
     """Depuis chaque machine (sauf le pare-feu) : passerelle et Internet quand le pare-feu est là, puis les autres
-    machines, joignables ou non selon la politique « base » du pare-feu (sans pare-feu : seulement la même zone)."""
+    machines, joignables ou non selon la politique « base » du pare-feu (sans pare-feu : seulement la même zone).
+
+    patience : secondes laissées en tout, après des redémarrages, à ce qui doit passer pour se mettre à passer."""
     from forgewright.topologie import flux_autorise
+
+    limite = horloge.secondes() + patience
 
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
@@ -524,7 +539,7 @@ def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None 
     resultats = []
 
     def controle(source: str, description: str, cible: str, windows: bool, attendu: bool) -> None:
-        obtenu = joignable(vbox, machines_lab[source], mot_de_passe, cible, windows)
+        obtenu = _insister(lambda: joignable(vbox, machines_lab[source], mot_de_passe, cible, windows), attendu, limite)
         ligne = {"source": source, "cible": description, "attendu": attendu, "obtenu": obtenu, "ok": attendu == obtenu}
         resultats.append(ligne)
         afficher(f"  [{' ok ' if ligne['ok'] else 'ÉCART'}] {source:<12} {description:<40} "
@@ -546,12 +561,12 @@ def verifier(params: Parametres, lab: str, maitre: str, vbox: VirtualBox | None 
             controle(source, f"{cible} ({vers.get('zone') or vers['segment']}, {adresse}, "
                              f"{'SSH' if windows else 'ping'})", adresse, windows, attendu)
     if plan is not None:
-        resultats += verifier_services(params, plan, etat, mot_de_passe, vbox, afficher)
+        resultats += verifier_services(params, plan, etat, mot_de_passe, vbox, afficher, limite)
     return resultats
 
 
 def verifier_services(params: Parametres, plan: Plan, etat: dict, mot_de_passe: str, vbox: VirtualBox,
-                      afficher=print) -> list[dict]:
+                      afficher=print, limite: float = 0) -> list[dict]:
     """Les mêmes contrôles de service que « forgewright lab verifier » sous VMware : chaque flux de service
     TCP passe et un port témoin vers la même cible reste bloqué, GLPI et Nextcloud répondent, et les services
     publiés s'ouvrent en HTTPS depuis ce PC (127.0.0.1, redirection NAT du pare-feu, AC du lab)."""
@@ -595,11 +610,12 @@ def verifier_services(params: Parametres, plan: Plan, etat: dict, mot_de_passe: 
         if not vm or machine.get("systeme") != "linux":
             continue
         if "glpi" in vm.services:
-            obtenu = lancer(vbox, machine, mot_de_passe, "/usr/bin/curl", "-fsS", "-o", "/dev/null", "http://localhost/")
+            obtenu = _insister(lambda: lancer(vbox, machine, mot_de_passe, "/usr/bin/curl", "-fsS", "-o", "/dev/null",
+                                              "http://localhost/"), True, limite)
             noter(nom, "GLPI répond (HTTP)", True, obtenu, "oui" if obtenu else "non")
         if "nextcloud" in vm.services:
-            obtenu = lancer(vbox, machine, mot_de_passe, "/bin/sh", "-c",
-                            "curl -fsS http://localhost/status.php | grep -q installed..true")
+            obtenu = _insister(lambda: lancer(vbox, machine, mot_de_passe, "/bin/sh", "-c",
+                                              "curl -fsS http://localhost/status.php | grep -q installed..true"), True, limite)
             noter(nom, "Nextcloud répond (status.php)", True, obtenu, "oui" if obtenu else "non")
 
     if plan.proxy and etat.get("acces"):

@@ -3,7 +3,15 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.6 - 22/12/2026
+## 2.6.7 - 22/12/2026
+
+- **Modifier un projet dont les VM sont éteintes** (VirtualBox) : la modification était annulée, car le réseau était contrôlé
+  3 secondes après le rallumage du pare-feu. ForgeWright attend maintenant que les VM rallumées répondent, et laisse
+  jusqu'à 2 minutes au réseau pour repartir.
+- Une VM éteinte avant une modification est de nouveau éteinte à la fin, que la modification réussisse ou non (sauf si une
+  VM a été ajoutée : elle a besoin de son pare-feu).
+
+## 2.6.6 - 22/12/2026 (non publiée)
 
 - **Changer la mémoire ou les processeurs sous VirtualBox** : la modification échouait après 10 minutes d'attente, puis était
   annulée. ForgeWright attendait un signal que la VM n'envoie qu'à son tout premier démarrage ; il vérifie maintenant

@@ -325,3 +325,41 @@ def test_vm_linux_figee_redemarree_a_froid(monkeypatch, figee, coupures):
         assert etat["machines"]["SRV"]["pret"] and temps[0] < 600
     assert vbox.coupures == [("tp-SRV", True)] * coupures
     assert sum("figée" in l for l in lignes) == coupures
+
+
+@pytest.mark.parametrize("panne", [False, True])
+def test_modifier_un_projet_eteint(tmp_path, monkeypatch, panne):
+    """VM éteintes par l'utilisateur : le pare-feu rallumé met 60 s à laisser passer, puis tout est de nouveau éteint."""
+    import yaml
+    from forgewright import virtualbox_modifications as vm
+
+    params, plan, vbox = preparer(tmp_path, monkeypatch, ("debian13", "winserver2025-core", "opnsense"))
+    temps, allume_a = [0.0], {}
+    monkeypatch.setattr(vl.horloge, "secondes", lambda: temps[0])
+    monkeypatch.setattr(vl.time, "sleep", lambda s: temps.__setitem__(0, temps[0] + s))
+    monkeypatch.setattr(vm, "_visibles", lambda: False)
+    vbox.vbox = lambda *args, **kw: "Value: 10.0.2.15" if args[0] == "guestproperty" else ""   # adresse WAN déjà connue
+    vbox.arreter = lambda nom, force=False, afficher=None: vbox.allumees.discard(nom)
+    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None: None
+    vbox.prendre_instantane_eteinte = lambda nom, etiquette: None
+    demarrer = vbox.demarrer
+    vbox.demarrer = lambda nom, visible=False: (allume_a.__setitem__(nom, temps[0]), demarrer(nom, visible))
+    vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True, vbox=vbox, afficher=lambda _: None)
+    vbox.allumees.clear()
+
+    def executer(nom, utilisateur, mdp, programme, *arguments, delai=300):
+        reseau = "ping" in programme.lower() or "/dev/tcp" in " ".join(arguments)
+        return (1 if reseau and (panne or temps[0] - allume_a["essai-reseau-FW-01"] < 60) else 0), ""
+    vbox.executer = executer
+    donnees = yaml.safe_load((EXEMPLES / "essai-reseau.yml").read_text(encoding="utf-8"))
+    next(m for m in donnees["machines"] if m["nom"] == "SRV-DEB01")["memoire"] = 2048
+    fichier = tmp_path / "essai-reseau.yml"
+    fichier.write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
+    nouveau, lignes = plans.planifier(charger(fichier)[0], {"debian13", "winserver2025-core", "opnsense"}), []
+    if panne:
+        with pytest.raises(ErreurLab, match="en échec"):
+            vm.appliquer(params, logging.getLogger("t"), nouveau, fichier, "maitre", True, vbox=vbox, afficher=lignes.append)
+    else:
+        assert vm.appliquer(params, logging.getLogger("t"), nouveau, fichier, "maitre", True, vbox=vbox, afficher=lignes.append) == 1
+        assert vl.lire_etat(params, "essai-reseau")["plan"]["vms"]["SRV-DEB01"]["memoire"] == 2048
+    assert vbox.allumees == set(), lignes

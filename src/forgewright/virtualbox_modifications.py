@@ -45,7 +45,7 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
         afficher("[étape 2/4] Application des changements")
         _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, afficher)
         afficher("[étape 3/4] Vérification du lab modifié")
-        resultats = vl.verifier(params, plan.lab, maitre, vbox=vbox, afficher=afficher, plan=plan)
+        resultats = vl.verifier(params, plan.lab, maitre, vbox=vbox, afficher=afficher, plan=plan, patience=120)
         echecs = [r for r in resultats if not r["ok"]]
         if echecs:
             raise ErreurLab(f"{len(echecs)} contrôle(s) en échec après la modification")
@@ -61,8 +61,9 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
             vbox.attendre_arret(machine["vm"], 120, eteindre_ensuite=True)
             vbox.vbox("snapshot", machine["vm"], "restore", nom_instantane, delai=900)
             vbox.vbox("snapshot", machine["vm"], "delete", nom_instantane, delai=900, accepter_echec=True)
-            vbox.demarrer(machine["vm"], visible=_visibles())
-            afficher(f"  < {nom} : revenue à son état d'avant")
+            if nom in rallumees:   # éteinte par l'utilisateur avant la modification : elle le reste
+                vbox.demarrer(machine["vm"], visible=_visibles())
+            afficher(f"  < {nom} : revenue à son état d'avant{'' if nom in rallumees else ', éteinte'}")
         etat["machines"], etat["plan"] = machines_avant, deploye
         vl.ecrire_etat(params, etat)
         raise ErreurLab(f"Modification annulée, le lab est revenu à son état d'avant ({exc}).") from None
@@ -77,6 +78,11 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
             del etat["machines"][nom]
             afficher(f"  - {nom} : machine retirée et supprimée")
     vl.ecrire_etat(params, etat)
+    if not set(etat["machines"]) - set(machines_avant):   # une VM ajoutée, elle, a besoin de son pare-feu
+        for nom in vl.ordre_arret(etat, set(etat["machines"]) - set(rallumees)):
+            vbox.arreter(etat["machines"][nom]["vm"])
+            vbox.attendre_arret(etat["machines"][nom]["vm"], 180, eteindre_ensuite=True)
+            afficher(f"  - {nom} : éteinte, comme avant la modification")
     return len(changements)
 
 
