@@ -416,6 +416,36 @@ def deployer(params: Parametres, journal: Logger, plan: Plan, fichier: Path, mai
     return etat
 
 
+DELAIS_FIGEE = (180, 300)   # sans signe de vie, une VM Linux est redémarrée après 3 min, puis après 5 min (une fois chacun)
+
+
+class Veille:
+    """Linux se fige parfois au tout début de son démarrage sous VirtualBox 7.2 (constaté : écran arrêté à la 15e seconde,
+    disque jamais écrit). L'attendre ne sert à rien : extinction complète puis nouveau démarrage, deux fois au plus."""
+
+    def __init__(self, vbox: VirtualBox, etat: dict, noms, afficher=print):
+        self.vbox, self.afficher = vbox, afficher
+        self.suivies = {n: [etat["machines"][n]["vm"], horloge.secondes(), 0] for n in noms
+                        if etat["machines"][n].get("systeme") == "linux"}
+
+    def passer(self) -> set[str]:
+        """À appeler pendant une attente ; renvoie les VM Linux pas encore vues vivantes."""
+        for nom, suivi in list(self.suivies.items()):
+            vm, depuis, essais = suivi
+            if self.vbox.systeme_demarre(vm):
+                del self.suivies[nom]
+            elif essais == len(DELAIS_FIGEE):
+                continue   # déjà redémarrée deux fois : le délai général décidera
+            elif horloge.secondes() - depuis > DELAIS_FIGEE[essais]:
+                self.afficher(f"  ! {nom} est figée au démarrage (aucun signe de vie en {DELAIS_FIGEE[essais] // 60} min) : "
+                              "redémarrage complet")
+                self.vbox.arreter(vm, force=True)
+                self.vbox.attendre_arret(vm, 60, eteindre_ensuite=True)
+                self.vbox.demarrer(vm, visible=vm_visibles())
+                suivi[1:] = [horloge.secondes(), essais + 1]
+        return set(self.suivies)
+
+
 def attendre_prets(vbox: VirtualBox, etat: dict, noms: list[str], afficher=print, delai: int = DELAI_PRET) -> None:
     """Attend que chaque machine signale la fin de son premier démarrage (propriété /ForgeWright/etat)."""
     if not noms:
@@ -424,6 +454,7 @@ def attendre_prets(vbox: VirtualBox, etat: dict, noms: list[str], afficher=print
     restantes = set(noms)
     debut = horloge.secondes()
     prochain = debut + 60
+    veille = Veille(vbox, etat, noms, afficher)
     while restantes:
         for nom in sorted(restantes):
             signal = vbox.lire_propriete(etat["machines"][nom]["vm"], "etat")
@@ -440,6 +471,7 @@ def attendre_prets(vbox: VirtualBox, etat: dict, noms: list[str], afficher=print
         if horloge.secondes() >= prochain:
             afficher(f"  ... en attente : {', '.join(sorted(restantes))} ({horloge.secondes() - debut:.0f} s)")
             prochain += 60
+        veille.passer()
         time.sleep(10)
 
 
@@ -657,6 +689,13 @@ def photographier(vbox: VirtualBox, etat: dict, noms, nom: str, afficher=print) 
         for n in reversed(eteintes):
             if vm[n] not in encore:
                 vbox.demarrer(vm[n], visible=vm_visibles())
+    if allumees:   # une VM figée au rallumage passerait pour « en marche »
+        veille, limite = Veille(vbox, etat, allumees, afficher), horloge.secondes() + sum(DELAIS_FIGEE) + 180
+        while veille.passer():
+            if horloge.secondes() > limite:
+                afficher(f"  ! {', '.join(sorted(veille.suivies))} : pas de signe de vie, ouvre son écran pour voir")
+                break
+            time.sleep(5)
     return allumees
 
 
@@ -674,7 +713,10 @@ def attendre_reponse(vbox: VirtualBox, etat: dict, noms, mot_de_passe: str, affi
                 return sortie.startswith("Value:")
             programme = ((r"C:\Windows\System32\cmd.exe", "/c", "exit 0") if m.get("systeme") == "windows" else ("/bin/sh", "-c", "true"))
             return lancer(vbox, m, mot_de_passe, *programme)
+        veille = Veille(vbox, etat, [n], afficher)
         while not repond():
+            if veille.passer() and veille.suivies[n][2]:   # redémarrée : son délai repart
+                limite = max(limite, veille.suivies[n][1] + delai)
             if horloge.secondes() > limite:
                 if m.get("systeme") == "opnsense":   # adresse pas publiée : la suite dira si le réseau marche
                     break

@@ -46,6 +46,9 @@ class FausseVirtualBox:
         self.allumees.add(nom)
         self.proprietes.setdefault(nom, {})["etat"] = "pret"  # premier démarrage immédiat
 
+    def systeme_demarre(self, nom):
+        return nom in self.allumees
+
     def lire_propriete(self, nom, cle):
         return self.proprietes.get(nom, {}).get(cle, "")
 
@@ -278,3 +281,43 @@ def test_machine_libre_et_regles(tmp_path, monkeypatch):
     fichier.write_text(yaml.safe_dump(donnees, allow_unicode=True), encoding="utf-8")
     _, erreurs = charger(fichier)
     assert any("VM-01 : machine libre" in e for e in erreurs) and any("SRV-W2 : paquets" in e for e in erreurs)
+
+
+class Capricieuse(FausseVirtualBox):
+    """La Debian se fige aux premiers démarrages, puis démarre."""
+
+    def __init__(self, figee, horloge):
+        super().__init__({"tp-SRV", "tp-WIN"})
+        self.figee, self.horloge, self.demarrages, self.coupures = figee, horloge, 0, []
+
+    def systeme_demarre(self, nom):
+        return self.demarrages >= self.figee
+
+    def lire_propriete(self, nom, cle):
+        return "pret" if nom == "tp-WIN" or self.demarrages >= self.figee else ""
+
+    def demarrer(self, nom, visible=False):
+        self.demarrages += 1
+
+    def arreter(self, nom, force=False, afficher=None):
+        self.coupures.append((nom, force))
+
+    def attendre_arret(self, *a, **k):
+        pass
+
+
+@pytest.mark.parametrize("figee, coupures", [(0, 0), (1, 1), (2, 2), (9, 2)])
+def test_vm_linux_figee_redemarree_a_froid(monkeypatch, figee, coupures):
+    temps = [0.0]
+    monkeypatch.setattr(vl.horloge, "secondes", lambda: temps[0])
+    monkeypatch.setattr(vl.time, "sleep", lambda s: temps.__setitem__(0, temps[0] + s))
+    vbox, lignes = Capricieuse(figee, temps), []
+    etat = {"machines": {"SRV": {"vm": "tp-SRV", "systeme": "linux"}, "WIN": {"vm": "tp-WIN", "systeme": "windows"}}}
+    if figee == 9:   # jamais prête : le délai général s'applique, sans redémarrer sans fin
+        with pytest.raises(ErreurLab, match="pas prêtes"):
+            vl.attendre_prets(vbox, etat, ["SRV", "WIN"], lignes.append)
+    else:
+        vl.attendre_prets(vbox, etat, ["SRV", "WIN"], lignes.append)
+        assert etat["machines"]["SRV"]["pret"] and temps[0] < 600
+    assert vbox.coupures == [("tp-SRV", True)] * coupures
+    assert sum("figée" in l for l in lignes) == coupures

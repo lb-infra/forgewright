@@ -23,6 +23,8 @@ from forgewright.processus import SANS_FENETRE
 from forgewright import horloge
 
 INSTANTANE_BASE = "forgewright-base"
+PAS_PRET = "guest execution service is not ready"
+DELAI_SERVICE = 120
 PREFIXE_PROPRIETES = "/ForgeWright/"
 # Codes clavier (jeu 1) appui puis relâchement, pour les touches que keyboardputstring ne sait pas taper.
 CODES_TOUCHES = {"entree": ["1c", "9c"], "echap": ["01", "81"], "tab": ["0f", "8f"], "espace": ["39", "b9"],
@@ -257,6 +259,12 @@ class VirtualBox:
                 dit = True
             time.sleep(5)
 
+    def systeme_demarre(self, nom: str) -> bool:
+        """Le système de la VM a chargé ses Guest Additions : une VM figée au démarrage n'arrive jamais jusque-là."""
+        if self.machine(nom).get("GuestAdditionsRunLevel", "0") != "0":
+            return True
+        return self.vbox("guestproperty", "get", nom, "/VirtualBox/GuestInfo/OS/Product", accepter_echec=True).startswith("Value:")
+
     def arreter(self, nom: str, force: bool = False, afficher=None) -> None:
         self.attendre_disponible(nom, afficher=afficher)
         if self.etat(nom) not in ("running", "paused", "stuck"):
@@ -343,28 +351,40 @@ class VirtualBox:
             return ["--username", compte, "--domain", domaine, *options]
         return ["--username", utilisateur, *options]
 
+    def _invite(self, commande: list[str], delai: int) -> tuple[int, str]:
+        """guestcontrol, relancé tant que le service de la VM n'est pas prêt : il démarre après le reste du système, et
+        une VM peut se dire prête une seconde avant lui. Rien n'a été exécuté dans ce cas : relancer est sans risque."""
+        limite = horloge.secondes() + DELAI_SERVICE
+        while True:
+            code, sortie = self._executer(commande, delai)
+            if code == 0 or PAS_PRET not in sortie or horloge.secondes() > limite:
+                return code, sortie
+            time.sleep(3)
+
     def executer(self, nom: str, utilisateur: str, mot_de_passe: str, programme: str, *arguments: str,
                  delai: int = 300) -> tuple[int, str]:
         """Lance un programme dans la VM et renvoie (code de sortie, sortie)."""
         commande = [self.vboxmanage, "-q", "guestcontrol", nom, "run", "--exe", programme,
                     *self.identite(utilisateur, mot_de_passe), "--timeout", str(delai * 1000),
                     "--wait-stdout", "--wait-stderr", "--", *arguments]  # après « -- » : les arguments seuls
-        return self._executer(commande, delai + 30)
+        return self._invite(commande, delai + 30)
 
     def copier_vers(self, nom: str, utilisateur: str, mot_de_passe: str, source: Path, cible: str) -> None:
         """Copie un fichier du PC vers la VM sous le chemin complet cible (nom de fichier compris).
         VirtualBox 7.2 : « copyto <source> <destination> » ; --target-directory y désigne la destination
         elle-même, d'où l'erreur « already exists and is a directory » avec un dossier."""
         taille_mo = source.stat().st_size / 1024**2
-        self.vbox("guestcontrol", nom, "copyto", *self.identite(utilisateur, mot_de_passe), str(source), cible,
-                  delai=int(120 + 2 * taille_mo))
+        code, sortie = self._invite([self.vboxmanage, "-q", "guestcontrol", nom, "copyto",
+                                     *self.identite(utilisateur, mot_de_passe), str(source), cible], int(120 + 2 * taille_mo))
+        if code != 0:
+            raise ErreurVirtualBox(f"VBoxManage guestcontrol : {sortie[-400:] or 'échec'}")
 
     def copier_depuis(self, nom: str, utilisateur: str, mot_de_passe: str, source: str, cible: Path) -> bool:
         """Copie un fichier de la VM vers le PC (cible : chemin complet) ; False si impossible."""
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.unlink(missing_ok=True)  # pas de faux succès avec une copie d'un passage précédent
-        self.vbox("guestcontrol", nom, "copyfrom", *self.identite(utilisateur, mot_de_passe), source, str(cible),
-                  accepter_echec=True)
+        self._invite([self.vboxmanage, "-q", "guestcontrol", nom, "copyfrom", *self.identite(utilisateur, mot_de_passe),
+                      source, str(cible)], 120)
         return cible.exists()
 
     # --- Instantanés et clones ---------------------------------------------------------------------------------

@@ -199,3 +199,32 @@ def test_reparer_explique_ce_qu_il_ne_sait_pas_faire(tmp_path):
     with pytest.raises(ErreurVirtualBox, match="n'existent plus"):
         v.reparer("tp-SRV", tmp_path, afficher=lambda t: None)
     assert not any(a[0] == "closemedium" for a in parc.appels)
+
+
+def test_copie_et_commande_attendent_le_service_de_la_vm(tmp_path):
+    """La VM se dit prête une seconde avant que son service accepte les commandes."""
+    fichier = tmp_path / "glpi.tgz"
+    fichier.write_text("x")
+    refus = [2]
+
+    def executer(commande, delai):
+        if refus[0]:
+            refus[0] -= 1
+            return 1, "Waiting for guest process failed: The guest execution service is not ready (yet)"
+        return 0, "ok"
+    v = VirtualBox(Path("VBoxManage.exe"), executer=executer)
+    v.copier_vers("srv", "u", "m", fichier, "/tmp/glpi.tgz")
+    refus[0] = 2
+    assert v.executer("srv", "u", "m", "/bin/true") == (0, "ok")
+    # Une autre erreur n'est pas rejouée.
+    appels = []
+    v = VirtualBox(Path("VBoxManage.exe"), executer=lambda c, d: appels.append(c) or (1, "mot de passe refusé"))
+    with pytest.raises(ErreurVirtualBox, match="refusé"):
+        v.copier_vers("srv", "u", "m", fichier, "/tmp/glpi.tgz")
+    assert len(appels) == 1
+
+
+def test_signe_de_vie_du_systeme():
+    assert not vbox({"showvminfo": (0, "GuestAdditionsRunLevel=0")})[0].systeme_demarre("srv")
+    assert vbox({"showvminfo": (0, "GuestAdditionsRunLevel=1")})[0].systeme_demarre("srv")
+    assert vbox({"guestproperty get srv /VirtualBox/GuestInfo/OS/Product": (0, "Value: Linux")})[0].systeme_demarre("srv")

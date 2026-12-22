@@ -3,7 +3,14 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.3 - 22/12/2026
+## 2.6.4 - 22/12/2026
+
+- **VM Linux figée au démarrage** : sans signe de vie au bout de 3 minutes, elle est éteinte puis rallumée automatiquement (deux
+  fois au plus), au lieu d'une attente de 30 minutes. Vaut aussi pour les redémarrages après un instantané.
+- **« guest execution service is not ready »** : ForgeWright attend que la VM accepte les fichiers et les commandes, au lieu
+  d'annuler la création quand il arrive une seconde trop tôt.
+
+## 2.6.3 - 22/12/2026 (non publiée)
 
 - **Fenêtres noires sous Windows** : ouverte par son raccourci, l'interface faisait apparaître une console à chaque question
   posée à VirtualBox ou VMware. Toutes les commandes se lancent maintenant sans fenêtre.
