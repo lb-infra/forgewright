@@ -3,7 +3,17 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.0 - 22/12/2026
+## 2.6.1 - 22/12/2026
+
+- **VM impossible à arrêter sous VirtualBox** : l'instantané pris à chaud à la fin d'une création pouvait tourner sans fin, et
+  la VM refusait tout arrêt pendant ce temps. Les instantanés se prennent maintenant VM éteintes : elles s'arrêtent proprement,
+  sont photographiées, puis rallumées. Vaut aussi pour l'instantané de sécurité avant une modification et pour « Prendre un
+  instantané ».
+- Un arrêt qui échoue le dit et explique pourquoi, au lieu d'annoncer « arrêtée ». Une VM bloquée n'empêche plus d'éteindre
+  les autres.
+- Un point de départ pris avant l'ajout d'une VM n'est plus proposé : y revenir remettrait le pare-feu dans un état ancien.
+
+## 2.6.0 - 22/12/2026 (non publiée)
 
 Les VM se rangent par projet, et un TP se refait autant de fois qu'on veut.
 

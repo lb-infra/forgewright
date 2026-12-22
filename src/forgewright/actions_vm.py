@@ -110,7 +110,7 @@ def arreter(cible: Cible, afficher=print) -> None:
         return
     from forgewright.virtualbox import VirtualBox
     vbox = VirtualBox()
-    vbox.arreter(cible.ref)
+    vbox.arreter(cible.ref, afficher=afficher)
     vbox.attendre_arret(cible.ref, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
     afficher(f"{cible.nom} arrêtée.")
 
@@ -151,8 +151,16 @@ def instantane(cible: Cible, afficher=print) -> str:
     else:
         from forgewright.virtualbox import VirtualBox
         vbox = VirtualBox()
-        options = ["--live"] if cible.ref in vbox.en_marche() else []
-        _patienter(lambda: vbox.vbox("snapshot", cible.ref, "take", nom, *options, delai=900), "instantané en cours", afficher)
+        allumee = cible.ref in vbox.en_marche()   # jamais à chaud : voir virtualbox_lab.photographier
+        if allumee:
+            afficher(f"{cible.nom} s'éteint proprement, elle sera rallumée juste après.")
+            vbox.arreter(cible.ref, afficher=afficher)
+            vbox.attendre_arret(cible.ref, DELAI_ARRET, afficher=afficher)
+        try:
+            vbox.prendre_instantane_eteinte(cible.ref, nom)
+        finally:
+            if allumee:
+                vbox.demarrer(cible.ref, visible=vm_visibles())
     afficher(f"Instantané « {nom} » pris. Pour y revenir : gestionnaire d'instantanés de "
              f"{'VMware' if cible.hyperviseur == 'vmware' else 'VirtualBox'}.")
     return nom

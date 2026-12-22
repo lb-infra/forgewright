@@ -25,7 +25,7 @@ class FauxVBox:
     def machine(self, ref):
         return {"groups": next(m["groupe"] for m in self.parc.values() if m["uuid"] == ref)}
 
-    def arreter(self, nom, force=False):
+    def arreter(self, nom, force=False, afficher=None):
         self.appels.append(("arreter", nom))
 
     def attendre_arret(self, nom, delai, eteindre_ensuite=False, afficher=None):

@@ -37,7 +37,7 @@
     if (!r.ok || numero !== relecture) return;
     const html = await r.text();
     // Ce que l'utilisateur a ouvert ou tapé est relevé au dernier moment, puis remis en place.
-    const volets = new Map($$("details.volet", mesVms).map((d) => [d.id, { ouvert: d.open, detail: $("[data-detail] > .detail", d), source: $("[data-detail]", d).dataset.source }]));
+    const volets = new Map($$("details.volet", mesVms).map((d) => [d.id, { ouvert: d.open, detail: $("[data-detail] > .detail", d), source: $("[data-detail]", d).dataset.source, html: $("[data-detail]", d).dataset.html }]));
     const actif = document.activeElement && mesVms.contains(document.activeElement) ? document.activeElement : null;
     mesVms.innerHTML = html;
     $$("details.volet", mesVms).forEach((d) => {
@@ -45,7 +45,7 @@
       if (!avant) return;
       d.open = avant.ouvert;
       d.dataset.etat = avant.ouvert ? "1" : "0";
-      if (avant.detail) { const hote = $("[data-detail]", d); hote.append(avant.detail); hote.dataset.source = avant.source; }
+      if (avant.detail) { const hote = $("[data-detail]", d); hote.append(avant.detail); hote.dataset.source = avant.source; hote.dataset.html = avant.html; }
     });
     if (actif && actif.isConnected) actif.focus();
     const fin = $("[data-fin-seance]");
@@ -69,7 +69,7 @@
     if (hote.dataset.source === adresse && hote.firstChild) { fermerPanneau(hote); return; }
     const r = await appeler(adresse);
     if (!r.ok) { erreurPres(bouton, "Détails indisponibles."); return; }
-    hote.innerHTML = await r.text();
+    hote.innerHTML = hote.dataset.html = await r.text();
     hote.dataset.source = adresse;
     volet.open = true;
     hote.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -81,8 +81,10 @@
     await Promise.all($$("[data-detail]", mesVms).filter((h) => h.dataset.source).map(async (h) => {
       const r = await appeler(h.dataset.source);
       if (!r.ok) { fermerPanneau(h); return; }
+      const html = await r.text();
+      if (html === h.dataset.html) return;   // rien de neuf : un mot de passe affiché le reste
       const saisie = h.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
-      if (!saisie) h.innerHTML = await r.text();
+      if (!saisie) h.innerHTML = h.dataset.html = html;
     }));
   }
   async function relireSuivi() {

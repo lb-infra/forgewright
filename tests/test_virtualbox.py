@@ -102,3 +102,25 @@ def test_surveillance_installation_disque_fige(tmp_path, monkeypatch):
     with pytest.raises(ErreurConstruction, match="figé"):
         afficher("SSH pas encore prêt")
     assert captures == ["-disque"] and len(lignes) == 2
+
+
+def test_arret_pendant_un_instantane(monkeypatch):
+    """Cas réel : VM prise dans un instantané sans fin. L'arrêt attend, puis dit pourquoi il échoue au lieu d'annoncer « arrêtée »."""
+    from forgewright import horloge
+    from forgewright import virtualbox as module
+
+    temps = [0.0]
+    monkeypatch.setattr(horloge, "secondes", lambda: temps[0])
+    monkeypatch.setattr(module.time, "sleep", lambda s: temps.__setitem__(0, temps[0] + s))
+    etats = {"valeur": "livesnapshotting"}
+    v, sim = vbox()
+    monkeypatch.setattr(v, "etat", lambda nom: etats["valeur"] if temps[0] < etats.get("fin", 1e9) else "running")
+    lignes = []
+    with pytest.raises(ErreurVirtualBox, match="occupé par un instantané"):
+        v.arreter("SRV-GLPI", afficher=lignes.append)
+    assert "termine un instantané" in lignes[0] and not sim.appels
+    etats["fin"] = temps[0] + 20
+    v.arreter("SRV-GLPI")
+    assert sim.appels == [["controlvm", "SRV-GLPI", "acpipowerbutton"]]
+    with pytest.raises(ErreurVirtualBox, match="même l'arrêt forcé"):   # toujours « running »
+        v.attendre_arret("SRV-GLPI", 30, eteindre_ensuite=True)

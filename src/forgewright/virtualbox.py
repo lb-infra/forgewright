@@ -68,6 +68,9 @@ def lire_machine(texte: str) -> dict[str, str]:
     return valeurs
 
 
+ETEINTE = ("poweroff", "aborted", "saved", "aborted-saved")
+
+
 class VirtualBox:
     def __init__(self, vboxmanage: Path | None = None, executer=None) -> None:
         chemin = vboxmanage or trouver_vboxmanage()
@@ -186,7 +189,23 @@ class VirtualBox:
         de VirtualBox peut la rouvrir (bouton Afficher)."""
         self.vbox("startvm", nom, "--type", "separate" if visible else "headless", delai=180)
 
-    def arreter(self, nom: str, force: bool = False) -> None:
+    def attendre_disponible(self, nom: str, delai: int = 120, afficher=None) -> None:
+        """Attend la fin d'un instantané ou d'un changement d'état : d'ici là, VirtualBox refuse tout arrêt."""
+        limite, dit = horloge.secondes() + delai, False
+        while True:
+            etat = self.etat(nom)
+            if "snapshot" not in etat and etat not in ("saving", "restoring", "starting", "stopping"):
+                return
+            if horloge.secondes() > limite:
+                raise ErreurVirtualBox(f"{nom} : VirtualBox est encore occupé par un instantané (état « {etat} ») et refuse d'arrêter "
+                                       "la VM. Réessaie dans quelques minutes ; si rien ne change, redémarre le PC.")
+            if afficher and not dit:
+                afficher(f"  ... {nom} : VirtualBox termine un instantané, l'arrêt suivra")
+                dit = True
+            time.sleep(5)
+
+    def arreter(self, nom: str, force: bool = False, afficher=None) -> None:
+        self.attendre_disponible(nom, afficher=afficher)
         if self.etat(nom) not in ("running", "paused", "stuck"):
             return
         self.vbox("controlvm", nom, "poweroff" if force else "acpipowerbutton", delai=120)
@@ -195,7 +214,7 @@ class VirtualBox:
         debut = horloge.secondes()
         limite, prochain = debut + delai, debut + 15
         while horloge.secondes() < limite:
-            if self.etat(nom) in ("poweroff", "aborted"):
+            if self.etat(nom) in ETEINTE:
                 return
             if afficher and horloge.secondes() >= prochain:
                 afficher(f"  ... {nom} s'éteint encore ({horloge.secondes() - debut:.0f} s)")
@@ -205,7 +224,11 @@ class VirtualBox:
             if afficher:
                 afficher(f"  ! {nom} ne répond pas après {delai} s : arrêt forcé")
             self.arreter(nom, force=True)
-            return
+            for _ in range(12):   # annoncer « arrêtée » seulement si c'est vrai
+                if self.etat(nom) in ETEINTE:
+                    return
+                time.sleep(5)
+            raise ErreurVirtualBox(f"{nom} : même l'arrêt forcé n'a pas marché (état « {self.etat(nom)} »)")
         raise ErreurVirtualBox(f"{nom} ne s'est pas éteinte en {delai // 60} min")
 
     # --- Clavier et écran (sans Extension Pack) ------------------------------------------------------------
@@ -296,6 +319,17 @@ class VirtualBox:
     def instantanes(self, nom: str) -> list[str]:
         sortie = self.vbox("snapshot", nom, "list", "--machinereadable", accepter_echec=True)
         return [v for c, v in lire_machine(sortie).items() if c.startswith("SnapshotName")]
+
+    def prendre_instantane_eteinte(self, nom: str, etiquette: str) -> None:
+        """VM éteinte à l'instant : VirtualBox peut la garder verrouillée quelques secondes, d'où les nouveaux essais."""
+        for essai in range(6):
+            try:
+                self.vbox("snapshot", nom, "take", etiquette, delai=600)
+                return
+            except ErreurVirtualBox:
+                if essai == 5:
+                    raise
+                time.sleep(5)
 
     def assurer_instantane_base(self, nom: str) -> None:
         if INSTANTANE_BASE not in self.instantanes(nom):

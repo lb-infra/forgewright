@@ -39,11 +39,9 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
     nom_instantane = "avant-" + datetime.now().strftime("%m%d-%H%M")
     machines_avant = dict(etat["machines"])
     afficher(f"[étape 1/4] Instantané de sécurité « {nom_instantane} » de chaque machine")
-    en_marche = set(vbox.en_marche())
-    for machine in machines_avant.values():
-        en_direct = ["--live"] if machine["vm"] in en_marche else []
-        vbox.vbox("snapshot", machine["vm"], "take", nom_instantane, *en_direct, delai=900)
+    rallumees = vl.photographier(vbox, etat, machines_avant, nom_instantane, afficher)
     try:
+        vl.attendre_reponse(vbox, etat, reversed(rallumees), vl.mot_de_passe_lab(params, maitre, plan.lab, examen), afficher)
         afficher("[étape 2/4] Application des changements")
         _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, afficher)
         afficher("[étape 3/4] Vérification du lab modifié")

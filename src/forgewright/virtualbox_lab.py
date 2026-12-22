@@ -596,9 +596,71 @@ def etat_lab(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> li
     return lignes
 
 
+def ordre_arret(etat: dict, noms) -> list[str]:
+    """Postes, serveurs, annuaire, puis pare-feu ; l'inverse au démarrage."""
+    from forgewright.lab import groupes_arret
+    return [n for groupe in groupes_arret(etat) for n in groupe if n in noms]
+
+
+def photographier(vbox: VirtualBox, etat: dict, noms, nom: str, afficher=print) -> list[str]:
+    """Instantané de VM éteintes : celles qui tournent sont arrêtées proprement, photographiées, puis rallumées.
+
+    Jamais à chaud : « snapshot take --live » peut tourner sans fin (constaté : 30 min sur une Debian de 1 Go), et la
+    VM refuse tout arrêt pendant ce temps. À froid, c'est immédiat, plus léger (pas de mémoire à écrire), et un retour
+    redémarre des machines saines, à l'heure. Si une VM ne s'éteint pas, rien n'est photographié. Renvoie les VM
+    rallumées."""
+    ordre = ordre_arret(etat, set(noms))
+    vm = {n: etat["machines"][n]["vm"] for n in ordre}
+    marche = set(vbox.en_marche())
+    allumees, eteintes, pris = [n for n in ordre if vm[n] in marche], [], []
+    if allumees:
+        afficher("  VM éteintes proprement le temps de l'instantané, puis rallumées")
+    try:
+        for n in allumees:
+            vbox.arreter(vm[n], afficher=afficher)
+            eteintes.append(n)
+            vbox.attendre_arret(vm[n], DELAI_ARRET, afficher=afficher)
+        for n in ordre:
+            vbox.prendre_instantane_eteinte(vm[n], nom)
+            pris.append(n)
+            afficher(f"  {n} : instantané")
+    except Exception:
+        for n in pris:   # instantané incomplet : ce qui a été pris est retiré
+            vbox.vbox("snapshot", vm[n], "delete", nom, delai=900, accepter_echec=True)
+        raise
+    finally:
+        encore = set(vbox.en_marche())
+        for n in reversed(eteintes):
+            if vm[n] not in encore:
+                vbox.demarrer(vm[n], visible=vm_visibles())
+    return allumees
+
+
+def attendre_reponse(vbox: VirtualBox, etat: dict, noms, mot_de_passe: str, afficher=print, delai: int = 300) -> None:
+    """Après un redémarrage : attend que chaque système réponde (et que le pare-feu ait retrouvé son adresse)."""
+    for n in noms:
+        m, limite = etat["machines"][n], horloge.secondes() + delai
+        if m.get("systeme") == "libre":
+            continue
+        afficher(f"  {n} : redémarrage...")
+
+        def repond() -> bool:
+            if m.get("systeme") == "opnsense":
+                sortie = vbox.vbox("guestproperty", "get", m["vm"], "/VirtualBox/GuestInfo/Net/0/V4/IP", accepter_echec=True)
+                return sortie.startswith("Value:")
+            programme = ((r"C:\Windows\System32\cmd.exe", "/c", "exit 0") if m.get("systeme") == "windows" else ("/bin/sh", "-c", "true"))
+            return lancer(vbox, m, mot_de_passe, *programme)
+        while not repond():
+            if horloge.secondes() > limite:
+                if m.get("systeme") == "opnsense":   # adresse pas publiée : la suite dira si le réseau marche
+                    break
+                raise ErreurLab(f"{n} ne répond pas {delai // 60} min après son redémarrage.")
+            time.sleep(5)
+
+
 def instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = None, afficher=print,
                noms: set[str] | None = None) -> float:
-    """Instantané des machines du lab (mémoire comprise si elles tournent), avec l'état des rôles."""
+    """Instantané des machines du lab, éteintes le temps de le prendre, avec l'état des rôles."""
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
     machines = {n: m for n, m in etat["machines"].items() if noms is None or n in noms}
@@ -606,26 +668,25 @@ def instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None =
         raise ErreurLab(f"Le lab {lab} n'est pas déployé.")
     if nom in etat.get("instantanes", {}):
         raise ErreurLab(f"L'instantané « {nom} » existe déjà.")
-    en_marche, debut, pris = set(vbox.en_marche()), horloge.secondes(), []
-    besoin = 2 * 1024**3 + sum(int(vbox.machine(m["vm"]).get("memory", 0) or 0) for m in machines.values()
-                               if m["vm"] in en_marche) * 1024**2
-    libre = shutil.disk_usage(dossier_lab(params, lab)).free
-    if libre < besoin:
-        raise ErreurLab(f"Espace disque insuffisant pour l'instantané : {besoin / 1024**3:.0f} Go nécessaires, "
-                        f"{libre / 1024**3:.0f} Go libres.")
-    try:
-        for n, m in machines.items():
-            vbox.vbox("snapshot", m["vm"], "take", nom, *(["--live"] if m["vm"] in en_marche else []), delai=900)
-            pris.append(m["vm"])
-            afficher(f"  {n} : instantané ({horloge.secondes() - debut:.0f} s)")
-    except Exception:
-        for vm in pris:   # instantané incomplet : ce qui a été pris est retiré
-            vbox.vbox("snapshot", vm, "delete", nom, delai=900, accepter_echec=True)
-        raise
+    if shutil.disk_usage(dossier_lab(params, lab)).free < 2 * 1024**3:
+        raise ErreurLab("Espace disque insuffisant pour l'instantané : moins de 2 Go libres.")
+    debut = horloge.secondes()
+    photographier(vbox, etat, machines, nom, afficher)
     etat.setdefault("instantanes", {})[nom] = {"date": datetime.now().isoformat(timespec="seconds"),
                                                "roles": {n: list(m.get("roles", [])) for n, m in machines.items()}}
     ecrire_etat(params, etat)
     return horloge.secondes() - debut
+
+
+def effacer_departs_perdus(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> None:
+    """Points de départ présents dans VirtualBox mais notés nulle part (instantané interrompu) : place rendue."""
+    vbox = vbox or VirtualBox()
+    etat = lire_etat(params, lab)
+    connus = set(etat.get("instantanes", {}))
+    for m in etat["machines"].values():
+        for nom in vbox.instantanes(m["vm"]):
+            if nom.startswith("depart-") and nom not in connus:
+                vbox.vbox("snapshot", m["vm"], "delete", nom, delai=1800, accepter_echec=True)
 
 
 def restaurer(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = None, afficher=print) -> float:
@@ -646,7 +707,7 @@ def restaurer(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = 
         vbox.vbox("snapshot", m["vm"], "restore", nom, delai=900)
         m["roles"] = list(comprises[n])
     ecrire_etat(params, etat)
-    for n in comprises:
+    for n in reversed(ordre_arret(etat, set(comprises))):
         if n in etat["machines"]:
             vbox.demarrer(etat["machines"][n]["vm"], visible=vm_visibles())
     return horloge.secondes() - debut
@@ -669,12 +730,22 @@ def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, affich
     etat = lire_etat(params, lab)
     en_marche = set(vbox.en_marche())
     noms = [(nom, m["vm"]) for nom, m in etat["machines"].items() if m["vm"] in en_marche]
+    echecs, demandees = [], []
     for nom, vm in noms:
-        vbox.arreter(vm)
-        afficher(f"  > {nom} : arrêt demandé, son système s'éteint...")
-    for nom, vm in noms:
-        vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
-        afficher(f"  - {nom} : arrêtée")
+        try:
+            vbox.arreter(vm, afficher=afficher)
+            demandees.append((nom, vm))
+            afficher(f"  > {nom} : arrêt demandé, son système s'éteint...")
+        except ErreurVirtualBox as exc:   # une VM bloquée n'empêche pas d'éteindre les autres
+            echecs.append(str(exc))
+    for nom, vm in demandees:
+        try:
+            vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
+            afficher(f"  - {nom} : arrêtée")
+        except ErreurVirtualBox as exc:
+            echecs.append(str(exc))
+    if echecs:
+        raise ErreurLab(" ; ".join(echecs))
     return len(noms)
 
 

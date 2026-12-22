@@ -209,8 +209,9 @@ def test_modification_materiel_ajout_et_retrait_sous_virtualbox(tmp_path, monkey
     params, plan, vbox = preparer(tmp_path, monkeypatch)
     commandes, supprimees = [], []
     vbox.vbox = lambda *args, **kw: commandes.append(args) or ""
-    vbox.arreter = lambda nom, force=False: vbox.allumees.discard(nom)
-    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False: None
+    vbox.arreter = lambda nom, force=False, afficher=None: vbox.allumees.discard(nom)
+    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None: None
+    vbox.prendre_instantane_eteinte = lambda nom, etiquette: (commandes.append(("snapshot", nom, "take", etiquette)), commandes.append(nom in vbox.allumees))
     vbox.supprimer = lambda nom: (supprimees.append(nom), vbox.machines.discard(nom))
     monkeypatch.setattr(vm, "_visibles", lambda: False)
     vl.deployer(params, logging.getLogger("t"), plan, EXEMPLES / "essai-reseau.yml", "maitre", True,
@@ -228,7 +229,7 @@ def test_modification_materiel_ajout_et_retrait_sous_virtualbox(tmp_path, monkey
     nombre = vm.appliquer(params, logging.getLogger("t"), nouveau, fichier, "maitre", True, vbox=vbox,
                           afficher=lignes.append)
     assert nombre == 3
-    assert ("snapshot", "essai-reseau-SRV-DEB01", "take") == commandes[0][:3]
+    assert ("snapshot", "essai-reseau-SRV-DEB01", "take") == commandes[0][:3] and commandes[1] is False   # photographiée éteinte
     assert vbox.reglages["essai-reseau-SRV-DEB01"] == ["--memory", "1536", "--cpus", "1"]
     assert "essai-reseau-SRV-DEB02" in vbox.machines
     assert supprimees == [f"essai-reseau-{retiree}"]

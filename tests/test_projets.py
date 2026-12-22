@@ -97,7 +97,14 @@ class FauxVBox:
     def machine(self, nom):
         return {"memory": "1024"}
 
-    def arreter(self, nom, force=False):
+    def instantanes(self, nom):
+        return list(self.parc[nom]["photos"])
+
+    def prendre_instantane_eteinte(self, nom, etiquette):
+        assert not self.parc[nom]["on"]   # jamais à chaud
+        self.vbox("snapshot", nom, "take", etiquette)
+
+    def arreter(self, nom, force=False, afficher=None):
         self.parc[nom]["on"] = False
 
     def attendre_arret(self, *_, **__):
@@ -143,6 +150,21 @@ def test_point_de_depart(params, vbox):
     assert seance.revenir(params, dedans, lambda _: None) == 1
     assert all(v["retour"] == premier and v["on"] for v in vbox.parc.values())
     assert vl.lire_etat(params, "tp")["machines"]["SRV-GLPI"]["roles"] == ["glpi"]
+
+
+def test_depart_pris_avant_un_ajout_ne_compte_plus(params, vbox):
+    seance.poser_depart(params, "virtualbox", "tp", lambda _: None)
+    assert all(v["on"] for v in vbox.parc.values())   # rallumées après la photo
+    vbox.parc["tp-FW-01"]["photos"].append("depart-interrompu")
+    etat = vl.lire_etat(params, "tp")
+    etat["machines"]["SRV-B"] = {"vm": "tp-SRV-B", "modele": "debian13", "adresse": "dhcp"}
+    vl.ecrire_etat(params, etat)
+    vbox.parc["tp-SRV-B"] = {"on": False, "photos": []}
+    assert not seance.depart(params, "virtualbox", "tp")
+    seance.poser_depart(params, "virtualbox", "tp", lambda _: None)
+    nouveau = vl.lire_etat(params, "tp")["depart"]
+    assert seance.depart(params, "virtualbox", "tp") and all(v["photos"] == [nouveau] for v in vbox.parc.values())   # restes effacés
+    assert not vbox.parc["tp-SRV-B"]["on"]   # éteinte avant, éteinte après
 
 
 def test_nouveau_depart_rate_garde_l_ancien(params, vbox, monkeypatch):

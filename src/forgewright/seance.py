@@ -81,9 +81,12 @@ def tout(params: Parametres) -> dict:
 # Point de départ -------------------------------------------------------------------------------------
 
 def depart(params: Parametres, hyperviseur: str, lab: str) -> str:
-    """Date du point de départ de cette infra (« 21/12 à 18:40 »), ou une chaîne vide."""
+    """Date du point de départ de cette infra (« 21/12 à 18:40 »), ou une chaîne vide. Un point de départ pris avant
+    l'ajout d'une VM ne compte plus : y revenir remettrait le pare-feu dans un état où cette VM n'existe pas."""
     etat = _module(hyperviseur).lire_etat(params, lab)
     note = etat.get("instantanes", {}).get(etat.get("depart", ""))
+    if note and any(n not in note["roles"] and m["modele"] != "libre" for n, m in etat["machines"].items()):
+        return ""
     return f"{datetime.fromisoformat(note['date']):%d/%m à %H:%M}" if note else ""
 
 
@@ -98,7 +101,7 @@ def poser_depart(params: Parametres, hyperviseur: str, lab: str, afficher=print,
     if not noms:
         return
     ancien = etat.get("depart", "")
-    nouveau = f"depart-{datetime.now():%m%d-%H%M%S}"
+    nouveau = f"depart-{datetime.now():%m%d-%H%M%S%f}"
     afficher(f"Point de départ de {lab} (instantané de {len(noms)} VM)...")
     module.instantane(params, lab, nouveau, afficher=afficher, noms=noms)
     etat = module.lire_etat(params, lab)
@@ -106,6 +109,8 @@ def poser_depart(params: Parametres, hyperviseur: str, lab: str, afficher=print,
     module.ecrire_etat(params, etat)
     if ancien in etat.get("instantanes", {}):
         module.supprimer_instantane(params, lab, ancien, afficher=lambda _: None)
+    if hyperviseur == "virtualbox":
+        module.effacer_departs_perdus(params, lab)
     afficher(f"Point de départ de {lab} prêt.")
 
 

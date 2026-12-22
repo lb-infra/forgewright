@@ -803,7 +803,8 @@ class Vues:
                 f"<div class='ligne'>{photo}<button type='button' class='lien' data-action='{base}/relacher'>Retirer de la liste</button>"
                 + self._suppression(f"{base}/supprimer", machine, f"Supprime définitivement {vm['nom']} et ses disques. Cette VM n'a pas été créée "
                                     "par ForgeWright : vérifie qu'aucune autre VM n'en est une copie liée.")
-                + "</div><p class='discret'>Retirer de la liste : la VM n'est pas supprimée, elle reste dans l'hyperviseur.</p>"
+                + "</div><p class='discret'>" + ("Pour un instantané, la VM s'éteint proprement puis se rallume. " if hyperviseur == "virtualbox" else "")
+                + "Retirer de la liste : la VM n'est pas supprimée, elle reste dans l'hyperviseur.</p>"
                 + self._deplacement(projets.cle_adoptee(hyperviseur, machine), "Projet")))
         lab = self.app.lab(hyperviseur, nom)
         page = f"/lab/{hyperviseur}/{e(q(nom))}"
@@ -822,7 +823,8 @@ class Vues:
             actions += self._suppression(f"{page}/detruire", nom, f"Supprime définitivement {machine} et ses disques.")
         else:
             actions += self._suppression(f"{base}/supprimer", machine, f"Supprime définitivement {machine} et ses disques.")
-        bloc = "" if lab["machines"] == 1 else "<p class='discret'>Le pare-feu et les VM de ses zones changent de projet ensemble.</p>" if lab["pare_feu"] else ""
+        note = "<p class='discret'>Pour un instantané, la VM s'éteint proprement puis se rallume.</p>" if hyperviseur == "virtualbox" else ""
+        bloc = note + ("" if lab["machines"] == 1 else "<p class='discret'>Le pare-feu et les VM de ses zones changent de projet ensemble.</p>" if lab["pare_feu"] else "")
         return self._panneau("Plus d'actions pour", machine, f"<div class='ligne'>{actions}</div>{self._deplacement(projets.cle_lab(nom), 'Projet')}{bloc}")
 
     def gerer(self, identifiant: str) -> str:
