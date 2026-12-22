@@ -117,6 +117,48 @@ def fermer(adresse: str, attente: float = 10) -> bool:
     return False
 
 
+def fermer_fenetre(titre: str, attente: float = 4) -> bool:
+    """Ferme la fenêtre d'application qui affiche exactement ce titre (Windows), comme un clic sur sa croix.
+
+    Un onglet du navigateur a un autre titre (« ... - Microsoft Edge ») : le navigateur de l'utilisateur n'est jamais
+    fermé. Une page web ne peut pas fermer elle-même une fenêtre qu'elle n'a pas ouverte."""
+    import time
+
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        rappel_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows.argtypes = [rappel_type, wintypes.LPARAM]
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        trouvees = []
+
+        def regarder(fenetre, _):
+            texte, classe = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(64)
+            user32.GetWindowTextW(fenetre, texte, 256)
+            user32.GetClassNameW(fenetre, classe, 64)
+            if texte.value == titre and classe.value.startswith("Chrome_WidgetWin") and user32.IsWindowVisible(fenetre):
+                trouvees.append(fenetre)
+            return True
+        rappel = rappel_type(regarder)
+        limite = time.monotonic() + attente
+        while not trouvees and time.monotonic() < limite:
+            time.sleep(0.25)
+            user32.EnumWindows(rappel, 0)
+        time.sleep(0.8 if trouvees else 0)   # le temps de lire que c'est fermé
+        for fenetre in trouvees:
+            user32.PostMessageW(fenetre, 0x0010, 0, 0)   # WM_CLOSE
+        return bool(trouvees)
+    except (OSError, AttributeError, ValueError):
+        return False   # la page le dit : la fenêtre se ferme à la main
+
+
 def version_installee() -> str:
     """Version écrite sur le disque : elle change dès la mise à jour, même si cette instance tourne encore."""
     try:

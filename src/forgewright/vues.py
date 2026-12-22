@@ -125,9 +125,10 @@ class Vues:
                                 f"<p><a class='bouton secondaire' href='{e(retour)}'>Retour</a></p>")
 
     def fermee(self, relance: bool = False) -> str:
-        texte = ("La nouvelle version s'ouvre dans une autre fenêtre. Tu peux fermer celle-ci." if relance else
-                 "Tu peux fermer cette fenêtre. Pour revenir : icône ForgeWright.")
-        return self._document("ForgeWright fermé", f"<main><h1>ForgeWright est fermé</h1><p class='intro'>{texte}</p></main>",
+        texte = ("La nouvelle version s'ouvre dans une autre fenêtre. Celle-ci se ferme toute seule ; si elle reste là, ferme-la avec sa croix." if relance else
+                 "Cette fenêtre se ferme toute seule ; si elle reste là, ferme-la avec sa croix. Pour revenir : icône ForgeWright.")
+        return self._document("ForgeWright fermé", "<main class='verrou'><div class='panneau'><img src='/static/forgewright.png' alt='' width='96' height='96'>"
+                              f"<h1>ForgeWright <em>est fermé</em></h1><p>{texte}</p></div></main>",
                               script=False)
 
     # Déverrouillage ---------------------------------------------------------------------------------

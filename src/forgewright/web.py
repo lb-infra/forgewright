@@ -781,7 +781,12 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         self.app.verrouiller()
         self._envoyer(200, self._vues().fermee(relance))
 
+        depuis_une_page = bool(self.headers.get("Sec-Fetch-Mode"))   # et non la mise à jour, qui n'a pas de fenêtre
+
         def fermer() -> None:
+            # Le serveur attend un peu : la dernière page charge encore ses styles, puis sa fenêtre se ferme.
+            if depuis_une_page and not fenetre.fermer_fenetre("ForgeWright fermé - ForgeWright"):
+                time.sleep(3)
             self.app.serveur.shutdown()
             if relance:
                 fenetre.relancer(_python())

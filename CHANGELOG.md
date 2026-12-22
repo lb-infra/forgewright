@@ -3,7 +3,12 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.1 - 22/12/2026
+## 2.6.2 - 22/12/2026
+
+- **Quitter** : la dernière page garde son aspect, puis la fenêtre se ferme toute seule sous Windows.
+- **Fond** : plus de lignes de raccord ; le grain est dessiné d'un seul tenant à la taille de la fenêtre.
+
+## 2.6.1 - 22/12/2026 (non publiée)
 
 - **VM impossible à arrêter sous VirtualBox** : l'instantané pris à chaud à la fin d'une création pouvait tourner sans fin, et
   la VM refusait tout arrêt pendant ce temps. Les instantanés se prennent maintenant VM éteintes : elles s'arrêtent proprement,
