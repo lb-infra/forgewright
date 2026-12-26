@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,8 @@ def test_copie_d_un_exemple_avec_son_csv_sans_ecraser(params):
     assert perso.origine == "perso" and catalogue.copier_infra(params, perso) == cible
 
 
+# Python refuse les chemins Linux sous Windows ; ce test tourne sous Linux à chaque envoi sur GitHub.
+@pytest.mark.skipif(os.name == "nt", reason="raccourci .desktop : Linux seulement")
 def test_raccourci_linux(tmp_path, monkeypatch):
     monkeypatch.setattr(raccourcis.os, "name", "posix")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
