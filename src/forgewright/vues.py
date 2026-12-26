@@ -87,7 +87,7 @@ class Vues:
                 + ("<script src='/static/app.js'></script>" if script else "") + "</body></html>")
 
     def page(self, titre: str, contenu: str, actif: str = "", fil: str = "") -> str:
-        onglets = (("/creer#mes-vms", "vms", "MES VMS"), ("/creer", "creer", "CRÉER MON LAB"), ("/modeles", "modeles", "MODÈLES"),
+        onglets = (("/creer", "creer", "CRÉER MON LAB"), ("/creer#mes-vms", "vms", "MES VMS"), ("/modeles", "modeles", "MODÈLES"),
                    ("/guide", "guide", "GUIDE"), ("/infos", "accueil", "INFOS"))
         nav = "".join(f"<a href='{lien}'{' class=actif aria-current=page' if cle == actif else ''}>{libelle}</a>"
                       for lien, cle, libelle in onglets)

@@ -247,7 +247,7 @@ fermeture (ou « Verrouiller »). Quand une tâche tourne, une pastille en bas �
 
 | Page | Contenu |
 |---|---|
-| Mes VMs, Créer mon lab | page ouverte au lancement ; les deux onglets mènent au bas et au haut de la même page |
+| Créer mon lab, Mes VMs | page ouverte au lancement, sur Mes VMs ; les deux onglets mènent au haut et au bas de la même page |
 | Infos | premiers pas, ressources du PC, « Comment ça marche » (affichée d'office au tout premier lancement) |
 | Créer mon lab | à gauche, « Mon PC » (hyperviseur, pare-feu du projet, mémoire, disque) ; à droite, le projet, puis l'onglet « Une VM » ou « Une infra », le bouton Créer et le suivi |
 | Mes VMs (bas de la même page) | VM rangées par projet : démarrer, arrêter, écran, connexion (adresse et mots de passe), plus (instantané, modification, suppression) ; « Gérer » un projet : point de départ, schéma réseau, nom ; « Fin de séance » éteint tout |
