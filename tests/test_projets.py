@@ -248,3 +248,13 @@ def test_point_de_depart_sous_vmware(params, monkeypatch):
     assert photos[vmx["SRV-A"]] == [nom] and photos[vmx["LIBRE"]] == []   # système pas encore installé : pas de photo vide
     seance.revenir(params, projets.contenu(params, "tp"), lambda _: None)
     assert retours == [("SRV-A", nom)]
+
+
+def test_notes_de_release_avec_les_versions_non_publiees():
+    import subprocess
+    import sys
+    from pathlib import Path
+    racine = Path(__file__).resolve().parent.parent
+    notes = subprocess.run([sys.executable, "-X", "utf8", str(racine / "outils" / "notes_version.py"), "2.6.8"],
+                           capture_output=True, encoding="utf-8", check=True).stdout
+    assert "### 2.6.7" in notes and "### 2.4.0" in notes and "2.3.0 - 21/12" not in notes and "non publiée" not in notes

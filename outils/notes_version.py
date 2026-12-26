@@ -1,4 +1,5 @@
-"""Affiche la section d'une version dans CHANGELOG.md (notes de la release GitHub), suivie de l'installation."""
+"""Affiche la section d'une version dans CHANGELOG.md (notes de la release GitHub), suivie des versions « non publiée »
+qui la précèdent (leurs nouveautés arrivent aussi avec elle), puis de l'installation."""
 import re
 import sys
 from pathlib import Path
@@ -9,6 +10,15 @@ morceau = re.search(rf"^## {re.escape(version)}\b.*?$\n(.*?)(?=^## |\Z)", texte,
 if not morceau:
     sys.exit(f"Version {version} absente de CHANGELOG.md")
 print(morceau.group(1).strip())
+precedentes = []
+for titre, corps in re.findall(r"^## (.*?)$\n(.*?)(?=^## |\Z)", texte[morceau.end():], re.M | re.S):
+    if "(non publiée)" not in titre:
+        break
+    precedentes.append(f"### {titre.replace(' (non publiée)', '')}\n\n{corps.strip()}")
+if precedentes:
+    print("\n<details><summary>Détail des versions intermédiaires, incluses dans celle-ci</summary>\n")
+    print("\n\n".join(precedentes))
+    print("\n</details>")
 print(f"""
 ## Installation
 

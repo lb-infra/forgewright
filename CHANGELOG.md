@@ -3,7 +3,18 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
-## 2.6.7 - 22/12/2026
+## 2.6.8 - 26/12/2026
+
+Première version publiée depuis la 2.3.0 : ForgeWright s'utilise maintenant sans ligne de commande.
+
+- **Application** à télécharger pour Windows et Linux : une icône, une fenêtre, un mot de passe maître demandé une seule fois.
+- **Créer mon lab** sur une seule page : une VM seule, un pare-feu, ou toute une infra (OPNsense, Active Directory, GLPI,
+  Nextcloud...), avec la mémoire demandée comparée à celle du PC.
+- **Mes VMs** rangées par projet : démarrer, arrêter, écran, connexion, modifier la mémoire, schéma réseau, fin de séance.
+- **Point de départ** : refaire un TP autant de fois qu'on veut.
+- **VirtualBox** : création, arrêt, retour au départ et changement de mémoire vérifiés sur un vrai PC sous Windows.
+
+## 2.6.7 - 22/12/2026 (non publiée)
 
 - **Modifier un projet dont les VM sont éteintes** (VirtualBox) : la modification était annulée, car le réseau était contrôlé
   3 secondes après le rallumage du pare-feu. ForgeWright attend maintenant que les VM rallumées répondent, et laisse
