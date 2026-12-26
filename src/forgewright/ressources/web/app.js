@@ -495,6 +495,24 @@
     const fige = $("[data-fige]", formulaire);
     if (fige) fige.addEventListener("click", (ev) => ev.preventDefault());   // infra en place : le pare-feu ne se retire pas
     apercu();
+    // Arrivée sur « Mes VMs » : le formulaire du dessus change de hauteur en se remplissant, la page suit jusqu'au premier geste.
+    const section = $("#mes-vms"), ongletVms = $("nav a[href$='#mes-vms']"), ongletCreer = $("nav a[href='/creer']");
+    const surVms = () => window.location.hash === "#mes-vms";
+    const viser = () => { if (surVms()) section.scrollIntoView(); };
+    const marquer = () => [[ongletVms, surVms()], [ongletCreer, !surVms()]].forEach(([a, oui]) => {
+      if (!a) return;
+      a.classList.toggle("actif", oui);
+      if (oui) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    marquer();
+    window.addEventListener("hashchange", marquer);
+    if (surVms()) {
+      const suiviTaille = new ResizeObserver(viser);
+      suiviTaille.observe(formulaire);
+      const lacher = () => suiviTaille.disconnect();
+      ["wheel", "pointerdown", "keydown", "touchstart"].forEach((n) => window.addEventListener(n, lacher, { once: true, passive: true }));
+      setTimeout(lacher, 4000);
+    }
     relirePareFeu().catch(() => {});
     relireVms().catch(() => {});
   }

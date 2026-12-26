@@ -383,7 +383,11 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 if m and m[0] in ("fragment", "activite", "tache"):   # appelés par app.js : la page se recharge
                     return self._json(423, {"erreur": "ForgeWright est verrouillé"})
                 return self._envoyer(200, vues.deverrouiller(self._local(self.path)))
-            if not m:
+            if not m:   # comme un hyperviseur : droit sur ses VM ; la présentation au tout premier lancement seulement
+                if self.app.labs() or adoption.adoptees(self.app.params):
+                    return self._rediriger("/creer#mes-vms")
+                return self._envoyer(200, vues.accueil())
+            if m == ["infos"]:
                 return self._envoyer(200, vues.accueil())
             if m == ["activite"]:
                 taches = list(self.app.taches.values())
@@ -760,9 +764,14 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 raise ValueError("suppression non confirmée")
             arguments.append("--oui")
         libelle = {"demarrer": "Démarrage", "arreter": "Arrêt", "console": "Écran", "instantane": "Instantané",
-                   "supprimer": "Suppression", "reparer": "Réparation"}[action]
-        return self.app.lancer(f"{libelle} de {affiche}", f"vm-{nom}-{machine}", arguments, "/creer#mes-vms", action=action,
+                   "supprimer": "Suppression", "reparer": "Réparation", "ouvrir": "Ouverture depuis ce PC",
+                   "fermer": "Fermeture de l'accès"}[action]
+        if action in ("ouvrir", "fermer") and adoptee:
+            raise ValueError("cette VM n'est pas derrière un pare-feu de ForgeWright")
+        return self.app.lancer(f"{libelle} : {affiche}" if action in ("ouvrir", "fermer") else f"{libelle} de {affiche}",
+                               f"vm-{nom}-{machine}", arguments, "/creer#mes-vms", avec_maitre=action == "ouvrir", action=action,
                                lab="" if adoptee else nom, hyperviseur=hyperviseur,
+                               concerne=(f"lab-{nom}",) if action in ("ouvrir", "fermer") else (),   # le pare-feu peut redémarrer
                                apres=(lambda: projets.oublier(params, projets.cle_adoptee(hyperviseur, machine)))
                                if adoptee and action == "supprimer" else None)
 

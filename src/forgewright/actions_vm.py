@@ -24,7 +24,7 @@ from forgewright.config import Parametres
 from forgewright.reglages import vm_visibles
 
 DELAI_ARRET = 180
-ACTIONS = ("demarrer", "arreter", "console", "instantane", "supprimer", "reparer")
+ACTIONS = ("demarrer", "arreter", "console", "instantane", "supprimer", "reparer", "ouvrir", "fermer")
 
 
 class ErreurAction(Exception):
@@ -240,6 +240,10 @@ def _retirer_du_lab(params: Parametres, cible: Cible, afficher) -> None:
         if fichier:
             fichier.write_text(avant, encoding="utf-8")
         raise
+    if cible.hyperviseur == "virtualbox":
+        from forgewright import passage
+        from forgewright.virtualbox import VirtualBox
+        passage.oublier(VirtualBox(), etat, cible.nom)
     del etat["machines"][cible.nom]
     # Flux et publications gardés dans le plan mémorisé : la prochaine modification les verra en trop et
     # nettoiera les règles du pare-feu.

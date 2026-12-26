@@ -2221,7 +2221,15 @@ def _action_vm(action: str, lab: str, machine: str) -> None:
     params, journal = _contexte()
     try:
         cible = actions_vm.trouver(params, lab, machine)
-        if action in ("supprimer", "reparer"):
+        if action in ("ouvrir", "fermer"):
+            from forgewright import passage
+            if cible.hyperviseur != "virtualbox" or not cible.lab:
+                raise actions_vm.ErreurAction("Ouverture depuis ce PC : prévue pour les VM d'une infra VirtualBox.")
+            if action == "ouvrir":
+                passage.ouvrir(params, _maitre(), cible.lab, cible.nom, afficher=typer.echo)
+            else:
+                passage.fermer(params, cible.lab, cible.nom, afficher=typer.echo)
+        elif action in ("supprimer", "reparer"):
             getattr(actions_vm, action)(params, cible, afficher=typer.echo)
         else:
             getattr(actions_vm, action)(cible, afficher=typer.echo)
@@ -2259,6 +2267,18 @@ def machine_instantane(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> Non
 def machine_reparer(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
     """Rend à VirtualBox une VM « introuvable » dont les fichiers sont toujours là (aucun fichier effacé)."""
     _action_vm("reparer", lab, machine)
+
+
+@machine_app.command("ouvrir")
+def machine_ouvrir(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Ouvre GLPI ou Nextcloud depuis ce PC, à travers le pare-feu (VirtualBox). Une cible à la fois par projet."""
+    _action_vm("ouvrir", lab, machine)
+
+
+@machine_app.command("fermer")
+def machine_fermer(lab: str = LAB_OU_ADOPTEE, machine: str = MACHINE) -> None:
+    """Referme l'accès ouvert par « forgewright machine ouvrir »."""
+    _action_vm("fermer", lab, machine)
 
 
 @machine_app.command("supprimer")

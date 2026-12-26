@@ -102,6 +102,8 @@ def port_libre(candidats: tuple[int, ...], pris: set[int]) -> int:
         if port in pris:
             continue
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as essai:
+            if os.name != "nt":   # sous Linux, un port tout juste refermé resterait « pris » une minute
+                essai.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 essai.bind(("127.0.0.1", port))
             except OSError:
@@ -154,12 +156,13 @@ def interface_pont(vbox: VirtualBox) -> str:
     return choisie["Name"]
 
 
-def ports_web(params: Parametres) -> int:
+def ports_web(params: Parametres, prefere: int = 0) -> int:
     """Port du PC (127.0.0.1) libre pour ouvrir le site d'une machine en NAT, que le PC ne joint pas directement."""
     pris = {port for autre in labs_deployes(params) for port in lire_etat(params, autre).get("acces", {}).values()}
     pris |= {m["port_web"] for autre in labs_deployes(params)
              for m in lire_etat(params, autre)["machines"].values() if m.get("port_web")}
-    return port_libre(PORTS_HTTP[1:] + tuple(range(8081, 8100)), pris)
+    pris |= {(lire_etat(params, autre).get("passage") or {}).get("port") for autre in labs_deployes(params)} - {prefere, None, 0}
+    return port_libre(((prefere,) if prefere else ()) + PORTS_HTTP[1:] + tuple(range(8081, 8100)), pris)
 
 
 def options_vm(vm: VMPlanifiee, lab: str, pont: str = "") -> list[str]:
@@ -755,7 +758,8 @@ def instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None =
     debut = horloge.secondes()
     photographier(vbox, etat, machines, nom, afficher)
     etat.setdefault("instantanes", {})[nom] = {"date": datetime.now().isoformat(timespec="seconds"),
-                                               "roles": {n: list(m.get("roles", [])) for n, m in machines.items()}}
+                                               "roles": {n: list(m.get("roles", [])) for n, m in machines.items()},
+                                               "passage": dict(etat.get("passage") or {})}
     ecrire_etat(params, etat)
     return horloge.secondes() - debut
 
@@ -788,6 +792,9 @@ def restaurer(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None = 
         vbox.attendre_arret(m["vm"], 120, eteindre_ensuite=True)
         vbox.vbox("snapshot", m["vm"], "restore", nom, delai=900)
         m["roles"] = list(comprises[n])
+    if any(etat["machines"][n]["modele"] == "opnsense" for n in comprises if n in etat["machines"]):
+        # L'accès depuis ce PC vit dans le pare-feu : il redevient ce qu'il était au moment de l'instantané.
+        etat["passage"] = dict(etat["instantanes"][nom].get("passage") or {})
     ecrire_etat(params, etat)
     for n in reversed(ordre_arret(etat, set(comprises))):
         if n in etat["machines"]:

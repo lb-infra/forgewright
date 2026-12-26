@@ -56,16 +56,25 @@
 </section>
 
 <section id="fonctionnement">
-  <h2>DE LA DESCRIPTION AU LAB VÉRIFIÉ</h2>
+  <h2>COMMENT ÇA MARCHE</h2>
   <div class="grille">
-    <div class="panneau etape"><div class="ligne"><span class="icone">I</span><h3>DÉCRIRE</h3></div>
-      <p>Un fichier YAML : zones réseau, machines, rôles et services. Contrôlé avant tout déploiement.</p></div>
-    <div class="panneau etape"><div class="ligne"><span class="icone">II</span><h3>FORGER</h3></div>
-      <p>Clones des modèles, pare-feu configuré, puis les rôles dans l'ordre : annuaire, DNS, DHCP, bases, applications.</p></div>
-    <div class="panneau etape"><div class="ligne"><span class="icone">III</span><h3>VÉRIFIER</h3></div>
-      <p>Flux autorisés et bloqués testés depuis chaque machine, services et publication HTTPS contrôlés.</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">I</span><h3>CHOISIR</h3></div>
+      <p>Une VM seule pour essayer, ou une infra avec son pare-feu et ses zones réseau.</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">II</span><h3>COCHER</h3></div>
+      <p>Ce que chaque machine doit faire : Active Directory, DHCP, GLPI, Nextcloud, reverse proxy HTTPS...</p></div>
+    <div class="panneau etape"><div class="ligne"><span class="icone">III</span><h3>FORGER</h3></div>
+      <p>ForgeWright crée les machines, les configure, puis teste les flux autorisés et bloqués.</p></div>
     <div class="panneau etape"><div class="ligne"><span class="icone">IV</span><h3>S'ENTRAÎNER</h3></div>
-      <p>Sujets d'épreuve E6 tirés au sort, pannes injectées, minutage des phases et recette automatique.</p></div>
+      <p>Le TP terminé, un clic ramène tout au point de départ pour le refaire. Sujets E6 et pannes en ligne de commande.</p></div>
+  </div>
+</section>
+
+<section id="premiers-pas">
+  <h2>PREMIERS PAS</h2>
+  <div class="grille">
+    <div class="panneau brique"><h3>1. L'hyperviseur</h3><p>VirtualBox ou VMware Workstation Pro, gratuits : ForgeWright détecte celui qui est installé.</p></div>
+    <div class="panneau brique"><h3>2. Le mot de passe maître</h3><p>Choisi à la première ouverture. Il protège les mots de passe des machines et n'est écrit nulle part.</p></div>
+    <div class="panneau brique"><h3>3. Les modèles de VM</h3><p>ForgeWright les construit une seule fois. Ensuite, une nouvelle machine se crée en quelques minutes.</p></div>
   </div>
 </section>
 
@@ -79,6 +88,7 @@
       <li><b>Avancement en direct</b> : barres de progression des téléchargements, constructions et déploiements.</li>
       <li><b>Rangement par projet</b> : volets à ouvrir ou replier, retour au point de départ pour refaire un TP, schéma réseau à télécharger.</li>
       <li><b>Gestion des VM</b> : état, démarrage, arrêt, écran dans l'hyperviseur, instantané, modifications avec retour arrière ; les VM créées sans ForgeWright aussi.</li>
+      <li><b>GLPI et Nextcloud dans votre navigateur</b>, à travers le pare-feu du lab, sous VirtualBox.</li>
       <li><b>Fiche de chaque machine</b> : rôle, adresses, services, comptes ; mots de passe à la demande.</li>
       <li><b>Évolutif</b> : machines libres depuis un ISO, paquets et scripts personnalisés, exemples prêts à l'emploi.</li>
     </ul>

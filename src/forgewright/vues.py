@@ -26,7 +26,8 @@ DUREES = {"debian13": "15 min", "opnsense": "10 à 15 min", "winserver2025-core"
 EN_COURS = {"demarrer": "Démarrage en cours", "arreter": "Arrêt en cours", "console": "Ouverture en cours",
             "instantane": "Instantané en cours", "supprimer": "Suppression en cours", "detruire": "Suppression en cours",
             "deployer": "Création en cours", "appliquer": "Modification en cours", "verifier": "Contrôles en cours",
-            "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours", "reparer": "Réparation en cours"}
+            "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours", "reparer": "Réparation en cours",
+            "ouvrir": "Ouverture depuis ce PC", "fermer": "Fermeture de l'accès"}
 EXEMPLES_MASQUES = ("essai-proxmox", "essai-web-nextcloud")   # cas particuliers, réservés à la ligne de commande
 
 
@@ -86,8 +87,8 @@ class Vues:
                 + ("<script src='/static/app.js'></script>" if script else "") + "</body></html>")
 
     def page(self, titre: str, contenu: str, actif: str = "", fil: str = "") -> str:
-        onglets = (("/", "accueil", "ACCUEIL"), ("/creer", "creer", "CRÉER MON LAB"), ("/modeles", "modeles", "MODÈLES"),
-                   ("/guide", "guide", "GUIDE"))
+        onglets = (("/creer#mes-vms", "vms", "MES VMS"), ("/creer", "creer", "CRÉER MON LAB"), ("/modeles", "modeles", "MODÈLES"),
+                   ("/guide", "guide", "GUIDE"), ("/infos", "accueil", "INFOS"))
         nav = "".join(f"<a href='{lien}'{' class=actif aria-current=page' if cle == actif else ''}>{libelle}</a>"
                       for lien, cle, libelle in onglets)
         verrou = ("<form method='post' action='/verrouiller'><button class='lien' title='Oublie le mot de passe "
@@ -180,7 +181,7 @@ class Vues:
         etat = badge("tu peux commencer", "ok") if pret else badge("il manque un modèle" if installes else "il manque un hyperviseur", "attention")
         visible = reglages.lire(self.params)["vm_visibles"]
         reglage = (
-            "<form method='post' action='/reglages' class='entre reglage'><input type='hidden' name='retour' value='/'>"
+            "<form method='post' action='/reglages' class='entre reglage'><input type='hidden' name='retour' value='/infos'>"
             f"<input type='hidden' name='vm_visibles' value='{'0' if visible else '1'}'>"
             f"<span>Au démarrage d'une VM, sa fenêtre {'<b>s’ouvre</b>' if visible else '<b>reste cachée</b>'}.</span>"
             f"<button class='lien'>{'La cacher' if visible else 'L’ouvrir'}</button></form>")
@@ -204,7 +205,7 @@ class Vues:
             f"<h2 class='blanc'>Ce PC</h2>{jauge('Mémoire', pc['memoire_dispo'], pc['memoire_totale'])}"
             f"{jauge('Disque', pc['disque_libre'], pc['disque_total'])}{reglage}</div></section>"
             f"<h2 class='grand-titre'>Comment ça marche</h2><ol class='etapes'>{cartes}</ol>")
-        return self.page("Accueil", contenu, "accueil")
+        return self.page("Infos", contenu, "accueil")
 
     def guide(self) -> str:
         sommaire = "".join(f"<li><a href='#{cle}'>{e(titre)}</a></li>" for cle, titre, _ in guide.SECTIONS)
@@ -795,7 +796,34 @@ class Vues:
         tableau = (f"<div class='defile'><table><thead><tr><th scope='col'>Pour</th><th scope='col'>Identifiant</th><th scope='col'>Mot de passe</th></tr></thead>"
                    f"<tbody>{comptes}</tbody></table></div>" if comptes else "<p class='discret'>Aucun compte créé par ForgeWright : système installé par toi.</p>")
         publies = self._acces(hyperviseur, plan) if set(vm.services) & {"glpi", "nextcloud", "reverse-proxy"} else ""
-        return self._panneau("Connexion à", machine, f"<dl class='cases'>{cases}</dl>{tableau}{publies}")
+        porte = self._ouvrir_depuis_ce_pc(nom, machine) if hyperviseur == "virtualbox" else ""
+        return self._panneau("Connexion à", machine, f"{porte}<dl class='cases'>{cases}</dl>{tableau}{publies}")
+
+    def _ouvrir_depuis_ce_pc(self, lab: str, machine: str) -> str:
+        """GLPI ou Nextcloud dans le navigateur de ce PC, à travers le pare-feu (voir passage.py)."""
+        from forgewright import passage
+        from forgewright import virtualbox_lab as vl
+
+        etat = vl.lire_etat(self.params, lab)
+        service = passage.site(etat, machine)
+        if not service:
+            return ""
+        titre, base, pf = passage.SITES[service], f"/lab/virtualbox/{e(q(lab))}/vm/{e(q(machine))}", passage.pare_feu(etat)
+        lien = passage.adresse(etat, machine)
+        if lien:
+            return (f"<div class='bloc doux porte'><div><span class='discret'>{titre}, depuis ce PC</span><b class='mono'>{e(lien)}</b>"
+                    "<span class='discret'>Accessible depuis ce PC seulement. "
+                    f"<button type='button' class='lien' data-action='{base}/fermer'>Fermer l’accès</button></span></div>"
+                    f"<a class='bouton petit' href='{e(lien)}' target='_blank' rel='noopener'>Ouvrir {titre}</a></div>")
+        if passage.pret(etat, machine):
+            note = "Accès immédiat : le passage est déjà prêt."
+        else:
+            autre = etat.get("passage") or {}
+            note = (f"{e(pf)} redémarre pour ouvrir le passage : 1 à 2 min, la première fois seulement. Il reprend les règles de ForgeWright : "
+                    "<b>celles que tu as ajoutées toi-même dans OPNsense seront effacées</b>."
+                    + (f" L'accès à {e(autre['machine'])} se fermera." if autre.get("ouvert") else ""))
+        return (f"<div class='bloc doux porte'><div><b>{titre} dans ton navigateur</b><span class='discret'>{note}</span></div>"
+                f"<button type='button' class='petit' data-action='{base}/ouvrir'>Ouvrir depuis ce PC</button></div>")
 
     def plus(self, hyperviseur: str, nom: str, machine: str) -> str:
         """Actions moins courantes d'une VM."""

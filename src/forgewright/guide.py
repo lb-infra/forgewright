@@ -69,6 +69,12 @@ SECTIONS = [
      "même.</li><li><b>Nom NetBIOS</b> : nom court du domaine, affiché à l'ouverture de session (LAB\\utilisateur).</li></ul>"),
     ("mesvms", "Mes VMs",
      "<ul><li><b>Écran</b> ouvre la fenêtre de la VM dans l'hyperviseur, et la démarre si besoin.</li><li><b>Connexion</b> donne l'adresse, les liens, l'identifiant et le mot de passe.</li><li><b>Plus...</b> : instantané, modification, changement de projet, vérification, suppression.</li><li><b>Fin de séance</b> éteint proprement toutes les VM, tous projets confondus.</li></ul>"),
+    ("navigateur", "Ouvrir GLPI ou Nextcloud depuis ton PC",
+     "<p>Le réseau d'un projet est isolé : ton PC ne voit pas ses machines, comme un serveur d'entreprise vu d'Internet. Dans "
+     "<b>Connexion</b>, « Ouvrir depuis ce PC » crée un passage à travers le pare-feu, utilisable depuis ton PC seulement "
+     "(VirtualBox).</p><p>La première fois, le pare-feu redémarre et reprend les règles de ForgeWright : fais-le avant d'ajouter "
+     "les tiennes dans OPNsense, sinon elles seront effacées. Ensuite, ouvrir et fermer est immédiat. Un seul site à la fois par "
+     "projet, et « Revenir au départ » remet l'accès comme il était au moment du point de départ.</p>"),
     ("depart", "Revenir au départ",
      "<p>À la fin de chaque création, ForgeWright garde un <b>point de départ</b> : une photo de toutes les VM du projet. Dans <b>Gérer</b>, « Revenir au départ » les y ramène, pour refaire un TP autant de fois que tu veux. Ce que tu as fait depuis dans ces VM est perdu.</p><p>Le point de départ est refait après chaque modification de l'infra. « Refaire le point de départ » le prend maintenant, par exemple après avoir préparé un exercice.</p><p>Sous VirtualBox, les VM s'éteignent proprement le temps de cette photo, puis se rallument. Sous VMware, elle comprend la mémoire des VM allumées et prend donc plus de place.</p>"),
     ("schema", "Le schéma réseau",

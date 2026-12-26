@@ -193,8 +193,37 @@ def test_ressources_statiques(interface):
 
 # Pages ---------------------------------------------------------------------------------------------------
 
+def test_ouvre_sur_les_vms_presentation_au_premier_lancement(interface, virtualbox, monkeypatch):
+    from forgewright import adoption
+    monkeypatch.setattr(interface, "labs", lambda: [])
+    monkeypatch.setattr(adoption, "adoptees", lambda *a: [])
+    assert "Premiers pas" in requete(interface, "/", cookie=interface.session)[2]
+    monkeypatch.setattr(interface, "labs", lambda: [{"nom": "tp"}])
+    statut, entetes, _ = requete(interface, "/", cookie=interface.session)
+    assert statut == 303 and entetes["Location"] == "/creer#mes-vms"
+
+
+def test_connexion_ouvrir_glpi_depuis_ce_pc(interface, virtualbox, lancements):
+    from forgewright import virtualbox_lab as vl
+    lab_glpi(interface)
+    etat = vl.lire_etat(interface.params, "test-assistant")
+    voir = lambda: requete(interface, "/fragment/vm/virtualbox/test-assistant/SRV-GLPI/connexion", cookie=interface.session)[2]  # noqa: E731
+    adresse = etat["machines"]["SRV-GLPI"]["adresse"].split("/")[0]
+    page = voir()
+    assert "Ouvrir depuis ce PC" in page and "seront effacées" in page
+    etat["passage"] = {"machine": "SRV-GLPI", "cible": adresse, "port": 8080, "ouvert": True}
+    vl.ecrire_etat(interface.params, etat)
+    page = voir()
+    assert "href='http://127.0.0.1:8080'" in page and "Fermer l’accès" in page and "seront effacées" not in page
+    etat["passage"]["ouvert"] = False
+    vl.ecrire_etat(interface.params, etat)
+    assert "Accès immédiat" in voir()
+    assert poster(interface, "/lab/virtualbox/test-assistant/vm/SRV-GLPI/ouvrir")[0] == 200
+    assert lancements[-1] == (["machine", "ouvrir", "test-assistant", "SRV-GLPI"], True)
+
+
 def test_accueil_guide_et_modeles(interface, virtualbox):
-    page = requete(interface, "/", cookie=interface.session)[2]
+    page = requete(interface, "/infos", cookie=interface.session)[2]
     assert "Premiers pas" in page and "Ce PC" in page and "class='bouton geant' href='/creer'" in page and "Comment ça marche" in page
     guide = requete(interface, "/guide", cookie=interface.session)[2]
     creer = requete(interface, "/creer", cookie=interface.session)[2]
@@ -446,7 +475,7 @@ def test_nouvelle_version_signalee_et_ancienne_instance_fermee(interface, monkey
 
     assert fenetre.version_installee() == interface_version() and not interface.nouvelle_version()
     monkeypatch.setattr(fenetre, "version_installee", lambda: "9.9.9")
-    page = requete(interface, "/", cookie=interface.session)[2]
+    page = requete(interface, "/infos", cookie=interface.session)[2]
     assert "Nouvelle version installée (9.9.9)" in page and "Relancer" in page
     fenetre.noter(interface.params.racine, interface.port, interface.jeton)
     adresse, version = fenetre.deja_lancee(interface.params.racine)

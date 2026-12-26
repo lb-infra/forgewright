@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from forgewright import passage
 from forgewright.modifications import comparer, nouveaux_publies, relais_modifies, resume_plan
 from forgewright.plan import Plan
 from forgewright.topologie import APPLICATIONS_BDD
@@ -37,7 +38,7 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
         return 0
 
     nom_instantane = "avant-" + datetime.now().strftime("%m%d-%H%M")
-    machines_avant = dict(etat["machines"])
+    machines_avant, passage_avant = dict(etat["machines"]), dict(etat.get("passage") or {})
     afficher(f"[étape 1/4] Instantané de sécurité « {nom_instantane} » de chaque machine")
     rallumees = vl.photographier(vbox, etat, machines_avant, nom_instantane, afficher)
     try:
@@ -64,7 +65,7 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
             if nom in rallumees:   # éteinte par l'utilisateur avant la modification : elle le reste
                 vbox.demarrer(machine["vm"], visible=_visibles())
             afficher(f"  < {nom} : revenue à son état d'avant{'' if nom in rallumees else ', éteinte'}")
-        etat["machines"], etat["plan"] = machines_avant, deploye
+        etat["machines"], etat["plan"], etat["passage"] = machines_avant, deploye, passage_avant
         vl.ecrire_etat(params, etat)
         raise ErreurLab(f"Modification annulée, le lab est revenu à son état d'avant ({exc}).") from None
 
@@ -75,6 +76,7 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
     for nom in sorted(set(deploye["vms"]) - {vm.nom for vm in plan.vms}):
         if nom in etat["machines"]:
             vbox.supprimer(etat["machines"][nom]["vm"])
+            passage.oublier(vbox, etat, nom)
             del etat["machines"][nom]
             afficher(f"  - {nom} : machine retirée et supprimée")
     vl.ecrire_etat(params, etat)
@@ -91,7 +93,7 @@ def _visibles() -> bool:
     return vm_visibles()
 
 
-def _redemarrer(vbox, nom_vm: str, reglages: list[str], proprietes: dict | None = None) -> None:
+def redemarrer(vbox, nom_vm: str, reglages: list[str], proprietes: dict | None = None) -> None:
     """Arrêt propre, réglages de la VM éteinte (cartes, mémoire...), propriétés invitées, puis redémarrage."""
     vbox.arreter(nom_vm)
     vbox.attendre_arret(nom_vm, 180, eteindre_ensuite=True)
@@ -128,7 +130,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
         avant, apres = deploye["vms"][nom], nouveau["vms"][nom]
         if "memoire" in avant and (avant["memoire"], avant["processeurs"]) != (apres["memoire"], apres["processeurs"]):
             afficher(f"  {nom} : {apres['memoire']} Mo, {apres['processeurs']} vCPU")
-            _redemarrer(vbox, etat["machines"][nom]["vm"],
+            redemarrer(vbox, etat["machines"][nom]["vm"],
                         ["--memory", str(apres["memoire"]), "--cpus", str(apres["processeurs"])])
             # Pas attendre_prets : la VM ne signale « prête » qu'à son tout premier démarrage, déjà passé ici.
             vl.attendre_reponse(vbox, etat, [nom], mot_de_passe, afficher)
@@ -144,7 +146,7 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
                          "/var/lib/forgewright/premier-demarrage.fait"):
             raise ErreurLab(f"{nom} : préparation du déplacement impossible (compte forgewright refusé).")
         machine["pret"] = False
-        _redemarrer(vbox, machine["vm"], vl.options_vm(vm, plan.lab, vl.interface_pont(vbox) if vm.cartes[0].reseau == "pont" else ""), vl.proprietes(vm, mot_de_passe, plan))
+        redemarrer(vbox, machine["vm"], vl.options_vm(vm, plan.lab, vl.interface_pont(vbox) if vm.cartes[0].reseau == "pont" else ""), vl.proprietes(vm, mot_de_passe, plan))
         vl.attendre_prets(vbox, etat, [nom], afficher, delai=600)
         machine.update(adresse=vm.cartes[0].adresse, segment=vm.cartes[0].reseau, zone=vm.cartes[0].zone,
                        passerelle=vm.passerelle)
@@ -189,11 +191,22 @@ def _appliquer(params, journal, plan, fichier, maitre, examen, deploye, vbox, af
         options = vl.options_vm(pare_feu, plan.lab)
         if plan.proxy:
             etat["acces"] = etat.get("acces") or vl.ports_publication(params, plan.lab)
-            options += vl.options_publication(etat["acces"])
+            posees = passage.regles_nat(vbox, machine["vm"])   # une redirection du même nom serait refusée
+            regles = vl.options_publication(etat["acces"])
+            options += [x for i in range(0, len(regles), 2) if regles[i + 1].split(",")[0] not in posees for x in regles[i:i + 2]]
         valeurs = vl.proprietes(pare_feu, mot_de_passe, plan)
+        ouvert = etat.get("passage") or {}
+        if ouvert.get("cible"):   # accès depuis ce PC : suit la machine, ou laisse la place au reverse proxy
+            suivie = etat["machines"].get(ouvert["machine"])
+            if plan.proxy or not suivie or ouvert["machine"] not in par_nom:
+                passage.retirer_porte(vbox, machine["vm"])
+                etat["passage"] = {}
+            else:
+                ouvert["cible"] = suivie["adresse"].split("/")[0]
+                valeurs["publication"] = f"{ouvert['cible']}|"
         valeurs["generation"] = str(generation)
         machine["pret"] = False
-        _redemarrer(vbox, machine["vm"], options, valeurs)
+        redemarrer(vbox, machine["vm"], options, valeurs)
         vl.attendre_prets(vbox, etat, [pare_feu.nom], afficher, delai=600)
         etat["generation_pare_feu"] = generation
         etat["cartes_pare_feu"] = [c.zone for c in pare_feu.cartes]

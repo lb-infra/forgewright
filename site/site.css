@@ -83,5 +83,7 @@ details summary{cursor:pointer;font-family:var(--titre);font-weight:800;font-siz
 details p{color:var(--texte-2);font-size:14px;margin:12px 0 0}
 footer{max-width:1240px;margin:0 auto;padding:26px 40px 40px;border-top:1px solid rgba(232,184,102,.18);display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;font-size:14px;color:#eadfd2}
 :focus-visible{outline:2px solid var(--or);outline-offset:3px}
+@media (max-width:1180px){header .ligne{gap:28px}nav{gap:6px 20px;font-size:12px;letter-spacing:.08em}}
+@media (max-width:980px){nav{display:none}}
 @media (max-width:720px){header{position:static;padding-top:10px;padding-bottom:10px}header,main,footer{padding-left:18px;padding-right:18px}h1{font-size:36px}h2{font-size:24px}nav{display:none}.heros{padding-top:36px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

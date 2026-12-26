@@ -3,6 +3,17 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## 2.7.0 - 26/12/2026
+
+- **Ouvrir depuis ce PC** (VirtualBox) : GLPI ou Nextcloud s'ouvre dans le navigateur, à travers le pare-feu du projet. L'accès
+  n'existe que sur ce PC (127.0.0.1), se ferme d'un clic et se rouvre sans attendre. Commandes `forgewright machine ouvrir` et
+  `fermer`.
+- **Ouverture directe sur Mes VMs** : l'ancien accueil devient l'onglet « Infos » ; il ne s'affiche plus qu'au tout premier
+  lancement. Nouvel onglet « Mes VMs ».
+- **Site** : fonctionnement et premiers pas présentés comme dans l'application ; menu lisible dans une fenêtre étroite.
+- Correction : ajouter une zone ou une machine à un projet VirtualBox déjà publié en HTTPS tentait de recréer des redirections
+  existantes.
+
 ## 2.6.8 - 26/12/2026
 
 Première version publiée depuis la 2.3.0 : ForgeWright s'utilise maintenant sans ligne de commande.
