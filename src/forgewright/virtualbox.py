@@ -281,15 +281,21 @@ class VirtualBox:
             return
         self.vbox("controlvm", nom, "poweroff" if force else "acpipowerbutton", delai=120)
 
-    def attendre_arret(self, nom: str, delai: int, eteindre_ensuite: bool = False, afficher=None) -> None:
+    def attendre_arret(self, nom: str, delai: int, eteindre_ensuite: bool = False, afficher=None, insister: bool = False) -> None:
+        """insister : après « arreter », appuie à nouveau sur le bouton d'alimentation toutes les 20 s. Un système qui
+        démarre encore n'écoute pas ce bouton, et l'appui est perdu (constaté : Debian à la 19e seconde, 3 min d'attente
+        pour rien). Une fois l'arrêt commencé, un appui de plus est sans effet."""
         debut = horloge.secondes()
-        limite, prochain = debut + delai, debut + 15
+        limite, prochain, appui = debut + delai, debut + 15, debut + 20
         while horloge.secondes() < limite:
             if self.etat(nom) in ETEINTE:
                 return
             if afficher and horloge.secondes() >= prochain:
                 afficher(f"  ... {nom} s'éteint encore ({horloge.secondes() - debut:.0f} s)")
                 prochain += 15
+            if insister and horloge.secondes() >= appui:
+                self.vbox("controlvm", nom, "acpipowerbutton", accepter_echec=True)   # elle vient peut-être de s'éteindre
+                appui += 20
             time.sleep(5)
         if eteindre_ensuite:
             if afficher:

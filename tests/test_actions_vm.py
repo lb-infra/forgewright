@@ -28,7 +28,7 @@ class FauxVBox:
     def arreter(self, nom, force=False, afficher=None):
         self.appels.append(("arreter", nom))
 
-    def attendre_arret(self, nom, delai, eteindre_ensuite=False, afficher=None):
+    def attendre_arret(self, nom, delai, eteindre_ensuite=False, afficher=None, insister=False):
         afficher(f"  ... {nom} s'éteint encore (15 s)")
 
     def supprimer(self, nom):

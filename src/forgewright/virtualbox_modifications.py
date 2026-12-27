@@ -83,7 +83,7 @@ def appliquer(params, journal, plan: Plan, fichier, maitre: str, examen: bool, v
     if not set(etat["machines"]) - set(machines_avant):   # une VM ajoutée, elle, a besoin de son pare-feu
         for nom in vl.ordre_arret(etat, set(etat["machines"]) - set(rallumees)):
             vbox.arreter(etat["machines"][nom]["vm"])
-            vbox.attendre_arret(etat["machines"][nom]["vm"], 180, eteindre_ensuite=True)
+            vbox.attendre_arret(etat["machines"][nom]["vm"], 180, eteindre_ensuite=True, insister=True)
             afficher(f"  - {nom} : éteinte, comme avant la modification")
     return len(changements)
 
@@ -96,7 +96,7 @@ def _visibles() -> bool:
 def redemarrer(vbox, nom_vm: str, reglages: list[str], proprietes: dict | None = None) -> None:
     """Arrêt propre, réglages de la VM éteinte (cartes, mémoire...), propriétés invitées, puis redémarrage."""
     vbox.arreter(nom_vm)
-    vbox.attendre_arret(nom_vm, 180, eteindre_ensuite=True)
+    vbox.attendre_arret(nom_vm, 180, eteindre_ensuite=True, insister=True)
     if reglages:
         vbox.regler(nom_vm, *reglages)
     if proprietes:

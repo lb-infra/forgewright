@@ -246,3 +246,27 @@ def test_vm_reservee_pendant_son_ouverture():
     assert v.systeme_demarre("srv") is False   # pas d'exception
     with pytest.raises(ErreurVirtualBox):
         v.etat("srv")
+
+
+def test_bouton_d_alimentation_repete_si_le_systeme_demarre_encore(monkeypatch):
+    # Constaté : Debian rallumée 19 s plus tôt n'écoutait pas encore le bouton, l'arrêt n'arrivait jamais.
+    from forgewright import horloge
+    heure, appuis = [0.0], []
+    monkeypatch.setattr(horloge, "secondes", lambda: heure[0])
+    monkeypatch.setattr("time.sleep", lambda s: heure.__setitem__(0, heure[0] + s))
+
+    def executer(commande, delai):
+        c = commande[2:]
+        if c[0] == "controlvm":
+            appuis.append(heure[0])
+            return 0, ""
+        eteinte = any(a >= 15 for a in appuis)
+        return 0, f'VMState="{"poweroff" if eteinte else "running"}"'
+    v = VirtualBox(Path("VBoxManage.exe"), executer=executer)
+    v.arreter("vm")
+    v.attendre_arret("vm", 180, insister=True)
+    assert appuis == [0, 20]
+    appuis.clear()
+    with pytest.raises(ErreurVirtualBox, match="ne s'est pas éteinte"):   # sans « insister » (construction d'un modèle) : aucun appui
+        v.attendre_arret("vm", 60)
+    assert not appuis

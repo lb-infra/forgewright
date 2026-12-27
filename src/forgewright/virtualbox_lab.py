@@ -694,7 +694,7 @@ def photographier(vbox: VirtualBox, etat: dict, noms, nom: str, afficher=print) 
         for n in allumees:
             vbox.arreter(vm[n], afficher=afficher)
             eteintes.append(n)
-            vbox.attendre_arret(vm[n], DELAI_ARRET, afficher=afficher)
+            vbox.attendre_arret(vm[n], DELAI_ARRET, afficher=afficher, insister=True)
         for n in ordre:
             vbox.prendre_instantane_eteinte(vm[n], nom)
             pris.append(n)
@@ -829,7 +829,7 @@ def arreter(params: Parametres, lab: str, vbox: VirtualBox | None = None, affich
             echecs.append(str(exc))
     for nom, vm in demandees:
         try:
-            vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
+            vbox.attendre_arret(vm, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher, insister=True)
             afficher(f"  - {nom} : arrêtée")
         except ErreurVirtualBox as exc:
             echecs.append(str(exc))

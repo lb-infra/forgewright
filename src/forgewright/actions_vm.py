@@ -112,7 +112,7 @@ def arreter(cible: Cible, afficher=print) -> None:
     from forgewright.virtualbox import VirtualBox
     vbox = VirtualBox()
     vbox.arreter(cible.ref, afficher=afficher)
-    vbox.attendre_arret(cible.ref, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher)
+    vbox.attendre_arret(cible.ref, DELAI_ARRET, eteindre_ensuite=True, afficher=afficher, insister=True)
     afficher(f"{cible.nom} arrêtée.")
 
 
@@ -156,7 +156,7 @@ def instantane(cible: Cible, afficher=print) -> str:
         if allumee:
             afficher(f"{cible.nom} s'éteint proprement, elle sera rallumée juste après.")
             vbox.arreter(cible.ref, afficher=afficher)
-            vbox.attendre_arret(cible.ref, DELAI_ARRET, afficher=afficher)
+            vbox.attendre_arret(cible.ref, DELAI_ARRET, afficher=afficher, insister=True)
         try:
             vbox.prendre_instantane_eteinte(cible.ref, nom)
         finally:

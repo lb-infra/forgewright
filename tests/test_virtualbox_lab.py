@@ -217,7 +217,7 @@ def test_modification_materiel_ajout_et_retrait_sous_virtualbox(tmp_path, monkey
     commandes, supprimees = [], []
     vbox.vbox = lambda *args, **kw: commandes.append(args) or ""
     vbox.arreter = lambda nom, force=False, afficher=None: vbox.allumees.discard(nom)
-    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None: None
+    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None, insister=False: None
     vbox.prendre_instantane_eteinte = lambda nom, etiquette: (commandes.append(("snapshot", nom, "take", etiquette)), commandes.append(nom in vbox.allumees))
     vbox.supprimer = lambda nom: (supprimees.append(nom), vbox.machines.discard(nom))
     monkeypatch.setattr(vm, "_visibles", lambda: False)
@@ -340,7 +340,7 @@ def test_modifier_un_projet_eteint(tmp_path, monkeypatch, panne):
     monkeypatch.setattr(vm, "_visibles", lambda: False)
     vbox.vbox = lambda *args, **kw: "Value: 10.0.2.15" if args[0] == "guestproperty" else ""   # adresse WAN déjà connue
     vbox.arreter = lambda nom, force=False, afficher=None: vbox.allumees.discard(nom)
-    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None: None
+    vbox.attendre_arret = lambda nom, delai, eteindre_ensuite=False, afficher=None, insister=False: None
     vbox.prendre_instantane_eteinte = lambda nom, etiquette: None
     demarrer = vbox.demarrer
     vbox.demarrer = lambda nom, visible=False: (allume_a.__setitem__(nom, temps[0]), demarrer(nom, visible))
