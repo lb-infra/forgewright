@@ -196,7 +196,11 @@
       finies = d.finies; enCours = d.en_cours;
       if (change && mesVms) await relireTout();
       else if (fini && ($("[data-recharger]") || $("#iso"))) window.location.reload();
-      else if (d.en_cours) { await relireSuivi(); if (suivi && suivi.childElementCount) await relireVms(); }
+      else if (d.en_cours) {
+        await relireSuivi();
+        if (suivi && suivi.childElementCount) await relireVms();
+        if (mesVms && $("[data-suivre]", mesVms)) await relirePanneaux();
+      }
     } catch (e) { /* interface arrêtée : nouvel essai */ }
     minuterie = setTimeout(activite, delai);
   }

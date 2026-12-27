@@ -9,6 +9,7 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - **Partager un projet** : un petit fichier `.forgewright.yml` décrit l'infra, sans mot de passe, disque, image Windows, script ni
   liste d'utilisateurs. « Ouvrir un projet partagé », en haut de Mes VMs, montre ce qui sera créé, les modèles qui manquent et la
   mémoire nécessaire avant de créer quoi que ce soit.
+- **Ouvrir depuis ce PC** : l'avancement s'affiche à la place du bouton, et le site s'ouvre tout seul dans le navigateur une fois prêt.
 - Un fichier reçu est contrôlé : clés et valeurs connues seulement, aucun script ni chemin de fichier.
 - Sécurité : en-têtes HTTP limités à une ligne, TLS 1.2 au minimum pour le contrôle des sites publiés.
 

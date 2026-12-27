@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import webbrowser
 from datetime import datetime
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -820,7 +821,21 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                                lab="" if adoptee else nom, hyperviseur=hyperviseur,
                                concerne=(f"lab-{nom}",) if action in ("ouvrir", "fermer") else (),   # le pare-feu peut redémarrer
                                apres=(lambda: projets.oublier(params, projets.cle_adoptee(hyperviseur, machine)))
-                               if adoptee and action == "supprimer" else None)
+                               if adoptee and action == "supprimer" else
+                               (lambda: self._montrer(params, nom, machine)) if action == "ouvrir" else None)
+
+    @staticmethod
+    def _montrer(params, lab: str, machine: str) -> None:
+        """Site prêt : il s'ouvre dans le navigateur. Une page ne peut pas ouvrir d'onglet une minute après le clic, ForgeWright si."""
+        from forgewright import passage
+        from forgewright import virtualbox_lab as vl
+
+        adresse = passage.adresse(vl.lire_etat(params, lab), machine)
+        try:
+            if adresse:
+                webbrowser.open(adresse)
+        except (OSError, webbrowser.Error):
+            pass   # l'adresse reste affichée dans « Connexion »
 
     def _secrets(self, hyperviseur: str, nom: str) -> dict:
         from forgewright.journal import obtenir_journal

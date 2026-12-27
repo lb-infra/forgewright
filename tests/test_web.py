@@ -220,6 +220,27 @@ def test_connexion_ouvrir_glpi_depuis_ce_pc(interface, virtualbox, lancements):
     assert "Accès immédiat" in voir()
     assert poster(interface, "/lab/virtualbox/test-assistant/vm/SRV-GLPI/ouvrir")[0] == 200
     assert lancements[-1] == (["machine", "ouvrir", "test-assistant", "SRV-GLPI"], True)
+    page = voir()   # pendant l'ouverture : l'avancement remplace le bouton
+    assert "Ouverture de GLPI en cours" in page and "data-suivre" in page and "Ouvrir depuis ce PC</button>" not in page
+
+
+def test_site_pret_ouvert_dans_le_navigateur(interface, virtualbox, monkeypatch):
+    import webbrowser
+
+    from forgewright import virtualbox_lab as vl
+    ouvertes, apres = [], []
+    monkeypatch.setattr(webbrowser, "open", ouvertes.append)
+
+    class Fausse:
+        id = "t1"
+    monkeypatch.setattr(interface, "lancer", lambda *_, **o: apres.append(o["apres"]) or Fausse())
+    lab_glpi(interface)
+    assert poster(interface, "/lab/virtualbox/test-assistant/vm/SRV-GLPI/ouvrir")[0] == 200
+    etat = vl.lire_etat(interface.params, "test-assistant")
+    etat["passage"] = {"machine": "SRV-GLPI", "cible": etat["machines"]["SRV-GLPI"]["adresse"].split("/")[0], "port": 8080, "ouvert": True}
+    vl.ecrire_etat(interface.params, etat)
+    apres[0]()
+    assert ouvertes == ["http://127.0.0.1:8080"]
 
 
 def test_accueil_guide_et_modeles(interface, virtualbox):

@@ -814,6 +814,13 @@ class Vues:
         if not service:
             return ""
         titre, base, pf = passage.SITES[service], f"/lab/virtualbox/{e(q(lab))}/vm/{e(q(machine))}", passage.pare_feu(etat)
+        tache = self.app.derniere(f"vm-{lab}-{machine}")
+        if tache is not None and not tache.fin and tache.action == "ouvrir":
+            t = tache.resume()
+            niveau = barre(t["avancement"], 100) if t["avancement"] is not None else "<span class='barre indeterminee'><span></span></span>"
+            return (f"<div class='bloc doux porte' data-suivre><div><b>Ouverture de {titre} en cours...</b><span class='discret'>"
+                    f"{e((f'Étape {t["etape"]} sur {t["etapes"]} : ' if t['etapes'] else '') + (t['libelle'] or 'démarrage'))}</span>{niveau}"
+                    f"<span class='discret'>1 à 2 min la première fois. {titre} s'ouvrira tout seul dans ton navigateur.</span></div></div>")
         lien = passage.adresse(etat, machine)
         if lien:
             return (f"<div class='bloc doux porte'><div><span class='discret'>{titre}, depuis ce PC</span><b class='mono'>{e(lien)}</b>"
