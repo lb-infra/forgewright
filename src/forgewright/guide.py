@@ -69,6 +69,12 @@ SECTIONS = [
      "même.</li><li><b>Nom NetBIOS</b> : nom court du domaine, affiché à l'ouverture de session (LAB\\utilisateur).</li></ul>"),
     ("mesvms", "Mes VMs",
      "<ul><li><b>Écran</b> ouvre la fenêtre de la VM dans l'hyperviseur, et la démarre si besoin.</li><li><b>Connexion</b> donne l'adresse, les liens, l'identifiant et le mot de passe.</li><li><b>Plus...</b> : instantané, modification, changement de projet, vérification, suppression.</li><li><b>Fin de séance</b> éteint proprement toutes les VM, tous projets confondus.</li></ul>"),
+    ("partage", "Dupliquer ou partager un projet",
+     "<p>Dans <b>Gérer</b>, <b>Dupliquer</b> recrée la même infra à côté, avec des VM neuves, d'autres mots de passe et son propre réseau : "
+     "garde un TP réussi et recommences-en un autre. Ce que tu as configuré à la main dans les VM n'est pas copié.</p>"
+     "<p><b>Partager</b> télécharge un petit fichier <b>.forgewright.yml</b> qui décrit l'infra. Un camarade l'ouvre avec <b>Ouvrir un "
+     "projet partagé</b>, en haut de Mes VMs : il voit ce qui sera créé avant d'accepter. Le fichier ne contient ni mot de passe, ni "
+     "disque, ni image Windows, ni script, ni liste d'utilisateurs, et un fichier reçu ne peut rien faire exécuter.</p>"),
     ("navigateur", "Ouvrir GLPI ou Nextcloud depuis ton PC",
      "<p>Le réseau d'un projet est isolé : ton PC ne voit pas ses machines, comme un serveur d'entreprise vu d'Internet. Dans "
      "<b>Connexion</b>, « Ouvrir depuis ce PC » crée un passage à travers le pare-feu, utilisable depuis ton PC seulement "

@@ -11,7 +11,7 @@ import html
 import urllib.parse
 from pathlib import Path
 
-from forgewright import __version__, adoption, assistant, catalogue, creation, guide, projets, reglages, seance
+from forgewright import __version__, adoption, assistant, catalogue, creation, guide, partage, projets, reglages, seance
 from forgewright.creation import EXPLICATIONS, FONCTIONS, NOMS_MODELES, TAILLES, ZONES_COCHEES
 from forgewright.modeles import CATALOGUE
 from forgewright.ressources_pc import go, resume as ressources
@@ -255,7 +255,12 @@ class Vues:
                    "<div class='ligne'><button type='button' class='lien' data-action='/fin-de-seance' data-fin-seance hidden "
                    "title='Arrête proprement toutes les VM, tous projets confondus'>Fin de séance : tout éteindre</button>"
                    "<button type='button' class='lien' data-replier>Tout replier</button>"
+                   "<button type='button' class='lien' data-ouvrir='ouvrir-projet' aria-expanded='false'>Ouvrir un projet partagé</button>"
                    "<button type='button' class='secondaire petit' data-ouvrir='nouveau-projet' aria-expanded='false'>+ Nouveau projet</button></div></div>"
+                   "<section id='ouvrir-projet' class='detail' hidden><div class='entre'><h4>Ouvrir <em>un projet partagé</em></h4>"
+                   "<button type='button' class='lien' data-ouvrir='ouvrir-projet'>Fermer</button></div><div class='fichier'><span id='fichier-nom'>Choisis le fichier "
+                   "reçu : il se termine par <b>.forgewright.yml</b></span><label class='bouton secondaire petit'>Choisir le fichier"
+                   "<input type='file' id='fichier-projet' accept='.yml,.yaml'></label></div><div id='projet-recu' aria-live='polite'></div></section>"
                    f"{nouveau}<div id='mes-vms-liste'>{self.mes_vms()}</div>"
                    "<details class='volet autres' id='autres'><summary><span class='volet-titre'>Mes autres VM, créées sans ForgeWright</span></summary>"
                    "<div id='autres-contenu' class='volet-corps'><p class='discret'>Recherche des VM...</p></div></details></section>")
@@ -886,8 +891,88 @@ class Vues:
         return self._panneau("Gérer", nom, (
             f"<form method='post' action='{base}/renommer' data-formulaire class='ligne'><label class='en-ligne'>Nom<input type='text' name='nom' "
             f"value='{e(nom)}' maxlength='40' required></label><button class='secondaire petit'>Renommer</button></form>{depart}"
-            f"<div><h5>Documents et réglages</h5><div class='ligne'>{liens}</div></div>"
+            f"{self._reutiliser(identifiant, nom)}<div><h5>Documents et réglages</h5><div class='ligne'>{liens}</div></div>"
             + self._suppression(f"{base}/supprimer", identifiant, "Le projet disparaît, pas ses VM : elles passent dans « Sans projet ».", "Supprimer le projet")))
+
+    def _reutiliser(self, identifiant: str, nom: str) -> str:
+        """Dupliquer et Partager : ce qui est repris, ce qui ne l'est pas, dit avant de cliquer."""
+        base = url_projet(identifiant)
+        sources, sans = partage.descriptions(self.params, identifiant)
+        if not sources:
+            return ""
+        copie = partage.nom_propose(self.params, nom, "copie")
+        compos = partage.preparer(self.params, copie, sources, ici=True)
+        liste = lambda titre, lignes: f"<div><h6>{titre}</h6><ul>{''.join(f'<li>{x}</li>' for x in lignes)}</ul></div>"  # noqa: E731
+        pare_feu = next((c for c in compos if c.donnees.get("zones")), None)
+        nombre = sum(len(c.plan.vms) for c in compos if c.plan)
+        neuf = ([f"le réseau, qui devient <b>10.{pare_feu.donnees['site']['id']}.x.x</b> : les deux projets peuvent tourner ensemble"]
+                if pare_feu else [])
+        neuf += ["les mots de passe", "le contenu des VM : ce que tu y as fait à la main n'est pas copié"]
+        a_part = [f"{e(', '.join(sans))} : VM créée{'s' if len(sans) > 1 else ''} sans ForgeWright, à recopier toi-même"] if sans else []
+        manquants = sorted({m for c in compos for m in c.manquants})
+        avis = self._liste("alerte", "À corriger", [x for c in compos for x in c.erreurs])
+        avis += self._liste("note", "À savoir", [*dict.fromkeys(x for c in compos for x in c.alertes)])
+        if manquants:
+            avis += (f"<p class='note'>Modèle à préparer d'abord : {e(', '.join(NOMS_MODELES[m] for m in manquants))}. "
+                     "La copie sera enregistrée, tu la créeras ensuite.</p>")
+        dupliquer = (f"<form method='post' action='{base}/dupliquer' data-formulaire id='dupliquer-{e(identifiant)}' class='bloc reutiliser' hidden>"
+                     f"<label class='large'>Nom de la copie<input type='text' name='nom' value='{e(copie)}' maxlength='40' required></label>"
+                     "<div class='deux'>" + liste("Repris à l'identique", ["les machines, leurs noms et leurs rôles"]
+                                                  + (["les zones et les règles de base du pare-feu"] if pare_feu else [])
+                                                  + ["la mémoire, les processeurs et les disques"])
+                     + liste("Refait à neuf", neuf + a_part) + f"</div>{avis}"
+                     f"<div class='ligne'><button>{'Enregistrer la copie' if manquants else 'Dupliquer'}</button><span class='discret'>{nombre} VM à créer, "
+                     f"{sum(c.memoire for c in compos) / 1024:g} Go de mémoire en plus quand les deux projets sont allumés.</span></div></form>")
+        legeres, retires = partage.exportables(self.params, identifiant)
+        absents = ["les mots de passe et le contenu des VM", "les images Windows et les disques", "tes scripts et tes listes d'utilisateurs"]
+        bouton = (f"<a class='bouton' href='{base}/partage' download>Télécharger le fichier</a><span class='mono'>{e(partage.nom_fichier(self.params, identifiant))}</span>"
+                  if legeres else "<p class='alerte'>Rien à partager : ces VM viennent de tes propres ISO.</p>")
+        partager = (f"<div id='partager-{e(identifiant)}' class='bloc reutiliser' hidden><p>Un camarade l'ouvre dans son ForgeWright avec "
+                    "« Ouvrir un projet partagé » et obtient la même infra, construite avec ses propres modèles.</p><div class='deux'>"
+                    + liste("Dans le fichier", ["les machines, leurs rôles et leurs ressources", "les zones et les adresses", "le nom de domaine du lab"])
+                    + liste("Jamais dedans", absents) + "</div>"
+                    + (f"<p class='note'>Dans ce projet, ne sera pas partagé : {e(', '.join(retires))}.</p>" if retires else "")
+                    + f"<div class='ligne'>{bouton}</div></div>")
+        return ("<div class='pile'><h5>Réutiliser ce projet</h5><div class='ligne' data-un-seul>"
+                f"<button type='button' class='secondaire petit' data-ouvrir='dupliquer-{e(identifiant)}' aria-expanded='false'>Dupliquer</button>"
+                f"<button type='button' class='secondaire petit' data-ouvrir='partager-{e(identifiant)}' aria-expanded='false'>Partager</button></div>"
+                f"{dupliquer}{partager}</div>")
+
+    def projet_partage(self, nom: str, sources: list[dict], contenu: str) -> str:
+        """Ce que contient un fichier reçu, avant de créer quoi que ce soit."""
+        nom = partage.nom_propose(self.params, nom)
+        compos = partage.preparer(self.params, nom, sources, ici=False)
+        lignes = ""
+        for compo in compos:
+            fonctions = {l.nom: ", ".join(FONCTIONS[f][0].split(" (")[0] for f in FONCTIONS if f in l.fonctions) for l in compo.lignes}
+            site, zones = compo.donnees["site"]["id"], compo.donnees.get("zones") or {}
+            for vm in compo.plan.vms if compo.plan else []:
+                pare_feu = vm.modele == "opnsense"
+                zone = next((m["zone"] for m in compo.donnees["machines"] if m["nom"] == vm.nom), "")
+                etat = "<a href='/modeles'>à préparer</a>" if vm.modele in compo.manquants else "<span class='ok'>prêt</span>"
+                lignes += (f"<tr><th scope='row'>{e(vm.nom)}</th><td>{e(NOMS_MODELES.get(vm.modele, vm.modele))}</td>"
+                           f"<td>{e('zones ' + ', '.join(zones) if pare_feu else fonctions.get(vm.nom) or '-')}</td>"
+                           f"<td>{f'10.{site}.x.x' if pare_feu else e(RESEAUX_SIMPLES.get(zone, zone))}</td><td>{etat}</td></tr>")
+        manquants = sorted({m for c in compos for m in c.manquants})
+        erreurs = [x for c in compos for x in c.erreurs]
+        pc = ressources(self.params.racine)
+        memoire = sum(c.memoire for c in compos)
+        reste = pc["memoire_dispo"] - memoire * 1024**2
+        avis = self._liste("alerte", "À corriger", erreurs) + self._liste("note", "À savoir", [*dict.fromkeys(x for c in compos for x in c.alertes)])
+        if manquants:
+            avis += (f"<p class='note'><b>À préparer : {e(', '.join(NOMS_MODELES[m] for m in manquants))}.</b> Enregistre le projet, prépare "
+                     "ce qui manque dans l'onglet Modèles, puis clique sur « Terminer » : le projet t'attendra dans Mes VMs.</p>")
+        principal = ("<button name='suite' value='enregistrer'>Enregistrer le projet</button>" if manquants else
+                     f"<button name='suite' value='creer'{' disabled' if erreurs else ''}>Créer les VM</button>")
+        voir = "<button name='suite' value='modifier' class='lien'>Voir ou modifier avant</button>" if len(compos) == 1 and not erreurs else ""
+        libre = f"Il restera environ <b>{go(reste)}</b>." if reste > 0 else f"<b class='ko'>Pas assez de mémoire libre</b> ({go(pc['memoire_dispo'])} en ce moment)."
+        return (f"<form method='post' action='/partage/ouvrir' data-formulaire class='pile'><input type='hidden' name='contenu' value='{e(contenu)}'>"
+                f"<label class='large'>Nom du projet<input type='text' name='nom' value='{e(nom)}' maxlength='40' required></label>"
+                f"<h5>Ce qui sera créé sous {e(LIBELLES[compos[0].donnees['hyperviseur']])}</h5><div class='defile'><table class='vms'><thead><tr>"
+                f"{''.join(f'<th scope=col>{t}</th>' for t in ('Nom', 'Système', 'Rôle', 'Réseau', 'Modèle sur ce PC'))}</tr></thead><tbody>{lignes}</tbody></table></div>{avis}"
+                "<p class='discret'>Les mots de passe seront créés sur ce PC. Le fichier ne peut lancer aucun script : ForgeWright n'y lit que la "
+                f"description de l'infra.</p><div class='ligne'>{principal}{voir}<span class='discret'>{sum(len(c.plan.vms) for c in compos if c.plan)} VM, "
+                f"environ <b>{memoire / 1024:g} Go</b> de mémoire. {libre}</span></div></form>")
 
     def schema(self, identifiant: str) -> str:
         nom, base = projets.nom(self.params, identifiant), url_projet(identifiant)

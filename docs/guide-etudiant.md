@@ -50,7 +50,7 @@ donne trois commandes à copier dans un PowerShell normal (pas en administrateur
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.7.0/forgewright-2.7.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.8.0/forgewright-2.8.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -250,7 +250,7 @@ fermeture (ou « Verrouiller »). Quand une tâche tourne, une pastille en bas �
 | Créer mon lab, Mes VMs | page ouverte au lancement, sur Mes VMs ; les deux onglets mènent au haut et au bas de la même page |
 | Infos | premiers pas, ressources du PC, « Comment ça marche » (affichée d'office au tout premier lancement) |
 | Créer mon lab | à gauche, « Mon PC » (hyperviseur, pare-feu du projet, mémoire, disque) ; à droite, le projet, puis l'onglet « Une VM » ou « Une infra », le bouton Créer et le suivi |
-| Mes VMs (bas de la même page) | VM rangées par projet : démarrer, arrêter, écran, connexion (adresse et mots de passe), plus (instantané, modification, suppression) ; « Gérer » un projet : point de départ, schéma réseau, nom ; « Fin de séance » éteint tout |
+| Mes VMs (bas de la même page) | VM rangées par projet : démarrer, arrêter, écran, connexion (adresse et mots de passe), plus (instantané, modification, suppression) ; « Gérer » un projet : point de départ, dupliquer, partager, schéma réseau, nom ; « Fin de séance » éteint tout |
 | Modèles | préparer un modèle, ajouter un ISO Windows |
 | Guide | explication de chaque champ ; les « ? » y mènent |
 

@@ -33,7 +33,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from forgewright import __version__, adoption, assistant, catalogue, creation, fenetre, projets, reglages
+from forgewright import __version__, adoption, assistant, catalogue, creation, fenetre, partage, projets, reglages
 from forgewright.config import Parametres
 
 COOKIE = "forgewright_session"
@@ -425,6 +425,11 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 fichier = f"schema-{projets.slug(projets.nom(self.app.params, projet))}.svg"
                 return self._envoyer(200, vues.schema_svg(projet), {"Content-Disposition": f'attachment; filename="{fichier}"'}
                                      if q("telecharger") else None, type_contenu="image/svg+xml")
+            if len(m) == 3 and m[0] == "projet" and m[2] == "partage":
+                projet = self._projet(m[1])
+                return self._envoyer(200, partage.exporter(self.app.params, projet),
+                                     {"Content-Disposition": f'attachment; filename="{partage.nom_fichier(self.app.params, projet)}"'},
+                                     type_contenu="application/yaml; charset=utf-8")
             if m in (["gestion"], ["taches"]):   # anciennes adresses
                 return self._rediriger("/creer#mes-vms")
             if m[0] == "infra" and len(m) == 2:
@@ -524,6 +529,13 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 return self._apercu(champs)
             if m == ["creer"]:
                 return self._creer(champs, champ)
+            if m == ["partage", "lire"]:
+                nom, sources = partage.lire(champs.get("contenu", [""])[0])
+                return self._json(200, {"html": self._vues().projet_partage(nom, sources, champs["contenu"][0])})
+            if m == ["partage", "ouvrir"]:
+                return self._reutiliser(champ("nom"), partage.lire(champs.get("contenu", [""])[0])[1], champ("suite"), ici=False)
+            if len(m) == 3 and m[0] == "projet" and m[2] == "dupliquer":
+                return self._reutiliser(champ("nom"), partage.descriptions(self.app.params, self._projet(m[1]))[0], "creer", ici=True)
             if len(m) == 4 and m[0] == "lab" and m[3] == "secrets":
                 return self._envoyer(200, self._vues().lab(m[1], m[2], self._secrets(m[1], m[2])))
             if len(m) == 4 and m[0] == "lab" and m[3] == "secret":
@@ -656,7 +668,37 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             raise
         self._json(200, {"tache": tache.id, "projet": compo.projet or "sans"}) if self._script else self._rediriger("/creer")
 
-    def _deployer(self, nom: str, titre: str = "") -> Tache:
+    def _reutiliser(self, nom: str, sources: list[dict], suite: str, ici: bool) -> None:
+        """Projet dupliqué, ou ouvert depuis un fichier : enregistré, puis créé si ses modèles sont prêts."""
+        params = self.app.params
+        nom = projets.valider_nom(params, nom)
+        compos = partage.preparer(params, nom, sources, ici)
+        creer = suite == "creer" and not any(c.manquants for c in compos)
+        if creer:
+            for compo in compos:
+                creation.verifier_hyperviseur(compo)
+        projet = partage.enregistrer(params, nom, compos)
+        reponse = {"projet": projet}
+        if creer:
+            try:
+                reponse["tache"] = self._a_la_suite([c.lab for c in compos], nom).id
+            except Exception:   # rien n'a démarré
+                partage.annuler(params, projet, compos)
+                raise
+        elif suite == "modifier":
+            reponse["aller"] = f"/creer?infra={_q(compos[0].lab)}"
+        self._json(200, reponse)
+
+    def _a_la_suite(self, labs: list[str], projet: str) -> Tache:
+        """Crée ces infras l'une après l'autre : chacune part quand la précédente a réussi."""
+        def suivante() -> None:
+            try:
+                self._a_la_suite(labs[1:], projet)
+            except Exception:  # noqa: BLE001 - la VM finie n'y est pour rien : la suivante attend dans Mes VMs, à terminer
+                pass
+        return self._deployer(labs[0], f"Création de {projet}", suivante if labs[1:] else None)
+
+    def _deployer(self, nom: str, titre: str = "", apres=None) -> Tache:
         """Crée une infra décrite, reprend sa création, ou applique ses modifications si elle est déjà en place."""
         params = self.app.params
         donnees = assistant.lire(params, nom)
@@ -673,7 +715,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         range_dans = projets.nom(params, projets.place(params, projets.cle_lab(nom)))
         titre = titre or f"{'Modification' if action == 'appliquer' else 'Création'} de {nom if range_dans == 'Sans projet' else range_dans}"
         return self.app.lancer(titre, f"lab-{nom}", arguments, "/creer#mes-vms", avec_maitre=True, action=action, lab=nom,
-                               hyperviseur=hyperviseur)
+                               hyperviseur=hyperviseur, apres=apres)
 
     # Projets ---------------------------------------------------------------------------------------
     def _action_projet(self, projet: str, action: str, champ) -> Tache | str:

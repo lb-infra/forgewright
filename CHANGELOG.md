@@ -3,6 +3,15 @@
 Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/) : le premier chiffre change quand un
 fichier de lab ou une commande existante cesse de fonctionner comme avant.
 
+## 2.8.0 - 27/12/2026
+
+- **Dupliquer un projet** (dans « Gérer ») : même infra à côté, avec des VM neuves, d'autres mots de passe et un réseau libre.
+- **Partager un projet** : un petit fichier `.forgewright.yml` décrit l'infra, sans mot de passe, disque, image Windows, script ni
+  liste d'utilisateurs. « Ouvrir un projet partagé », en haut de Mes VMs, montre ce qui sera créé, les modèles qui manquent et la
+  mémoire nécessaire avant de créer quoi que ce soit.
+- Un fichier reçu est contrôlé : clés et valeurs connues seulement, aucun script ni chemin de fichier.
+- Sécurité : en-têtes HTTP limités à une ligne, TLS 1.2 au minimum pour le contrôle des sites publiés.
+
 ## 2.7.0 - 26/12/2026
 
 - **Ouvrir depuis ce PC** (VirtualBox) : GLPI ou Nextcloud s'ouvre dans le navigateur, à travers le pare-feu du projet. L'accès

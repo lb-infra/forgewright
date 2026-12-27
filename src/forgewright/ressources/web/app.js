@@ -228,6 +228,27 @@
     bouton.classList.remove("occupe");
     bouton.disabled = false;
   }
+  function fermerBloc(bloc) {
+    if (!bloc) return;
+    bloc.hidden = true;
+    $$("[data-ouvrir='" + bloc.id + "'][aria-expanded]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  }
+  // Fichier de projet reçu : lu par la page, contrôlé et résumé par ForgeWright. Rien n'est créé à cette étape.
+  const fichier = $("#fichier-projet");
+  function viderFichier() { fichier.value = ""; $("#projet-recu").replaceChildren(); $("#fichier-nom").textContent = "Choisis un autre fichier reçu"; }
+  if (fichier) fichier.addEventListener("change", async () => {
+    const f = fichier.files[0], hote = $("#projet-recu");
+    if (!f) return;
+    hote.replaceChildren();
+    $$("#ouvrir-projet .erreur-action").forEach((x) => x.remove());
+    $("#fichier-nom").textContent = f.name;
+    try {
+      if (f.size > 20000) throw new Error("Fichier trop gros pour un projet ForgeWright.");
+      hote.innerHTML = (await poster("/partage/lire", "contenu=" + encodeURIComponent(await f.text()))).html;
+    } catch (e) { erreurPres(hote, texteErreur(e)); }
+    fichier.value = "";   // le même fichier, corrigé, peut être choisi à nouveau
+  });
+
   async function agir(bouton, adresse, corps) {
     occuper(bouton);
     const bulle = bouton.closest("details.suppression"), nouveau = bouton.closest("#nouveau-projet");
@@ -235,10 +256,14 @@
       const d = await poster(adresse, corps);
       if (bulle) bulle.open = false;
       if (nouveau) { nouveau.reset(); nouveau.hidden = true; $("[data-ouvrir=nouveau-projet]").setAttribute("aria-expanded", "false"); }
-      if (/\/(supprimer|relacher|detruire)$|^\/ranger$/.test(adresse)) $$("[data-detail]", mesVms || document).forEach(fermerPanneau);
+      if (d.aller) { window.location.assign(d.aller); return; }
+      if (adresse === "/partage/ouvrir") { viderFichier(); fermerBloc($("#ouvrir-projet")); }
+      if (/\/(supprimer|relacher|detruire|dupliquer)$|^\/ranger$/.test(adresse)) $$("[data-detail]", mesVms || document).forEach(fermerPanneau);
       if (mesVms) await relireTout();
       else if (!d.tache || $("#iso") || $("[data-recharger]")) { window.location.reload(); return; }
       activite();
+      const arrive = d.projet && document.getElementById("projet-" + d.projet);
+      if (arrive) arrive.scrollIntoView({ block: "nearest", behavior: "smooth" });
       if (mesVms) liberer(bouton);
     } catch (e) {
       liberer(bouton);
@@ -319,9 +344,11 @@
       return;
     }
     if (b.dataset.ouvrir) {
-      const bloc = document.getElementById(b.dataset.ouvrir);
-      bloc.hidden = !bloc.hidden;
-      b.setAttribute("aria-expanded", String(!bloc.hidden));
+      const bloc = document.getElementById(b.dataset.ouvrir), groupe = b.closest("[data-un-seul]");
+      if (groupe) $$("[data-ouvrir]", groupe).forEach((x) => { if (x !== b) fermerBloc(document.getElementById(x.dataset.ouvrir)); });
+      if (!bloc.hidden) { fermerBloc(bloc); return; }
+      bloc.hidden = false;
+      $$("[data-ouvrir='" + bloc.id + "'][aria-expanded]").forEach((x) => x.setAttribute("aria-expanded", "true"));
       if (!bloc.hidden) { const x = $("input:not([hidden]):not(:disabled)", bloc); if (x) x.focus(); }
       return;
     }
@@ -334,7 +361,9 @@
     const f = ev.target;
     if (f.dataset.formulaire === undefined) return;
     ev.preventDefault();
-    agir($("button:not([type=button])", f), f.getAttribute("action"), new URLSearchParams(new FormData(f)).toString());
+    const bouton = ev.submitter || $("button:not([type=button])", f), envoi = new URLSearchParams(new FormData(f));
+    if (bouton.name) envoi.set(bouton.name, bouton.value);
+    agir(bouton, f.getAttribute("action"), envoi.toString());
   });
   // Une seule bulle de suppression ouverte à la fois ; Échap la referme.
   document.addEventListener("toggle", (ev) => {
