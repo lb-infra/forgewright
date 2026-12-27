@@ -825,6 +825,7 @@ def requete_https(adresse: str, nom: str, ac: Path, delai: float = 15, port: int
     import ssl
     try:
         contexte = ssl.create_default_context(cafile=str(ac))
+        contexte.minimum_version = ssl.TLSVersion.TLSv1_2
         with socket.create_connection((adresse, port), timeout=delai) as brut, \
                 contexte.wrap_socket(brut, server_hostname=nom) as tls:
             tls.sendall(f"GET / HTTP/1.1\r\nHost: {nom}\r\nConnection: close\r\n\r\n".encode("ascii"))

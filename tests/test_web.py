@@ -492,3 +492,8 @@ def test_nouvelle_version_signalee_et_ancienne_instance_fermee(interface, monkey
 def interface_version():
     from forgewright import __version__
     return __version__
+
+
+def test_en_tete_http_sur_une_seule_ligne():
+    from forgewright.web import _une_ligne
+    assert _une_ligne("/creer\r\nSet-Cookie: vole=1") == "/creerSet-Cookie: vole=1"

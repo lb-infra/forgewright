@@ -1,5 +1,6 @@
 import hashlib
 import io
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -134,7 +135,7 @@ def test_openssh_telecharge_et_verifie(params):
     ]}
 
     def ouvrir(requete, timeout=None):
-        if requete.full_url.startswith("https://api.github.com"):
+        if urlsplit(requete.full_url).hostname == "api.github.com":
             return Reponse(json.dumps(version).encode())
         return Reponse(contenu)
 

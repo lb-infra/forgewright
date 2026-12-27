@@ -308,6 +308,11 @@ class Interface:
         tache.afficher("Interruption demandée.")
 
 
+def _une_ligne(valeur: str) -> str:
+    """En-tête HTTP sur une seule ligne : un saut de ligne venu d'une adresse ou d'un nom ajouterait un faux en-tête."""
+    return valeur.replace("\r", "").replace("\n", "")
+
+
 class _Gestionnaire(BaseHTTPRequestHandler):
     app: Interface
 
@@ -334,15 +339,15 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", CSP)
         for cle, valeur in (entetes or {}).items():
-            self.send_header(cle, valeur)
+            self.send_header(cle, _une_ligne(valeur))
         self.end_headers()
         self.wfile.write(donnees)
 
     def _rediriger(self, cible: str, entetes: dict | None = None) -> None:
         self.send_response(303)
-        self.send_header("Location", cible)
+        self.send_header("Location", _une_ligne(cible))
         for cle, valeur in (entetes or {}).items():
-            self.send_header(cle, valeur)
+            self.send_header(cle, _une_ligne(valeur))
         self.send_header("Content-Length", "0")
         self.end_headers()
 
