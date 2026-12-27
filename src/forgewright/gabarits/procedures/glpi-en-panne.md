@@ -55,20 +55,20 @@ La date de modification des fichiers montre ce qui a changé récemment. Sous Vi
 
 ## Corriger
 
-**Un service est arrêté :** démarre-le et active-le d'un coup, puis vérifie les deux.
+**Un service est arrêté :** démarre-le et active-le d'un coup, puis vérifie les deux. Remplace `SERVICE` par le nom trouvé aux étapes 2 et 3 : `apache2` ou `mariadb`.
 
 **Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
-sudo systemctl enable --now <service>
-systemctl is-active <service>
-systemctl is-enabled <service>
+sudo systemctl enable --now SERVICE
+systemctl is-active SERVICE
+systemctl is-enabled SERVICE
 ```
 
-**Un fichier de configuration est faux :** ouvre-le, corrige la valeur, enregistre avec Ctrl+O puis Entrée, et quitte avec Ctrl+X.
+**Un fichier de configuration est faux :** ouvre-le, corrige la valeur, enregistre avec Ctrl+O puis Entrée, et quitte avec Ctrl+X. Remplace `FICHIER` par le nom du fichier modifié trouvé à l'étape 4.
 
 **Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
-sudo nano /etc/apache2/<fichier>
+sudo nano /etc/apache2/FICHIER
 sudo apache2ctl configtest
 sudo systemctl restart apache2
 ```

@@ -1,6 +1,7 @@
 """Ligne de commande de ForgeWright."""
 
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -793,7 +794,7 @@ def lab_deployer(fichier: Path = typer.Argument(..., callback=_topologie, help="
     topo, plan = _plan_valide(fichier, params)
     maitre = _maitre()
     typer.secho(f"Déploiement du lab {plan.lab}", bold=True)
-    suivre = _suivi(params, f"deploiement-{plan.lab}")
+    suivre = _avec_depart(_suivi(params, f"deploiement-{plan.lab}"), depart)
     debut = horloge.secondes()
     try:
         labs.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
@@ -1065,7 +1066,7 @@ def lab_appliquer(
         _erreur("Des changements ne sont pas pris en charge : voir « forgewright lab plan-modif » pour le détail.")
     if not oui:
         typer.confirm(f"Appliquer ces {len(changements)} changement(s) au lab {plan.lab} ?", abort=True)
-    suivre = _suivi(params, f"modification-{plan.lab}")
+    suivre = _avec_depart(_suivi(params, f"modification-{plan.lab}"), depart)
     debut = horloge.secondes()
     try:
         nombre = modifications.appliquer(params, journal, plan, fichier, _maitre(), topo.mode == "examen",
@@ -1931,7 +1932,7 @@ def virtualbox_deployer(fichier: Path = typer.Argument(..., callback=_topologie,
         _erreur(labs.ErreurLab("Lab pas encore déployable sous VirtualBox :\n  - " + "\n  - ".join(messages)))
     maitre = _maitre()
     typer.secho(f"Déploiement du lab {plan.lab} (VirtualBox)", bold=True)
-    suivre = _suivi(params, f"deploiement-virtualbox-{plan.lab}")
+    suivre = _avec_depart(_suivi(params, f"deploiement-virtualbox-{plan.lab}"), depart)
     debut = horloge.secondes()
     try:
         vl.deployer(params, journal, plan, fichier, maitre, examen=topo.mode == "examen", afficher=suivre)
@@ -2093,11 +2094,29 @@ app.add_typer(projet_app, name="projet")
 PROJET = typer.Argument(..., help="Nom du projet, ou « sans-projet » pour les VM non rangées")
 
 
+def _avec_depart(afficher, depart: bool):
+    """Compte le point de départ comme une étape de plus : « étape 4/4 : Lab prêt » restait affichée plusieurs minutes."""
+    if not depart:
+        return afficher
+
+    def suivre(ligne: str = "") -> None:
+        trouve = re.match(r"\[étape (\d+)/(\d+)\](.*)", ligne)
+        if trouve:
+            suivre.total = int(trouve[2]) + 1
+            ligne = f"[étape {trouve[1]}/{suivre.total}]{trouve[3]}"
+        afficher(ligne)
+
+    suivre.total = 1
+    suivre.brut = afficher
+    return suivre
+
+
 def _apres_creation(params, hyperviseur: str, lab: str, depart: bool, afficher) -> None:
     """Point de départ demandé : un échec ici ne remet pas en cause la création, qui a réussi."""
     if not depart:
         return
     from forgewright import seance
+    afficher.brut(f"[étape {afficher.total}/{afficher.total}] Point de départ : instantané des VM (quelques minutes)")
     try:
         seance.poser_depart(params, hyperviseur, lab, afficher, automatique=True)
     except Exception as exc:  # noqa: BLE001
@@ -2305,7 +2324,7 @@ def virtualbox_appliquer(
         _erreur("Des changements ne sont pas pris en charge : voir « forgewright virtualbox plan-modif ».")
     if not oui:
         typer.confirm(f"Appliquer ces {len(changements)} changement(s) au lab {plan.lab} ?", abort=True)
-    suivre = _suivi(params, f"modification-virtualbox-{plan.lab}")
+    suivre = _avec_depart(_suivi(params, f"modification-virtualbox-{plan.lab}"), depart)
     debut = horloge.secondes()
     try:
         nombre = virtualbox_modifications.appliquer(params, journal, plan, fichier, _maitre(), topo.mode == "examen",

@@ -69,8 +69,9 @@ grep -r "bind-address" /etc/mysql/
 
 ## Corriger
 
-- Service arrêté : `sudo systemctl enable --now <service>` (démarre et active au démarrage), puis vérifier `is-active` et `is-enabled`.
-- Configuration modifiée : corriger le fichier, tester (`nginx -t`), redémarrer le service (`sudo systemctl restart <service>`).
+- `SERVICE` est à remplacer par le nom du service en cause.
+- Service arrêté : `sudo systemctl enable --now SERVICE` (démarre et active au démarrage), puis vérifier `is-active` et `is-enabled`.
+- Configuration modifiée : corriger le fichier, tester (`nginx -t`), redémarrer le service (`sudo systemctl restart SERVICE`).
 - Toujours revérifier depuis le PC (étape 1) : c'est ce que voit l'utilisateur.
 
 ## Pièges

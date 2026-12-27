@@ -72,7 +72,7 @@ class PageEntrainement:
     def _attente(self, tache) -> str:
         t = tache.resume()
         niveau = f"<div data-niveau>{barre(t['avancement'] or 2, 100)}</div>"
-        phrase = {"entrainer": "Compte 1 à 3 min. Le sujet s'affichera tout seul.", "verifier-travail": "Les tests tournent dans tes VM : moins d'une minute en général.",
+        phrase = {"entrainer": "Compte 1 à 5 min. Le sujet s'affichera tout seul.", "verifier-travail": "Les tests tournent dans tes VM : moins d'une minute en général.",
                   "finir-entrainement": "Compte 1 à 2 min."}[tache.action]
         return self._page("Entraînement", (
             f"<h1>{e(ACTIONS[tache.action].split(' ', 1)[0])} <em>{e(ACTIONS[tache.action].split(' ', 1)[1])}</em></h1><p class='intro'>{phrase}</p>"
