@@ -128,6 +128,7 @@ class Interface:
         self.verrous: dict[str, threading.Lock] = {}
         self.derniere_visite = time.monotonic()
         self._maitre: str | None = None   # mot de passe maître, en mémoire seulement
+        self.fermeture = ""   # tâche d'extinction des VM à la fin de laquelle ForgeWright se ferme
         interface = self
 
         class Gestionnaire(_Gestionnaire):
@@ -393,6 +394,10 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 if self.app.labs() or adoption.adoptees(self.app.params):
                     return self._rediriger("/creer#mes-vms")
                 return self._envoyer(200, vues.accueil())
+            if m == ["quitter", "etat"]:
+                return self._json(200, {"allumees": vues.allumees()})
+            if m == ["quitter"]:
+                return self._fin_extinction()
             if m == ["infos"]:
                 return self._envoyer(200, vues.accueil())
             if m == ["activite"]:
@@ -521,7 +526,7 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         self._script = self.headers.get("X-ForgeWright", "") == "1"
         try:
             if m == ["quitter"]:
-                return self._quitter()
+                return self._quitter(eteindre=champ("eteindre") == "1")
             if m == ["deverrouiller"] or m == ["coffre", "creer"]:
                 return self._ouvrir(m, champs, champ)
             if not self.app.deverrouille:
@@ -899,11 +904,25 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         obtenir_journal(self.app.params).info("Interface web : mots de passe du lab %s affichés", nom)
         return valeurs
 
-    def _quitter(self, relance: bool = False) -> None:
+    def _fin_extinction(self) -> None:
+        """Page qui suit l'extinction des VM ; une fois toutes éteintes, ForgeWright se ferme."""
+        tache = self.app.taches.get(self.app.fermeture)
+        if tache is None:
+            return self._rediriger("/")
+        if tache.fin != "réussie":
+            return self._envoyer(200, self._vues().extinction(tache))
+        self.app.fermeture = ""
+        self._quitter()
+
+    def _quitter(self, relance: bool = False, eteindre: bool = False) -> None:
         if self.app.en_cours():
             message = "Une tâche est en cours : attends sa fin (ou interromps-la) avant de fermer ForgeWright."
             return self._json(409, {"erreur": message}) if self._script else \
                 self._erreur(409, "Fermeture impossible", message, "/creer#mes-vms")
+        if eteindre and self.app.deverrouille:
+            dedans = {"labs": self.app.labs(), "adoptees": adoption.adoptees(self.app.params)}
+            self.app.fermeture = self._sur_plusieurs("Extinction des VM", "fin-de-seance", ["fin-de-seance"], "arreter", dedans).id
+            return self._rediriger("/quitter")
         self.app.verrouiller()
         self._envoyer(200, self._vues().fermee(relance))
 

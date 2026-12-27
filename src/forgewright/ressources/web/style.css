@@ -45,6 +45,7 @@ header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:c
   background:rgba(38,34,48,.86);border-bottom:1px solid rgba(232,184,102,.15);backdrop-filter:blur(8px)}
 .entete-gauche{display:flex;flex-wrap:wrap;align-items:center;gap:0 40px}
 .entete-droite{display:flex;align-items:center;gap:22px}
+.quitter{position:relative}#bulle-quitter{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:290px;max-width:86vw;align-items:stretch;background:#332d3c;border-color:var(--bord-fort);box-shadow:0 20px 60px rgba(0,0,0,.5)}#bulle-quitter .lien{align-self:center}
 .marque{display:flex;flex-direction:column;line-height:1;text-decoration:none}
 .marque b{font-family:var(--titre);font-weight:800;font-size:22px;letter-spacing:.22em}
 .marque small{font-size:10px;font-weight:700;letter-spacing:.42em;color:#b9a793;padding-top:5px}
@@ -197,7 +198,7 @@ tbody th[scope=row]{font-size:15px;font-weight:800;color:#fff;background:none;le
 .detail{display:flex;flex-direction:column;gap:14px;padding:12px 18px 18px;border-radius:10px;background:rgba(240,181,74,.08);border:1px solid var(--bord-fort)}
 .detail table{background:rgba(24,22,32,.35)}
 a.lien{display:inline-flex;align-items:center;min-height:44px;font:700 14px var(--corps);letter-spacing:0;text-decoration:none}a.lien:hover{text-decoration:underline}
-.choix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}.choix.quatre{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.cartes-choix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}.cartes-choix.quatre{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .carte-choix{align-items:flex-start;padding:16px 18px}.carte-choix input{margin-top:3px}.carte-choix span{margin:0;display:flex;flex-direction:column;gap:4px;font-size:16px}.carte-choix small{font-size:14px;line-height:1.45;color:#d6c6b3;font-weight:400}
 .chrono{display:flex;flex-direction:column;gap:4px}.chrono span{font-size:14px;color:var(--texte-3)}.chrono b,.score b{font:800 44px/1 var(--titre);color:var(--or);font-variant-numeric:tabular-nums}
 .score{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}.score span{font-size:16px;color:#d6c6b3}

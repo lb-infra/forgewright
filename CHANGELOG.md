@@ -11,6 +11,7 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - **Trois nouveaux sujets**, possibles avec un pare-feu et GLPI : « GLPI ne répond plus », « Passer GLPI en HTTPS » et « Les mises
   à jour ne passent plus ». Les sujets impossibles sur un projet disent ce qui lui manque.
 - Un projet ne peut être ni modifié ni ramené à son point de départ pendant un exercice.
+- **Quitter** prévient si des VM sont encore allumées et propose de les éteindre avant de fermer.
 - Correction : une VM VirtualBox à qui l'on demandait de s'éteindre pendant son démarrage ne s'éteignait jamais. L'ordre est maintenant
   répété jusqu'à l'arrêt.
 - Correction : « Écran » ramène devant les autres une fenêtre de VM déjà ouverte ou réduite, au lieu de ne rien montrer.

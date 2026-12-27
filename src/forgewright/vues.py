@@ -99,7 +99,7 @@ class Vues:
             "<header><div class='entete-gauche'><a class='marque' href='/'><b>FORGEWRIGHT</b><small>LABS SISR</small></a>"
             f"<nav aria-label='Navigation principale'>{nav}</nav></div>"
             f"<div class='entete-droite'>{verrou}"
-            "<form method='post' action='/quitter'><button class='lien'>Quitter</button></form></div>"
+            f"<div class='quitter'><form method='post' action='/quitter' id='quitter'><button class='lien'>Quitter</button></form>{self._bulle_quitter()}</div></div>"
             f"</header><main id='contenu'>{self._bandeau_version()}{fil}{contenu}</main>{self._pastille()}"
             f"<footer><span>ForgeWright {e(__version__)} - licence MIT - accessible depuis ce PC seulement</span>"
             f"<span>Données : {e(self.params.racine)}</span></footer>"))
@@ -125,6 +125,30 @@ class Vues:
     def erreur(self, titre: str, message: str, retour: str = "/") -> str:
         return self.page(titre, f"<h1>{e(titre)}</h1><p class='alerte'>{e(message)}</p>"
                                 f"<p><a class='bouton secondaire' href='{e(retour)}'>Retour</a></p>")
+
+    @staticmethod
+    def _bulle_quitter() -> str:
+        """Montrée par app.js au clic sur Quitter, seulement si des VM tournent encore."""
+        return ("<form method='post' action='/quitter' id='bulle-quitter' class='bulle' role='dialog' aria-labelledby='quitter-texte' hidden>"
+                "<p id='quitter-texte'></p><button name='eteindre' value='1' class='petit'>Les éteindre et quitter</button>"
+                "<button name='eteindre' value='0' class='secondaire petit'>Quitter sans les éteindre</button>"
+                "<button type='button' class='lien' data-rester>Annuler</button></form>")
+
+    def allumees(self) -> int:
+        """VM gérées par ForgeWright en marche en ce moment, tous projets confondus."""
+        self.mes_vms()
+        return self._allumees
+
+    def extinction(self, tache) -> str:
+        """« Les éteindre et quitter » : attente, ou ce qui a empêché une VM de s'éteindre."""
+        if not tache.fin:
+            return self.page("Extinction", (
+                "<h1>Extinction <em>des VM</em></h1><p class='intro'>ForgeWright se fermera tout seul ensuite. Compte moins d'une minute en général.</p>"
+                f"<section class='panneau pile' data-tache='{tache.id}'><b data-libelle role='status'>{e(tache.resume()['libelle'] or 'Démarrage...')}</b>"
+                "<div data-niveau><span class='barre indeterminee'><span></span></span></div></section>"))
+        return self.page("Extinction", (
+            f"<h1>Extinction <em>pas terminée</em></h1><p class='alerte'>{e(tache.erreur())}</p><form method='post' action='/quitter' class='ligne espace'>"
+            "<a class='bouton' href='/creer#mes-vms'>Revenir à Mes VMs</a><button name='eteindre' value='0' class='secondaire'>Quitter quand même</button></form>"))
 
     def fermee(self, relance: bool = False) -> str:
         texte = ("La nouvelle version s'ouvre dans une autre fenêtre. Celle-ci se ferme toute seule ; si elle reste là, ferme-la avec sa croix." if relance else

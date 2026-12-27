@@ -126,7 +126,7 @@ class PageEntrainement:
         return self._page("S'entraîner", (
             f"<h1>S'entraîner sur <em>{e(self.nom)}</em></h1><p class='intro'>Un sujet comme à l'épreuve E6, sur tes propres VM. Casse ce que tu veux : tout revient en "
             f"place à la fin.</p>{self.echec}<form id='entrainer' method='post' action='{self.base}/commencer' data-formulaire class='panneau pile'>"
-            f"<h2>Quel type de sujet ?</h2><div class='choix quatre'>{types}</div><h2>Comment ?</h2><div class='choix'>{modes}</div>"
+            f"<h2>Quel type de sujet ?</h2><div class='cartes-choix quatre'>{types}</div><h2>Comment ?</h2><div class='cartes-choix'>{modes}</div>"
             f"<div class='ligne'><button class='grand' data-puis='recharger'>Commencer</button><span class='discret'>{eteint}</span></div></form>"
             f"<section class='panneau pile espace'><h2>Sujets possibles sur ce projet</h2><div class='defile'><table class='vms'>{entete('Sujet', 'Type', 'Dernier essai', '')}"
             f"<tbody>{lignes}</tbody></table></div>{pas_encore}</section>"), "S'entraîner")

@@ -390,6 +390,27 @@
     if (bouton.name) envoi.set(bouton.name, bouton.value);
     agir(bouton, f.getAttribute("action"), envoi.toString());
   });
+  // Quitter : si des VM tournent encore, demander quoi en faire. Dans le doute (réponse illisible), quitter simplement.
+  const quitter = $("#quitter"), bulleQuitter = $("#bulle-quitter");
+  if (quitter && bulleQuitter) {
+    const bouton = $("button", quitter);
+    const fermerBulle = () => { bulleQuitter.hidden = true; bouton.focus(); };
+    quitter.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (!bulleQuitter.hidden) { fermerBulle(); return; }
+      bouton.disabled = true;
+      let n = 0;
+      try { n = (await (await appeler("/quitter/etat")).json()).allumees || 0; } catch (e) { /* on quitte */ }
+      bouton.disabled = false;
+      if (!n) { quitter.submit(); return; }
+      $("#quitter-texte").textContent = n > 1 ? n + " VM sont encore allumées." : "1 VM est encore allumée.";
+      bulleQuitter.hidden = false;
+      $("button", bulleQuitter).focus();
+    });
+    $("[data-rester]", bulleQuitter).addEventListener("click", fermerBulle);
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !bulleQuitter.hidden) fermerBulle(); });
+  }
+
   // Une seule bulle de suppression ouverte à la fois ; Échap la referme.
   document.addEventListener("toggle", (ev) => {
     if (ev.target.matches && ev.target.matches("details.suppression") && ev.target.open) {

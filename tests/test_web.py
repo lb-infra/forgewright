@@ -491,6 +491,26 @@ def test_quitter_refuse_pendant_une_tache(interface):
     assert statut == 409 and "Fermeture impossible" in page
 
 
+def test_quitter_en_eteignant_les_vm(interface, virtualbox, lancements, monkeypatch):
+    lab_glpi(interface)
+    lire = lambda chemin: requete(interface, chemin, cookie=interface.session)  # noqa: E731
+    assert json.loads(lire("/quitter/etat")[2]) == {"allumees": 3}
+    ferme = threading.Event()
+    monkeypatch.setattr(interface.serveur, "shutdown", ferme.set)
+    monkeypatch.setattr("forgewright.fenetre.fermer_fenetre", lambda titre: True)
+    assert lire("/quitter")[0] == 303 and not ferme.is_set()   # cette adresse seule ne ferme rien
+    statut, entetes, _ = poster(interface, "/quitter", "eteindre=1", script=False)
+    assert statut == 303 and entetes["Location"] == "/quitter" and lancements[-1][0] == ["fin-de-seance"]
+    tache = interface.taches[interface.fermeture]
+    assert f"data-tache='{tache.id}'" in lire("/quitter")[2] and not ferme.is_set()
+    tache.fin = "échec (code 1)"
+    tache.lignes.append("20:00:00 SRV-GLPI ne s'éteint pas")
+    page = lire("/quitter")[2]
+    assert "SRV-GLPI ne s&#x27;éteint pas" in page and "Quitter quand même" in page and not ferme.is_set()
+    tache.fin = "réussie"
+    assert "est fermé" in lire("/quitter")[2] and ferme.wait(5)
+
+
 def test_nouvelle_version_signalee_et_ancienne_instance_fermee(interface, monkeypatch):
     from forgewright import fenetre
 
