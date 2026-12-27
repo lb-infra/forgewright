@@ -1,0 +1,58 @@
+# Dépannage réseau sur une Debian : la panne est toujours dans la machine, jamais dans le pare-feu.
+id: mises-a-jour
+type: depannage
+titre: Les mises à jour ne passent plus sur %linux%
+necessite: [linux, passerelle_linux]
+circonstances: >
+  La mise à jour de sécurité de cette nuit a échoué sur %linux%, et tous les essais échouent depuis.
+  Les autres serveurs du réseau se mettent à jour normalement.
+specifications:
+  - Rendre les mises à jour de %linux% de nouveau possibles (apt update sans erreur).
+  - Trouver la cause exacte et expliquer son effet.
+  - La correction doit tenir après un redémarrage de %linux%.
+documents:
+  - Fiche de %linux% (adresse, passerelle, DNS) et schéma réseau du projet (Gérer).
+production:
+  - Mises à jour de nouveau possibles.
+documentation:
+  - Rapport d'incident - symptômes, diagnostic pas à pas (commandes et résultats), cause, correction, mesure préventive.
+questions:
+  - Dans quel ordre testez-vous la connexion d'un serveur, et que prouve chaque test ?
+  - Comment distinguez-vous un problème de DNS d'un problème de routage ?
+  - Où sont réglés l'adresse, la passerelle et le DNS sur une Debian ?
+  - Quel risque court un serveur qui ne reçoit plus ses mises à jour ?
+pannes:
+  - description: DNS de %linux% remplacé par une adresse qui ne répond pas, %ip_libre% (/etc/resolv.conf)
+    actions:
+      - machine: linux
+        commande: sed -i 's/^nameserver .*/nameserver %ip_libre%/' /etc/resolv.conf
+    controle:
+      machine: linux
+      commande: grep -vF %ip_libre% /etc/resolv.conf | grep -q '^nameserver'
+  - description: passerelle de %linux% remplacée par %ip_libre% (/etc/network/interfaces)
+    actions:
+      - machine: linux
+        commande: sed -i -E 's/^([[:space:]]*gateway ).*/\1%ip_libre%/' /etc/network/interfaces && ip route replace default via %ip_libre%
+    controle:
+      machine: linux
+      commande: ip route show default | grep -qF 'via %passerelle_linux% '
+  - description: nom du serveur de paquets modifié en deb.debian.invalid sur %linux% (/etc/apt)
+    actions:
+      - machine: linux
+        commande: find /etc/apt -name '*.list' -o -name '*.sources' | xargs sed -i 's/deb\.debian\.org/deb.debian.invalid/g'
+    controle:
+      machine: linux
+      commande: grep -rqsF deb.debian.org /etc/apt/sources.list /etc/apt/sources.list.d
+recette:
+  - nom: "%linux% sort par sa passerelle, %passerelle_linux%"
+    machine: linux
+    commande: ip route show default | grep -qF 'via %passerelle_linux% '
+  - nom: La passerelle sera la bonne après un redémarrage
+    machine: linux
+    commande: grep -qE '^[[:space:]]*gateway[[:space:]]+%passerelle_linux%[[:space:]]*$' /etc/network/interfaces
+  - nom: Le nom deb.debian.org se résout
+    machine: linux
+    commande: getent hosts deb.debian.org
+  - nom: apt update se termine sans erreur
+    machine: linux
+    commande: if apt-get update -o Acquire::http::Timeout=10 2>&1 | grep -qE '^(E|W|Err)[:0-9]'; then exit 1; else exit 0; fi

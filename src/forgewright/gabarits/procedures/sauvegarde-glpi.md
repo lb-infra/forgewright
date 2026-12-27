@@ -30,7 +30,7 @@ Sauvegarder chaque nuit la base glpi sur %serveur_bdd%, garder 7 jours, et prouv
 
 ## Mode opératoire
 
-Console de %serveur_bdd% (`forgewright lab console <lab> %serveur_bdd%`), compte `forgewright`.
+Console de %serveur_bdd% (bouton Écran), compte `forgewright`.
 
 ### 1. Constater
 

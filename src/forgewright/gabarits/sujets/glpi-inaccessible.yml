@@ -5,14 +5,14 @@ type: depannage
 titre: Personne n'accède plus à GLPI
 necessite: [glpi, proxy]
 circonstances: >
-  Depuis ce matin, les utilisateurs signalent que https://glpi.%domaine% ne s'affiche plus.
+  Depuis ce matin, les utilisateurs signalent que https://glpi.%domaine%%port_https% ne s'affiche plus.
   Aucune modification n'a été annoncée. Le service informatique ne peut plus enregistrer les demandes.
 specifications:
-  - Rétablir l'accès à https://glpi.%domaine% depuis l'extérieur (votre PC), sans désactiver le HTTPS.
+  - Rétablir l'accès à https://glpi.%domaine%%port_https% depuis l'extérieur (votre PC), sans désactiver le HTTPS.
   - Identifier la cause exacte de la panne, pas seulement la contourner.
   - La correction doit tenir après un redémarrage des serveurs.
 documents:
-  - Fiches des machines (forgewright lab fiche) et schéma réseau du lab.
+  - Fiches des machines (Gérer, puis Fiches et documentation) et schéma réseau du lab.
 production:
   - GLPI de nouveau accessible en HTTPS depuis le PC.
 documentation:

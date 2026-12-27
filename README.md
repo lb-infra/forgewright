@@ -73,7 +73,7 @@ pour Windows et pour Linux. Sous Windows, dans un PowerShell normal (pas en admi
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.8.0/forgewright-2.8.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.9.0/forgewright-2.9.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 

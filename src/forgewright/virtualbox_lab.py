@@ -765,13 +765,13 @@ def instantane(params: Parametres, lab: str, nom: str, vbox: VirtualBox | None =
 
 
 def effacer_departs_perdus(params: Parametres, lab: str, vbox: VirtualBox | None = None) -> None:
-    """Points de départ présents dans VirtualBox mais notés nulle part (instantané interrompu) : place rendue."""
+    """Points de départ et instantanés d'entraînement présents dans VirtualBox mais notés nulle part (instantané interrompu) : place rendue."""
     vbox = vbox or VirtualBox()
     etat = lire_etat(params, lab)
     connus = set(etat.get("instantanes", {}))
     for m in etat["machines"].values():
         for nom in vbox.instantanes(m["vm"]):
-            if nom.startswith("depart-") and nom not in connus:
+            if nom.startswith(("depart-", "entrainement-")) and nom not in connus:
                 vbox.vbox("snapshot", m["vm"], "delete", nom, delai=1800, accepter_echec=True)
 
 

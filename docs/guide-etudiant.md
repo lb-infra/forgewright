@@ -50,7 +50,7 @@ donne trois commandes à copier dans un PowerShell normal (pas en administrateur
 
 ```powershell
 py -m venv "$env:LOCALAPPDATA\ForgeWright\python"
-& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.8.0/forgewright-2.8.0-py3-none-any.whl
+& "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m pip install https://github.com/lb-infra/forgewright/releases/download/v2.9.0/forgewright-2.9.0-py3-none-any.whl
 & "$env:LOCALAPPDATA\ForgeWright\python\Scripts\python.exe" -m forgewright raccourci --bureau
 ```
 
@@ -315,6 +315,17 @@ Les exemples `essai-web-modif.yml`, `essai-https-modif.yml` et `essai-web-nextcl
 `forgewright lab restaurer <lab> <nom>`, `forgewright lab instantanes <lab>`, `forgewright lab supprimer-instantane <lab> <nom>`.
 
 ## 9. S'entraîner à l'épreuve E6
+
+**Dans l'application (VirtualBox et VMware) :** dans Mes VMs, clique sur **S'entraîner** à côté du projet.
+
+1. Choisis un type de sujet, ou « Surprends-moi », puis « À mon rythme » (avec une aide pas à pas) ou « Comme à l'examen ».
+2. ForgeWright prend un instantané de tes VM, installe la panne si c'est un dépannage, et affiche le sujet.
+3. Travaille dans tes VM, puis clique sur **Vérifier mon travail**. La cause de la panne ne s'affiche que si tu la demandes.
+4. Télécharge le compte rendu, puis termine : tes VM reviennent comme avant, ou tu gardes ton travail.
+
+Tant qu'un exercice est en cours, le projet ne peut être ni modifié ni ramené à son point de départ.
+
+**En ligne de commande :**
 
 Le mode entraînement tire au sort un sujet adapté au lab, injecte une panne s'il s'agit d'un dépannage, minute les
 quatre phases de l'épreuve, puis vérifie le travail.

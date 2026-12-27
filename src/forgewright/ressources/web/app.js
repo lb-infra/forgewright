@@ -65,7 +65,7 @@
   }, true);
 
   async function ouvrirPanneau(bouton) {
-    const adresse = bouton.dataset.panneau, volet = bouton.closest("details.volet"), hote = $("[data-detail]", volet);
+    const adresse = bouton.dataset.panneau, volet = bouton.closest("details.volet") || $("[data-hote]"), hote = $("[data-detail]", volet);
     if (hote.dataset.source === adresse && hote.firstChild) { fermerPanneau(hote); return; }
     const r = await appeler(adresse);
     if (!r.ok) { erreurPres(bouton, "Détails indisponibles."); return; }
@@ -78,7 +78,7 @@
   }
   function fermerPanneau(hote) { hote.replaceChildren(); delete hote.dataset.source; }
   async function relirePanneaux() {   // après une action : dates et boutons du panneau ouvert à jour
-    await Promise.all($$("[data-detail]", mesVms).filter((h) => h.dataset.source).map(async (h) => {
+    await Promise.all($$("[data-detail]", mesVms || document).filter((h) => h.dataset.source).map(async (h) => {
       const r = await appeler(h.dataset.source);
       if (!r.ok) { fermerPanneau(h); return; }
       const html = await r.text();
@@ -144,6 +144,7 @@
   }
 
   // Activité ----------------------------------------------------------------------------------------------
+  const attendue = $("[data-tache]");
   const pastille = $("#activite"), liste = $("#activite-liste"), titre = $("#activite-titre");
   let finies = -1, enCours = -1, masquee = memoire.lire("fw-activite-masquee") || "", minuterie = 0;
 
@@ -190,11 +191,18 @@
     try {
       const d = await (await appeler("/activite")).json();
       afficherActivite(d);
+      if (attendue) {   // page qui attend la fin d'une tâche : elle avance avec elle, puis se recharge
+        const t = d.taches.find((x) => x.id === attendue.dataset.tache);
+        if (!t) { window.location.reload(); return; }
+        $("[data-libelle]", attendue).textContent = (t.etapes ? "Étape " + t.etape + " sur " + t.etapes + " : " : "") + (t.libelle || "démarrage...");
+        if (t.avancement !== null) $("[data-niveau] .rempli", attendue).className = "rempli l" + Math.min(100, Math.floor(t.avancement / 5) * 5);
+      }
       if (d.en_cours) delai = 1500;
       const change = finies >= 0 && (d.finies !== finies || d.en_cours !== enCours);
       const fini = finies >= 0 && d.finies > finies;
       finies = d.finies; enCours = d.en_cours;
       if (change && mesVms) await relireTout();
+      else if ($("[data-hote]") && (change || $("[data-suivre]"))) await relirePanneaux();
       else if (fini && ($("[data-recharger]") || $("#iso"))) window.location.reload();
       else if (d.en_cours) {
         await relireSuivi();
@@ -209,6 +217,17 @@
     // VM éteinte de l'intérieur ou depuis l'hyperviseur : l'état affiché suit.
     setInterval(() => { if (!document.hidden && mesVms) relireVms().catch(() => {}); }, 20000);
   }
+
+  // Temps de l'entraînement : écoulé, ou restant dans la phase en cours (à zéro, la page montre la phase suivante) ------
+  const duree = (minutes) => (minutes < 60 ? minutes + " min" : Math.floor(minutes / 60) + " h " + String(minutes % 60).padStart(2, "0"));
+  function chronos() {
+    $$("[data-depuis]").forEach((x) => { x.textContent = duree(Math.max(0, Math.floor((Date.now() - x.dataset.depuis) / 60000))); });
+    $$("[data-reste]").forEach((x) => {
+      const ms = x.dataset.reste - Date.now();
+      if (ms <= 0) window.location.reload(); else x.textContent = duree(Math.ceil(ms / 60000));
+    });
+  }
+  if ($("[data-depuis],[data-reste]")) { chronos(); setInterval(chronos, 5000); }
 
   // Actions sans changer de page -----------------------------------------------------------------------------
   function erreurPres(element, message) {
@@ -261,9 +280,11 @@
       if (bulle) bulle.open = false;
       if (nouveau) { nouveau.reset(); nouveau.hidden = true; $("[data-ouvrir=nouveau-projet]").setAttribute("aria-expanded", "false"); }
       if (d.aller) { window.location.assign(d.aller); return; }
+      if (bouton.dataset.puis === "recharger") { window.location.assign(window.location.pathname); return; }
       if (adresse === "/partage/ouvrir") { viderFichier(); fermerBloc($("#ouvrir-projet")); }
       if (/\/(supprimer|relacher|detruire|dupliquer)$|^\/ranger$/.test(adresse)) $$("[data-detail]", mesVms || document).forEach(fermerPanneau);
       if (mesVms) await relireTout();
+      else if ($("[data-hote]")) { await relirePanneaux(); liberer(bouton); }
       else if (!d.tache || $("#iso") || $("[data-recharger]")) { window.location.reload(); return; }
       activite();
       const arrive = d.projet && document.getElementById("projet-" + d.projet);

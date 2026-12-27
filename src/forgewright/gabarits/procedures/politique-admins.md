@@ -31,7 +31,7 @@ Imposer aux membres du groupe Admins du domaine un mot de passe de 14 caractère
 
 ## Mode opératoire
 
-Console de %dc% (`forgewright lab console <lab> %dc%`), compte `%netbios%\Administrateur`, puis `powershell`.
+Console de %dc% (bouton Écran), compte `%netbios%\Administrateur`, puis `powershell`.
 
 ### 1. Constater la règle actuelle
 

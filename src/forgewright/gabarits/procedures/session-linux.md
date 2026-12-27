@@ -24,7 +24,7 @@ Méthode, pas réponse : vérifier chaque brique dont dépend une connexion avec
 
 ## Méthode
 
-Console de %membre_linux% (`forgewright lab console <lab> %membre_linux%`), compte local `forgewright`.
+Console de %membre_linux% (bouton Écran), compte local `forgewright`.
 
 ### 1. Le compte est-il connu du système ?
 

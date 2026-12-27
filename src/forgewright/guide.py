@@ -69,6 +69,12 @@ SECTIONS = [
      "même.</li><li><b>Nom NetBIOS</b> : nom court du domaine, affiché à l'ouverture de session (LAB\\utilisateur).</li></ul>"),
     ("mesvms", "Mes VMs",
      "<ul><li><b>Écran</b> ouvre la fenêtre de la VM dans l'hyperviseur, et la démarre si besoin.</li><li><b>Connexion</b> donne l'adresse, les liens, l'identifiant et le mot de passe.</li><li><b>Plus...</b> : instantané, modification, changement de projet, vérification, suppression.</li><li><b>Fin de séance</b> éteint proprement toutes les VM, tous projets confondus.</li></ul>"),
+    ("entrainement", "S'entraîner à l'épreuve E6",
+     "<p>Dans Mes VMs, <b>S'entraîner</b> donne un sujet comme à l'épreuve : ajouter quelque chose (évolution), changer ce qui existe "
+     "(modification) ou réparer une panne (dépannage). ForgeWright prend d'abord un instantané de tes VM : tu peux tout casser.</p>"
+     "<p><b>Vérifier mon travail</b> lance des tests dans tes VM, autant de fois que tu veux. La cause d'une panne reste cachée tant que tu ne "
+     "la demandes pas. À la fin, tes VM reviennent comme avant, ou tu gardes ton travail.</p><p>Les sujets dépendent du projet : avec un "
+     "pare-feu et GLPI, quatre sont possibles ; un Active Directory ou un reverse proxy en ouvrent d'autres.</p>"),
     ("partage", "Dupliquer ou partager un projet",
      "<p>Dans <b>Gérer</b>, <b>Dupliquer</b> recrée la même infra à côté, avec des VM neuves, d'autres mots de passe et son propre réseau : "
      "garde un TP réussi et recommences-en un autre. Ce que tu as configuré à la main dans les VM n'est pas copié.</p>"

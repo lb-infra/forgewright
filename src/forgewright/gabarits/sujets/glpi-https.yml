@@ -1,0 +1,41 @@
+# Modification : GLPI en HTTPS directement sur son serveur (sans reverse proxy, sinon c'est déjà fait).
+id: glpi-https
+type: modification
+titre: Passer GLPI en HTTPS
+necessite: [glpi]
+exclut: [proxy]
+circonstances: >
+  Les techniciens se connectent à GLPI en HTTP : leurs mots de passe circulent en clair sur le réseau.
+  La direction demande que GLPI ne soit plus accessible qu'en HTTPS.
+specifications:
+  - GLPI répond en HTTPS sur %glpi% (port 443).
+  - Une demande en HTTP est renvoyée automatiquement vers HTTPS.
+  - Le certificat porte le nom glpi.%domaine% ; il peut être auto-signé pour ce lab.
+  - La clé privée n'est lisible que par root.
+documents:
+  - Fiche de %glpi% (Gérer, puis Fiches et documentation), documentation du module ssl d'Apache.
+production:
+  - GLPI accessible en HTTPS, HTTP redirigé.
+documentation:
+  - Note de changement - justification, étapes, test réalisé, retour en arrière prévu, date d'expiration du certificat.
+questions:
+  - Que garantit HTTPS, et que ne garantit pas un certificat auto-signé ?
+  - Quelle différence faites-vous entre un certificat auto-signé et un certificat signé par une autorité interne ?
+  - Pourquoi rediriger HTTP plutôt que de fermer le port 80 ?
+  - Comment éviteriez-vous une panne le jour où le certificat expire ?
+recette:
+  - nom: GLPI répond en HTTPS
+    machine: glpi
+    commande: curl -fskS -o /dev/null https://localhost/
+  - nom: HTTP renvoie vers HTTPS
+    machine: glpi
+    commande: curl -sI http://localhost/ | grep -qiE '^location:[[:space:]]*https://'
+  - nom: Le certificat porte le nom glpi.%domaine%
+    machine: glpi
+    commande: echo | openssl s_client -connect localhost:443 -servername glpi.%domaine% 2>/dev/null | openssl x509 -noout -ext subjectAltName | grep -qF 'glpi.%domaine%'
+  - nom: La clé privée n'est lisible que par root
+    machine: glpi
+    commande: cle=$(grep -RhiE '^[[:space:]]*SSLCertificateKeyFile' /etc/apache2/sites-enabled/ | awk '{print $2}' | head -n 1); test -n "$cle" && test "$(stat -Lc %U "$cle")" = root && test $(( 0$(stat -Lc %a "$cle") & 077 )) -eq 0
+  - nom: Apache est actif et démarre avec %glpi%
+    machine: glpi
+    commande: systemctl is-active --quiet apache2 && systemctl is-enabled --quiet apache2

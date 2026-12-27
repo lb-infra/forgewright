@@ -426,6 +426,14 @@ class _Gestionnaire(BaseHTTPRequestHandler):
                 fichier = f"schema-{projets.slug(projets.nom(self.app.params, projet))}.svg"
                 return self._envoyer(200, vues.schema_svg(projet), {"Content-Disposition": f'attachment; filename="{fichier}"'}
                                      if q("telecharger") else None, type_contenu="image/svg+xml")
+            if len(m) in (3, 4) and m[0] == "projet" and m[2] == "entrainement":
+                from forgewright.vues_entrainement import PageEntrainement
+                page = PageEntrainement(vues, self._projet(m[1]))
+                if len(m) == 3:
+                    return self._envoyer(200, page.rendre(q("vue"), q("cause") == "1"))
+                if m[3] == "rapport":
+                    nom, texte = page.rapport(q("cause") == "1")
+                    return self._envoyer(200, texte, {"Content-Disposition": f'attachment; filename="{nom}"'}, type_contenu="text/markdown; charset=utf-8")
             if len(m) == 3 and m[0] == "projet" and m[2] == "partage":
                 projet = self._projet(m[1])
                 return self._envoyer(200, partage.exporter(self.app.params, projet),
@@ -587,6 +595,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         if m == ["projet", "creer"]:
             projets.noter_volet(params, projets.creer(params, champ("nom")), True)
             return "/creer#mes-vms"
+        if len(m) == 4 and m[0] == "projet" and m[2] == "entrainement":
+            return self._entrainement(self._projet(m[1]), m[3], champ)
         if len(m) == 3 and m[0] == "projet":
             return self._action_projet(self._projet(m[1]), m[2], champ)
         if m == ["fin-de-seance"]:
@@ -710,6 +720,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             raise ValueError(f"{LIBELLES[hyperviseur]} n'est pas installé sur ce PC")
         deploye = self.app.deploiement(nom)
         action = "appliquer" if deploye and deploye["complet"] else "deployer"
+        if deploye:
+            self._sans_exercice(nom, hyperviseur)
         arguments = ["lab" if hyperviseur == "vmware" else "virtualbox", action, str(assistant.chemin(params, nom)), "--depart"]
         if action == "appliquer":
             arguments.append("--oui")
@@ -717,6 +729,44 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         titre = titre or f"{'Modification' if action == 'appliquer' else 'Création'} de {nom if range_dans == 'Sans projet' else range_dans}"
         return self.app.lancer(titre, f"lab-{nom}", arguments, "/creer#mes-vms", avec_maitre=True, action=action, lab=nom,
                                hyperviseur=hyperviseur, apres=apres)
+
+    # Entraînement ------------------------------------------------------------------------------------
+    def _sans_exercice(self, lab: str, hyperviseur: str = "") -> None:
+        """Un exercice repose sur son instantané : rien ne change dans l'infra avant qu'il soit terminé."""
+        from forgewright import entrainement as ent
+        if ent.lire_session(self.app.params, lab, hyperviseur):
+            raise ValueError("un entraînement est en cours sur ce projet : termine-le d'abord")
+
+    def _entrainement(self, projet: str, action: str, champ) -> Tache:
+        from forgewright import entrainement as ent
+
+        params = self.app.params
+        lab = projets.infra(params, projet)
+        if lab is None or not lab["complet"]:
+            raise ValueError("l'entraînement demande un projet avec un pare-feu, complètement créé")
+        nom, titre = lab["nom"], projets.nom(params, projet)
+        if action == "commencer":
+            self._sans_exercice(nom, lab["hyperviseur"])
+            arguments = ["entrainement", "demarrer", lab["fichier"], "--hyperviseur", lab["hyperviseur"]]
+            sujet, genre = champ("sujet"), champ("type")
+            if sujet:
+                arguments += ["--sujet", ent.sujet_par_id(sujet).id]
+            elif genre:
+                if genre not in ent.TYPES:
+                    raise ValueError("type de sujet inconnu")
+                arguments += ["--type", genre]
+            arguments += ["--examen"] if champ("examen") == "1" else []
+            quoi, libelle = "entrainer", "Préparation de l'entraînement"
+        elif action in ("verifier", "terminer", "garder"):
+            if not ent.lire_session(params, nom, lab["hyperviseur"]):
+                raise ValueError("aucun entraînement en cours sur ce projet")
+            arguments = ["entrainement", "recette", nom, "--discret"] if action == "verifier" else ["entrainement", "terminer", nom]
+            arguments += ["--garder"] if action == "garder" else []
+            quoi, libelle = ("verifier-travail", "Vérification de ton travail") if action == "verifier" else ("finir-entrainement", "Fin de l'entraînement")
+        else:
+            raise ValueError(f"action inconnue : {action}")
+        return self.app.lancer(f"{libelle} : {titre}", f"lab-{nom}", arguments, f"/projet/{_q(projet)}/entrainement",
+                               avec_maitre=action in ("commencer", "verifier"), action=quoi, lab=nom, hyperviseur=lab["hyperviseur"])
 
     # Projets ---------------------------------------------------------------------------------------
     def _action_projet(self, projet: str, action: str, champ) -> Tache | str:
@@ -744,6 +794,9 @@ class _Gestionnaire(BaseHTTPRequestHandler):
             titre = f"Retour au départ de {nom}"
         else:
             raise ValueError(f"action inconnue : {action}")
+        if action in ("poser-depart", "revenir"):
+            for l in projets.contenu(params, projet)["labs"]:
+                self._sans_exercice(l["nom"], l["hyperviseur"])
         arguments = ["projet", action, projet or "sans-projet"] + (["--oui"] if action == "revenir" else [])
         return self._sur_plusieurs(titre, f"projet-{projet or 'sans'}", arguments, action, projets.contenu(params, projet))
 
@@ -807,6 +860,8 @@ class _Gestionnaire(BaseHTTPRequestHandler):
         if action not in ACTIONS:
             raise ValueError(f"action inconnue : {action}")
         arguments = ["machine", action, nom, machine]
+        if action == "supprimer" and not adoptee:
+            self._sans_exercice(nom, hyperviseur)
         if action == "supprimer":
             if confirmer != machine:
                 raise ValueError("suppression non confirmée")

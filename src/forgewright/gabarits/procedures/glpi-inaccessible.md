@@ -27,9 +27,9 @@ Cette fiche donne une méthode, pas la réponse : on remonte le chemin d'une req
 **PowerShell Windows normal - 📋 BLOC ENTIER**
 ```powershell
 Resolve-DnsName glpi.%domaine% -ErrorAction SilentlyContinue
-curl.exe -skI https://glpi.%domaine%/
+curl.exe -skI https://glpi.%domaine%%port_https%/
 ```
-`Resolve-DnsName` vérifie le nom (sur le PC, il vient du fichier hosts ajouté par `forgewright lab acces`) ; `curl.exe -I` n'affiche que l'en-tête de la réponse, `-k` accepte le certificat du lab. Lecture : pas de réponse du tout = le proxy ou le pare-feu ; `502 Bad Gateway` = le proxy tourne mais ne joint pas GLPI ; `500` = GLPI répond mais plante (souvent la base).
+`Resolve-DnsName` vérifie le nom (sur le PC, il vient du fichier hosts : voir la fiche du projet) ; `curl.exe -I` n'affiche que l'en-tête de la réponse, `-k` accepte le certificat du lab. Lecture : pas de réponse du tout = le proxy ou le pare-feu ; `502 Bad Gateway` = le proxy tourne mais ne joint pas GLPI ; `500` = GLPI répond mais plante (souvent la base).
 
 ### 2. Sur %proxy% : nginx tourne-t-il, joint-il GLPI ?
 

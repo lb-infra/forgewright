@@ -887,7 +887,6 @@ def entrainement_procedure(
     import os
 
     from forgewright import entrainement as ent
-    from forgewright import lab as labs
 
     params, journal = _contexte()
     session = ent.lire_session(params, lab)
@@ -906,7 +905,7 @@ def entrainement_procedure(
         texte = ent.procedure(identifiant, ent.contexte(plan))
     except ent.ErreurEntrainement as exc:
         _erreur(exc)
-    dossier = labs.dossier_lab(params, lab) / "entrainement"
+    dossier = ent.dossier_exercices(params, lab, ent.hyperviseur_de(params, lab))
     dossier.mkdir(parents=True, exist_ok=True)
     chemin = dossier / f"procedure-{identifiant}.md"
     chemin.write_text(texte, encoding="utf-8")
@@ -1639,67 +1638,36 @@ def entrainement_demarrer(
     sujet: str = typer.Option("", "--sujet", help="Identifiant du sujet (tiré au sort si absent)"),
     type_sujet: str = typer.Option("", "--type", help="evolution, modification ou depannage"),
     examen: bool = typer.Option(False, "--examen", help="Conditions d'examen : ni procédure ni questions affichées"),
+    hyperviseur: str = typer.Option("", "--hyperviseur", help="virtualbox ou vmware (trouvé tout seul si le lab n'est que sur l'un)"),
 ) -> None:
     """Instantané du lab, sujet tiré au sort, panne injectée pour un dépannage, puis minutage de l'épreuve."""
-    import time as horloge
-
     from forgewright import entrainement as ent
-    from forgewright import lab as labs
-    from forgewright.vmware import ErreurVMware, VMware
+    from forgewright.lab import ErreurLab
+    from forgewright.virtualbox import ErreurVirtualBox
+    from forgewright.vmware import ErreurVMware
 
     params, journal = _contexte()
     _, plan = _plan_valide(fichier, params)
-    if ent.lire_session(params, plan.lab):
-        _erreur(f"Un entraînement est déjà en cours sur {plan.lab} : forgewright entrainement etat {plan.lab}, "
-                f"ou forgewright entrainement terminer {plan.lab}")
-    if type_sujet and type_sujet not in ent.TYPES:
-        _erreur(f"Type inconnu « {type_sujet} » : {', '.join(ent.TYPES)}")
-    etat = labs.lire_etat(params, plan.lab)
-    absentes = [vm.nom for vm in plan.vms if vm.nom not in etat["machines"]]
-    if absentes:
-        _erreur(f"Lab {plan.lab} incomplet ou non déployé (absentes : {', '.join(absentes)}) : forgewright lab deployer {fichier}")
+    if hyperviseur not in ("", "virtualbox", "vmware"):
+        _erreur("Hyperviseur : virtualbox ou vmware")
     try:
-        choix, variante = ent.choisir(plan, sujet, type_sujet)
-    except ent.ErreurEntrainement as exc:
+        choix, session = ent.commencer(params, hyperviseur or ent.hyperviseur_de(params, plan.lab), plan, fichier, _maitre(), sujet,
+                                       type_sujet, examen, typer.echo)
+    except (ent.ErreurEntrainement, ErreurCoffre, ErreurLab, ErreurVMware, ErreurVirtualBox) as exc:
         _erreur(exc)
-    maitre = _maitre()
-    try:
-        mot_de_passe = Coffre(params.coffre).lire(maitre, labs.secret_admin(plan.lab))
-    except ErreurCoffre as exc:
-        _erreur(exc)
-    vmware = VMware()
-    typer.secho("Préparation de l'exercice (instantané de sécurité, environ 2 min)", bold=True)
-    try:
-        labs.instantane(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=typer.echo)
-    except (labs.ErreurLab, ErreurVMware) as exc:
-        _erreur(f"{exc}" + (f" (ancien exercice : forgewright entrainement terminer {plan.lab})"
-                            if "existe déjà" in str(exc) else ""))
-    valeurs = ent.contexte(plan)
-    if variante is not None:
-        try:
-            ent.injecter(vmware, plan, etat, mot_de_passe, choix, variante, valeurs)
-        except (ent.ErreurEntrainement, ErreurVMware) as exc:
-            typer.echo("Retour à l'instantané...")
-            labs.restaurer(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=lambda _: None)
-            labs.supprimer_instantane(params, plan.lab, ent.INSTANTANE, vmware=vmware, afficher=lambda _: None)
-            _erreur(exc)
-    debut = horloge.time()
-    ent.ecrire_session(params, plan.lab, {"sujet": choix.id, "variante": variante, "debut": debut,
-                                          "topologie": str(fichier.resolve()), "examen": examen})
     journal.info("Entraînement E6 démarré sur %s : sujet %s", plan.lab, choix.id)  # la panne n'est pas journalisée
     typer.echo("")
-    for ligne in ent.enonce(choix, ent.contexte(plan, debut)):
+    for ligne in ent.enonce(choix, ent.contexte(plan, session["debut"])):
         typer.secho(ligne, bold=ligne.startswith(ent.TYPES[choix.type]))
     typer.echo("")
     typer.secho("Minutage de l'épreuve :", bold=True)
-    for ligne in ent.minutage(debut):
+    for ligne in ent.minutage(session["debut"]):
         typer.echo(ligne)
     typer.echo("")
     if examen:
         typer.secho("Mode examen : tes notes personnelles seulement, pas de procédure ForgeWright.", bold=True)
     else:
         typer.echo(f"Procédure   : forgewright entrainement procedure {plan.lab}")
-    typer.echo(f"Console     : forgewright lab console {plan.lab} <machine>")
     typer.echo(f"Où en suis-je : forgewright entrainement etat {plan.lab}")
     typer.echo(f"Recette     : forgewright entrainement recette {plan.lab}")
     typer.echo(f"Recommencer : forgewright entrainement terminer {plan.lab}")
@@ -1740,43 +1708,40 @@ def entrainement_etat(lab: str = typer.Argument(..., help="Nom du lab")) -> None
 
 
 @entrainement_app.command("recette")
-def entrainement_recette(lab: str = typer.Argument(..., help="Nom du lab")) -> None:
+def entrainement_recette(
+    lab: str = typer.Argument(..., help="Nom du lab"),
+    discret: bool = typer.Option(False, "--discret", help="Résultats des tests seulement : ni cause de la panne ni compte rendu"),
+) -> None:
     """Tests automatiques du sujet, cause de la panne révélée et compte rendu Markdown."""
     from datetime import datetime
 
     from forgewright import entrainement as ent
-    from forgewright import lab as labs
-    from forgewright.vmware import VMware
+    from forgewright.lab import ErreurLab
+    from forgewright.virtualbox import ErreurVirtualBox
+    from forgewright.vmware import ErreurVMware
 
     params, journal = _contexte()
     session, plan, sujet = _session(params, lab)
-    maitre = _maitre()
-    try:
-        mot_de_passe = Coffre(params.coffre).lire(maitre, labs.secret_admin(lab))
-    except ErreurCoffre as exc:
-        _erreur(exc)
-    vmware = VMware()
+    if session.get("preparation"):
+        _erreur(f"La préparation a été interrompue : forgewright entrainement terminer {lab}")
     valeurs = ent.contexte(plan, session["debut"])
-    acces = labs.acces(params, plan, vmware) if plan.proxy else {"adresse": ""}
-
-    def https(service: str) -> str:
-        if not acces["adresse"]:
-            return ""
-        return labs.requete_https(acces["adresse"], f"{service}.{plan.domaine}", acces["ac"])
-
     typer.secho(f"Recette : {ent.remplacer(sujet.titre, valeurs)}", bold=True)
-    resultats = ent.recette(vmware, plan, labs.lire_etat(params, lab), mot_de_passe, sujet, valeurs,
-                            https=https, afficher=typer.echo)
+    try:
+        resultats = ent.verifier(params, plan, session, _maitre(), typer.echo)
+    except (ent.ErreurEntrainement, ErreurCoffre, ErreurLab, ErreurVMware, ErreurVirtualBox) as exc:
+        _erreur(exc)
     reussis = sum(1 for r in resultats if r["ok"])
     couleur = typer.colors.GREEN if reussis == len(resultats) else typer.colors.YELLOW
     typer.secho(f"{reussis}/{len(resultats)} test(s) réussi(s).", fg=couleur, bold=True)
+    journal.info("Entraînement E6 sur %s : recette %d/%d (%s)", lab, reussis, len(resultats), sujet.id)
+    if discret:
+        return
     if session.get("variante") is not None:
         typer.echo(f"Panne injectée : {ent.remplacer(sujet.pannes[session['variante']]['description'], valeurs)}.")
-    dossier = labs.dossier_lab(params, lab) / "entrainement"
+    dossier = ent.dossier_exercices(params, lab, session.get("hyperviseur", "vmware"))
     dossier.mkdir(parents=True, exist_ok=True)
     chemin = dossier / f"rapport-{sujet.id}-{datetime.now():%Y%m%d-%H%M}.md"
     chemin.write_text(ent.rapport(plan, sujet, session, resultats, valeurs), encoding="utf-8")
-    journal.info("Entraînement E6 sur %s : recette %d/%d (%s)", lab, reussis, len(resultats), sujet.id)
     typer.echo(f"Compte rendu : {chemin}")
 
 
@@ -1787,20 +1752,15 @@ def entrainement_terminer(
 ) -> None:
     """Remet le lab dans son état d'avant l'exercice (ou garde le travail avec --garder)."""
     from forgewright import entrainement as ent
-    from forgewright import lab as labs
+    from forgewright.lab import ErreurLab
+    from forgewright.virtualbox import ErreurVirtualBox
     from forgewright.vmware import ErreurVMware
 
     params, journal = _contexte()
-    etat = labs.lire_etat(params, lab)
     try:
-        if ent.INSTANTANE in etat.get("instantanes", {}):
-            if not garder:
-                typer.secho("Retour à l'état d'avant l'exercice", bold=True)
-                labs.restaurer(params, lab, ent.INSTANTANE, afficher=typer.echo)
-            labs.supprimer_instantane(params, lab, ent.INSTANTANE, afficher=typer.echo)
-    except (labs.ErreurLab, ErreurVMware) as exc:
+        ent.terminer(params, ent.hyperviseur_de(params, lab), lab, garder, typer.echo)
+    except (ent.ErreurEntrainement, ErreurLab, ErreurVMware, ErreurVirtualBox) as exc:
         _erreur(exc)
-    ent.fichier_session(params, lab).unlink(missing_ok=True)
     journal.info("Entraînement E6 terminé sur %s (%s)", lab, "travail conservé" if garder else "lab restauré")
     typer.secho(f"Entraînement terminé sur {lab}" + (" (travail conservé)." if garder else " : lab restauré."),
                 fg=typer.colors.GREEN)

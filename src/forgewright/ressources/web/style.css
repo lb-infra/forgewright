@@ -196,6 +196,17 @@ tbody th[scope=row]{font-size:15px;font-weight:800;color:#fff;background:none;le
 .volet-corps{display:flex;flex-direction:column;gap:12px;padding:4px 18px 18px}[data-detail]:empty{display:none}
 .detail{display:flex;flex-direction:column;gap:14px;padding:12px 18px 18px;border-radius:10px;background:rgba(240,181,74,.08);border:1px solid var(--bord-fort)}
 .detail table{background:rgba(24,22,32,.35)}
+a.lien{display:inline-flex;align-items:center;min-height:44px;font:700 14px var(--corps);letter-spacing:0;text-decoration:none}a.lien:hover{text-decoration:underline}
+.choix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}.choix.quatre{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.carte-choix{align-items:flex-start;padding:16px 18px}.carte-choix input{margin-top:3px}.carte-choix span{margin:0;display:flex;flex-direction:column;gap:4px;font-size:16px}.carte-choix small{font-size:14px;line-height:1.45;color:#d6c6b3;font-weight:400}
+.chrono{display:flex;flex-direction:column;gap:4px}.chrono span{font-size:14px;color:var(--texte-3)}.chrono b,.score b{font:800 44px/1 var(--titre);color:var(--or);font-variant-numeric:tabular-nums}
+.score{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}.score span{font-size:16px;color:#d6c6b3}
+.frise{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:3fr 2.4fr 5fr 2.6fr;gap:14px}.frise li{display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:5px solid var(--bord);min-width:0}
+.frise b{font-size:14px;line-height:1.35;color:#d6c6b3}.frise span{font-size:13px;color:var(--texte-3)}.frise .fait{border-color:rgba(110,220,165,.5)}.frise .fait span{color:var(--ok)}.frise .ici{border-color:var(--or)}.frise .ici b{color:#fff}.frise .ici span{color:var(--or)}
+.deux-tiers{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}.deux-tiers>.pile{gap:24px}
+.sujet ul,.deux-tiers .panneau>ul{margin:0;padding-left:20px}.sujet li,.deux-tiers .panneau>ul>li{margin:5px 0;color:#d6c6b3}.ligne.serre{gap:8px}
+.vm-cartes,.tests{list-style:none!important;margin:0!important;padding:0!important;display:flex;flex-direction:column;gap:12px}.tests{gap:10px}.vm-cartes li{display:flex;flex-direction:column;gap:2px;margin:0!important}
+.procedure>*+*{margin-top:12px}.procedure h3,.procedure h4,.procedure h5{margin:22px 0 0;letter-spacing:.02em;font-family:var(--corps);color:#fff}.procedure h3{font-size:19px;color:var(--or)}.procedure h4{font-size:17px}.procedure h5{font-size:15px}.procedure pre{overflow-x:auto}
 #ouvrir-projet{margin:14px 0}[hidden]{display:none!important}
 .reutiliser{display:flex;flex-direction:column;gap:14px;background:rgba(24,22,32,.5);border-color:var(--bord-fort);padding:18px 20px 20px}
 .reutiliser .large{flex:none;max-width:380px}#projet-recu .large{flex:none;max-width:380px}
@@ -257,6 +268,7 @@ pre.journal{max-height:62vh;overflow:auto}
 @media (max-width:1080px){.atelier{grid-template-columns:minmax(0,1fr)}.guide{grid-template-columns:minmax(0,1fr)}.sommaire{position:static}}
 @media (max-width:700px){header,main,footer{padding-left:16px;padding-right:16px}header{position:static;padding-top:14px}nav{gap:0 20px}nav a{padding:14px 0 10px}
   h1{font-size:30px}.accroche h1{font-size:36px}h2.grand-titre{font-size:26px}.panneau{padding:20px 16px}.machine-ligne,.sans-parefeu .machine-ligne{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .deux-tiers,.frise{grid-template-columns:minmax(0,1fr)}
   .volet>summary,.volet-corps{padding-left:12px;padding-right:12px}.zone{flex-wrap:wrap}}
 
 /* Braises : positions et rythmes tirés comme dans la maquette (outils/braises.py) */

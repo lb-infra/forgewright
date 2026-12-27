@@ -1,0 +1,61 @@
+# Dépannage faisable avec un pare-feu et GLPI seulement : tout se passe sur le serveur GLPI.
+id: glpi-en-panne
+type: depannage
+titre: GLPI ne répond plus
+necessite: [glpi]
+circonstances: >
+  Depuis ce matin, GLPI ne fonctionne plus. Personne n'a annoncé de changement.
+  Le support ne peut plus enregistrer les demandes des utilisateurs.
+specifications:
+  - Rendre GLPI de nouveau accessible sur http://%ip_glpi%.
+  - Trouver la cause exacte, pas seulement la contourner.
+  - La correction doit tenir après un redémarrage de %glpi%.
+documents:
+  - Fiche de %glpi% et schéma réseau du projet (Gérer).
+production:
+  - GLPI de nouveau utilisable.
+documentation:
+  - Rapport d'incident - symptômes, diagnostic pas à pas (commandes et résultats), cause, correction, mesure préventive.
+questions:
+  - Par quoi commencez-vous votre diagnostic, et pourquoi dans cet ordre ?
+  - Comment distinguez-vous une panne du serveur web d'une panne de la base de données ?
+  - Quelle différence faites-vous entre un incident et un problème (ITIL) ? Ici, lequel est-ce ?
+  - Comment seriez-vous alerté avant les utilisateurs la prochaine fois ?
+pannes:
+  - description: Apache arrêté et désactivé au démarrage sur %glpi%
+    actions:
+      - machine: glpi
+        commande: systemctl disable --now apache2
+    controle:
+      machine: glpi
+      commande: curl -fsS -o /dev/null http://localhost/
+  - description: MariaDB arrêtée et désactivée au démarrage sur %glpi%
+    necessite: [bdd_locale]
+    actions:
+      - machine: glpi
+        commande: systemctl disable --now mariadb
+    controle:
+      machine: glpi
+      commande: systemctl is-active --quiet mariadb
+  - description: Apache écoute sur le port 8081 au lieu du port 80 (/etc/apache2/ports.conf)
+    actions:
+      - machine: glpi
+        commande: sed -i 's/^Listen 80$/Listen 8081/' /etc/apache2/ports.conf && systemctl restart apache2
+    controle:
+      machine: glpi
+      commande: curl -fsS -o /dev/null http://localhost/
+recette:
+  - nom: GLPI répond sur http://%ip_glpi%
+    machine: glpi
+    commande: curl -fsS -o /dev/null http://%ip_glpi%/
+  - nom: Apache est actif et démarre avec %glpi%
+    machine: glpi
+    commande: systemctl is-active --quiet apache2 && systemctl is-enabled --quiet apache2
+  - nom: MariaDB est active et démarre avec %glpi%
+    necessite: [bdd_locale]
+    machine: glpi
+    commande: systemctl is-active --quiet mariadb && systemctl is-enabled --quiet mariadb
+  - nom: La base de GLPI se lit
+    necessite: [bdd_locale]
+    machine: glpi
+    commande: mariadb -N -e 'SELECT COUNT(*) FROM glpi.glpi_users' | grep -qE '^[1-9]'

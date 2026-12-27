@@ -27,7 +27,8 @@ EN_COURS = {"demarrer": "Démarrage en cours", "arreter": "Arrêt en cours", "co
             "instantane": "Instantané en cours", "supprimer": "Suppression en cours", "detruire": "Suppression en cours",
             "deployer": "Création en cours", "appliquer": "Modification en cours", "verifier": "Contrôles en cours",
             "revenir": "Retour au départ en cours", "poser-depart": "Point de départ en cours", "reparer": "Réparation en cours",
-            "ouvrir": "Ouverture depuis ce PC", "fermer": "Fermeture de l'accès"}
+            "ouvrir": "Ouverture depuis ce PC", "fermer": "Fermeture de l'accès",
+            "entrainer": "Préparation de l'entraînement", "verifier-travail": "Vérification du travail", "finir-entrainement": "Fin de l'entraînement"}
 EXEMPLES_MASQUES = ("essai-proxmox", "essai-web-nextcloud")   # cas particuliers, réservés à la ligne de commande
 
 
@@ -646,6 +647,10 @@ class Vues:
             avis = self._echec(tache) + avis
             actions = (f"<button type='button' class='lien' data-action='{base}/arreter'>Tout arrêter</button>" if allumees else
                        f"<button type='button' class='lien' data-action='{base}/demarrer'>Tout démarrer</button>" if total else "")
+            infra = next((l for l in dedans["labs"] if l["pare_feu"] and l["complet"]), None)
+            if identifiant and infra:
+                from forgewright.vues_entrainement import resume_session
+                actions = (f"<a class='lien' href='{base}/entrainement'>{e(resume_session(self.params, infra['nom'], infra['hyperviseur']))}</a>") + actions
             if identifiant:
                 actions += f"<button type='button' class='lien' data-panneau='/fragment/projet/{e(q(identifiant))}'>Gérer</button>"
         tableau = (f"<div class='defile'><table class='vms'><thead><tr>{''.join(f'<th scope=col>{t}</th>' for t in ('Nom', 'Système', 'Réseau', 'Adresse IP', 'État', 'Actions'))}"
