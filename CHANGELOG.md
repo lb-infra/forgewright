@@ -13,6 +13,7 @@ fichier de lab ou une commande existante cesse de fonctionner comme avant.
 - Un projet ne peut être ni modifié ni ramené à son point de départ pendant un exercice.
 - Correction : une VM VirtualBox à qui l'on demandait de s'éteindre pendant son démarrage ne s'éteignait jamais. L'ordre est maintenant
   répété jusqu'à l'arrêt.
+- Correction : « Écran » ramène devant les autres une fenêtre de VM déjà ouverte ou réduite, au lieu de ne rien montrer.
 
 ## 2.8.0 - 27/12/2026
 

@@ -35,7 +35,7 @@ Console de %dc% (bouton Écran), compte `%netbios%\Administrateur`, puis `powers
 
 ### 1. Constater la règle actuelle
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Get-ADDefaultDomainPasswordPolicy | Select-Object MinPasswordLength, ComplexityEnabled, LockoutThreshold
 Get-ADFineGrainedPasswordPolicy -Filter * | Select-Object Name, Precedence, MinPasswordLength
@@ -44,7 +44,7 @@ Résultat attendu : la règle du domaine (par exemple 7 caractères), et aucune 
 
 ### 2. Créer la PSO
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 New-ADFineGrainedPasswordPolicy -Name "PSO-Admins" -Precedence 10 -MinPasswordLength 14 -ComplexityEnabled $true -PasswordHistoryCount 24 -MinPasswordAge "1.00:00:00" -MaxPasswordAge "180.00:00:00" -LockoutThreshold 5 -LockoutDuration "00:30:00" -LockoutObservationWindow "00:30:00" -ReversibleEncryptionEnabled $false
 ```
@@ -52,7 +52,7 @@ New-ADFineGrainedPasswordPolicy -Name "PSO-Admins" -Precedence 10 -MinPasswordLe
 
 ### 3. L'appliquer au groupe Admins du domaine
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 $admins = Get-ADGroup -Identity "$((Get-ADDomain).DomainSID)-512"
 $admins.Name
@@ -62,7 +62,7 @@ On retrouve le groupe par son SID (identifiant de sécurité) qui finit toujours
 
 ### 4. Vérifier
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Get-ADUserResultantPasswordPolicy Administrateur | Select-Object Name, MinPasswordLength, LockoutThreshold
 Get-ADDefaultDomainPasswordPolicy | Select-Object MinPasswordLength

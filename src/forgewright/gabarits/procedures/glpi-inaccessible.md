@@ -33,7 +33,7 @@ curl.exe -skI https://glpi.%domaine%%port_https%/
 
 ### 2. Sur %proxy% : nginx tourne-t-il, joint-il GLPI ?
 
-**Console %proxy%, forgewright@%proxy%:~$ - 📋 BLOC ENTIER**
+**Console %proxy%, forgewright@%proxy%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 systemctl is-active nginx; systemctl is-enabled nginx
 sudo nginx -t
@@ -44,7 +44,7 @@ curl -sI http://%ip_glpi%/ | head -n 1
 
 ### 3. Sur %glpi% : Apache et GLPI répondent-ils ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 systemctl is-active apache2; systemctl is-enabled apache2
 curl -sI http://localhost/ | head -n 1
@@ -55,11 +55,11 @@ Le journal d'Apache et les journaux de GLPI (/var/log/glpi) signalent une base i
 
 ### 4. La base est-elle joignable ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 timeout 4 bash -c '</dev/tcp/%ip_bdd%/3306' && echo "port 3306 ouvert" || echo "port 3306 FERME"
 ```
-**Console %bdd%, forgewright@%bdd%:~$ - 📋 BLOC ENTIER**
+**Console %bdd%, forgewright@%bdd%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 systemctl is-active mariadb; systemctl is-enabled mariadb
 sudo ss -ltnp | grep 3306

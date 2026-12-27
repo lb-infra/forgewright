@@ -117,16 +117,23 @@ def arreter(cible: Cible, afficher=print) -> None:
 
 
 def console(cible: Cible, afficher=print) -> None:
+    from forgewright import fenetre as fenetres
+
     afficher(f"Ouverture de l'écran de {cible.nom}...")
     if cible.hyperviseur == "vmware":
         if hasattr(os, "startfile"):
             os.startfile(cible.ref)  # noqa: S606 (.vmx associé à VMware Workstation)
         else:
             subprocess.Popen(["vmware", cible.ref], **SANS_FENETRE)  # noqa: S603,S607
+        fenetres.montrer(lambda titre: "VMware Workstation" in titre, attente=10)
         afficher(f"Écran de {cible.nom} ouvert dans VMware Workstation.")
         return
     from forgewright.virtualbox import VirtualBox
     vbox = VirtualBox()
+    ecran = lambda titre: fenetres.ecran_virtualbox(titre, cible.ref if cible.lab else cible.nom)  # noqa: E731
+    if fenetres.montrer(ecran):   # déjà ouvert, peut-être derrière les autres fenêtres ou réduit
+        afficher(f"Écran de {cible.nom} ramené au premier plan.")
+        return
     if cible.ref not in vbox.en_marche():
         vbox.demarrer(cible.ref, visible=True)
     else:
@@ -139,6 +146,7 @@ def console(cible: Cible, afficher=print) -> None:
             raise ErreurAction("Programme d'affichage de VirtualBox introuvable : ouvrir la VM depuis le gestionnaire.")
         subprocess.Popen([str(fenetre), "--startvm", cible.ref, "--separate"],  # noqa: S603
                          **SANS_FENETRE)
+    fenetres.montrer(ecran, attente=15)
     afficher(f"Écran de {cible.nom} ouvert dans VirtualBox.")
 
 

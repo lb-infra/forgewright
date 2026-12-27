@@ -35,7 +35,7 @@ Créer le compte de Julie Martin dans le service %service%, l'ajouter aux bons g
 
 ### 1. Repérer l'OU et les groupes
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Get-ADOrganizationalUnit -Filter * | Select-Object Name, DistinguishedName
 Get-ADGroup -Filter "Name -like 'GG_*' -or Name -like 'GLPI-*'" | Select-Object Name
@@ -52,7 +52,7 @@ Tape ensuite un mot de passe initial (12 caractères, majuscule, chiffre, caract
 
 ### 3. Ajouter aux groupes
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 if (-not (Get-ADGroup -Filter "Name -eq 'GLPI-Techniciens'")) { New-ADGroup -Name "GLPI-Techniciens" -GroupScope Global -GroupCategory Security -Path "OU=Groupes,OU=%netbios%,%base_dn%" }
 Add-ADGroupMember -Identity "GG_%service%" -Members "julie.martin"
@@ -63,7 +63,7 @@ Résultat attendu : la liste contient Utilisateurs du domaine, GG_%service% et G
 
 ### 4. Vérifier le compte
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Get-ADUser julie.martin -Properties Title, Department, pwdLastSet, Enabled | Select-Object Name, DistinguishedName, Title, Enabled, pwdLastSet
 ```
@@ -79,13 +79,13 @@ Set-ADAccountPassword julie.martin -Reset -NewPassword (Read-Host -AsSecureStrin
 ```
 Tape ensuite un mot de passe de test. Puis :
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Set-ADUser julie.martin -ChangePasswordAtLogon $false
 ```
 Connecte-toi à https://glpi.%domaine% avec `julie.martin` et le mot de passe de test : le menu des profils, en haut à droite, doit indiquer **Technician**. Déconnecte-toi, puis :
 
-**Console %dc%, PS C:\> - 📋 BLOC ENTIER**
+**Console %dc%, PS C:\> - ⌨️ LIGNE PAR LIGNE**
 ```powershell
 Set-ADUser julie.martin -ChangePasswordAtLogon $true
 ```

@@ -15,11 +15,11 @@ GLPI ne répond plus qu'en HTTPS sur %glpi%, avec un certificat au nom de glpi.%
 
 ## Mode opératoire
 
-Tout se fait sur %glpi% (bouton Écran), avec le compte `forgewright`.
+Tout se fait sur %glpi% (bouton Écran), avec le compte `forgewright`. Le copier-coller ne marche pas dans cet écran : tape les commandes.
 
 ### 1. Créer la clé et le certificat
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 sudo openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj "/CN=glpi.%domaine%" -addext "subjectAltName=DNS:glpi.%domaine%,IP:%ip_glpi%" -keyout /etc/ssl/private/glpi.key -out /etc/ssl/certs/glpi.crt
 sudo chown root:root /etc/ssl/private/glpi.key
@@ -49,7 +49,7 @@ Ajoute ensuite, à la fin du fichier, le site HTTP qui renvoie vers HTTPS :
 
 ### 3. Activer et vérifier
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 sudo a2enmod ssl
 sudo apache2ctl configtest

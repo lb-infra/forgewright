@@ -13,11 +13,11 @@ Cette fiche donne une méthode, pas la réponse : on remonte le chemin d'une dem
 
 ## Méthode
 
-Tout se fait sur %glpi% (bouton Écran), avec le compte `forgewright`.
+Tout se fait sur %glpi% (bouton Écran), avec le compte `forgewright`. Le copier-coller ne marche pas dans cet écran : tape les commandes.
 
 ### 1. Le réseau répond-il ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 ip -br address
 ping -c 2 $(ip route show default | cut -d ' ' -f 3)
@@ -26,17 +26,17 @@ La machine doit avoir l'adresse %ip_glpi% et joindre sa passerelle. Si oui, le p
 
 ### 2. Le serveur web répond-il ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 curl -sI http://localhost/ | head -n 1
 systemctl status apache2 --no-pager
 sudo ss -ltnp
 ```
-« Connexion refusée » veut dire que rien n'écoute sur le port 80. `ss -ltnp` montre quel programme écoute, et sur quel port : compare avec ce que tu attends.
+« Connexion refusée » veut dire que rien n'écoute sur le port 80. Dans `ss -ltnp`, la colonne « Local Address:Port » donne le port de chaque programme. Attendu : `apache2` sur `*:80` et `mariadbd` sur `127.0.0.1:3306`.
 
 ### 3. La base répond-elle ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 systemctl status mariadb --no-pager
 sudo mariadb -e "SELECT COUNT(*) FROM glpi.glpi_users;"
@@ -45,19 +45,36 @@ Si la page web s'affiche avec une erreur, c'est souvent ici que se trouve la cau
 
 ### 4. Que disent les journaux ?
 
-**Console %glpi%, forgewright@%glpi%:~$ - 📋 BLOC ENTIER**
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 sudo journalctl -b --no-pager -p warning | tail -n 30
 sudo tail -n 20 /var/log/apache2/error.log
 sudo ls -lt /etc/apache2 | head
 ```
-La date de modification des fichiers montre ce qui a changé récemment.
+La date de modification des fichiers montre ce qui a changé récemment. Sous VirtualBox, les lignes `vmwgfx` et `VBoxService` sont normales : ignore-les.
 
 ## Corriger
 
-- Service arrêté : le démarrer **et** l'activer (`enable`), puis vérifier `is-active` et `is-enabled`.
-- Configuration modifiée : corriger le fichier, le tester (`sudo apache2ctl configtest`), redémarrer le service.
-- Refaire ensuite l'étape 2 : c'est ce que voit l'utilisateur.
+**Un service est arrêté :** démarre-le et active-le d'un coup, puis vérifie les deux.
+
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
+```bash
+sudo systemctl enable --now <service>
+systemctl is-active <service>
+systemctl is-enabled <service>
+```
+
+**Un fichier de configuration est faux :** ouvre-le, corrige la valeur, enregistre avec Ctrl+O puis Entrée, et quitte avec Ctrl+X.
+
+**Console %glpi%, forgewright@%glpi%:~$ - ⌨️ LIGNE PAR LIGNE**
+```bash
+sudo nano /etc/apache2/<fichier>
+sudo apache2ctl configtest
+sudo systemctl restart apache2
+```
+`configtest` doit répondre « Syntax OK » : ne redémarre pas Apache avant.
+
+Refais ensuite l'étape 2 : c'est ce que voit l'utilisateur.
 
 ## Pièges
 

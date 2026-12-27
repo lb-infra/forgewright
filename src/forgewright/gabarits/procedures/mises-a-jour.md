@@ -19,11 +19,11 @@ Méthode, pas réponse : une mise à jour a besoin de quatre choses, dans cet or
 
 ## Méthode
 
-Tout se fait sur %linux% (bouton Écran), avec le compte `forgewright`.
+Tout se fait sur %linux% (bouton Écran), avec le compte `forgewright`. Le copier-coller ne marche pas dans cet écran : tape les commandes.
 
 ### 1. Lire l'erreur exacte
 
-**Console %linux%, forgewright@%linux%:~$ - 📋 BLOC ENTIER**
+**Console %linux%, forgewright@%linux%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 sudo apt update
 ```
@@ -31,7 +31,7 @@ Lis le message : nom introuvable, délai dépassé et serveur inconnu n'ont pas 
 
 ### 2. Adresse et passerelle
 
-**Console %linux%, forgewright@%linux%:~$ - 📋 BLOC ENTIER**
+**Console %linux%, forgewright@%linux%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 ip -br address
 ip route
@@ -42,7 +42,7 @@ La ligne `default via` doit donner la passerelle de la fiche. `ip route` montre 
 
 ### 3. Internet par adresse
 
-**Console %linux%, forgewright@%linux%:~$ - 📋 BLOC ENTIER**
+**Console %linux%, forgewright@%linux%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 ping -c 2 1.1.1.1
 ```
@@ -50,7 +50,7 @@ Si ça répond, le chemin est bon : le problème est dans les noms ou dans apt.
 
 ### 4. Le DNS
 
-**Console %linux%, forgewright@%linux%:~$ - 📋 BLOC ENTIER**
+**Console %linux%, forgewright@%linux%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 cat /etc/resolv.conf
 getent hosts deb.debian.org || echo "nom introuvable"
@@ -58,7 +58,7 @@ getent hosts deb.debian.org || echo "nom introuvable"
 
 ### 5. Les dépôts
 
-**Console %linux%, forgewright@%linux%:~$ - 📋 BLOC ENTIER**
+**Console %linux%, forgewright@%linux%:~$ - ⌨️ LIGNE PAR LIGNE**
 ```bash
 grep -rv '^#' /etc/apt/sources.list /etc/apt/sources.list.d/
 ```

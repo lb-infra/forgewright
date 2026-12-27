@@ -161,6 +161,67 @@ def fermer_fenetre(titre: str, attente: float = 4) -> bool:
         return False   # la page le dit : la fenêtre se ferme à la main
 
 
+def ecran_virtualbox(titre: str, vm: str) -> bool:
+    """Titre de la fenêtre de cette VM : « <vm> [En fonction] - Oracle VirtualBox », ou « <vm> (<instantané>) [...] - ... »."""
+    return titre.startswith(f"{vm} ") and "VirtualBox" in titre
+
+
+def montrer(reconnaitre, attente: float = 0) -> bool:
+    """Amène au premier plan la première fenêtre dont le titre convient à reconnaitre(titre), même réduite (Windows).
+
+    attente : secondes laissées à une fenêtre qui s'ouvre. Vrai si elle a été trouvée. Windows refuse le premier plan à
+    un programme sans fenêtre, sauf s'il vient d'envoyer une entrée : un déplacement de souris nul suffit (même procédé
+    que PowerToys). Sinon, la réduire puis la restaurer l'active aussi."""
+    import time
+
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        rappel_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows.argtypes = [rappel_type, wintypes.LPARAM]
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        for nom in ("IsWindowVisible", "IsIconic", "SetForegroundWindow"):
+            getattr(user32, nom).argtypes = [wintypes.HWND]
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+        user32.mouse_event.restype = None
+        trouvees = []
+
+        def regarder(fenetre, _):
+            texte = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(fenetre, texte, 256)
+            if user32.IsWindowVisible(fenetre) and reconnaitre(texte.value):
+                trouvees.append(fenetre)
+            return True
+        rappel = rappel_type(regarder)
+        limite = time.monotonic() + attente
+        while True:
+            user32.EnumWindows(rappel, 0)
+            if trouvees or time.monotonic() >= limite:
+                break
+            time.sleep(0.3)
+        if not trouvees:
+            return False
+        fenetre, REDUIRE, RESTAURER = trouvees[0], 6, 9
+        if user32.IsIconic(fenetre):
+            user32.ShowWindow(fenetre, RESTAURER)
+        user32.mouse_event(0x0001, 0, 0, 0, 0)   # déplacement de zéro pixel
+        user32.SetForegroundWindow(fenetre)
+        time.sleep(0.2)
+        if user32.GetForegroundWindow() != fenetre:
+            user32.ShowWindow(fenetre, REDUIRE)
+            user32.ShowWindow(fenetre, RESTAURER)
+            user32.SetForegroundWindow(fenetre)
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 def version_installee() -> str:
     """Version écrite sur le disque : elle change dès la mise à jour, même si cette instance tourne encore."""
     try:

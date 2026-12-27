@@ -141,3 +141,49 @@ def test_vm_occupee_par_un_instantane_pas_annoncee_eteinte(lab_vbox, fin, etat, 
     ligne = next(l for l in vl.etat_lab(lab_vbox, "tp", vbox) if l["nom"] == "SRV-GLPI")
     assert (ligne["occupee"], ligne["allumee"]) == (attendu, attendu)
     assert demandes == ([] if etat is None else ["tp-SRV-GLPI"])
+
+
+def test_ecran_deja_ouvert_revient_devant(lab_vbox, monkeypatch):
+    from forgewright import fenetre
+    titres = ["Oracle VirtualBox - Gestionnaire de machines", "tp-SRV-GLPI (depart-1222) [En fonction] - Oracle VirtualBox"]
+    lances, lignes = [], []
+    monkeypatch.setattr(fenetre, "montrer", lambda reconnaitre, attente=0: any(map(reconnaitre, titres)))
+    monkeypatch.setattr(actions_vm.subprocess, "Popen", lambda *a, **k: lances.append(a))
+    actions_vm.console(actions_vm.trouver(lab_vbox, "tp", "SRV-GLPI"), lignes.append)
+    assert "premier plan" in lignes[-1] and not lances   # pas de seconde fenêtre
+    assert not fenetre.ecran_virtualbox(titres[1], "SRV-GLPI") and not fenetre.ecran_virtualbox(titres[0], "tp-SRV-GLPI")
+
+
+def test_premier_plan_sous_windows(monkeypatch):
+    """Appels faits à Windows, avec une fausse bibliothèque user32 : fenêtre réduite, puis refus du premier plan."""
+    import ctypes
+
+    from forgewright import fenetre
+
+    class Fonction:
+        def __init__(self, nom):
+            self.nom = nom
+
+        def __call__(self, *a):
+            faits.append((self.nom, *a[:2]))
+            if self.nom == "EnumWindows":
+                for f in (7, 42):
+                    a[0](f, 0)
+            elif self.nom == "GetWindowTextW":
+                a[1].value = {7: "Autre", 42: "tp-SRV-GLPI [En fonction] - Oracle VirtualBox"}[a[0]]
+            elif self.nom == "GetForegroundWindow":
+                return 7
+            return 1
+
+    class User32:
+        def __getattr__(self, nom):
+            self.__dict__[nom] = Fonction(nom)
+            return self.__dict__[nom]
+    faits = []
+    monkeypatch.setattr(fenetre.os, "name", "nt")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: User32(), raising=False)
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, raising=False)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert fenetre.montrer(lambda t: fenetre.ecran_virtualbox(t, "tp-SRV-GLPI"))
+    assert ("ShowWindow", 42, 9) in faits and ("ShowWindow", 42, 6) in faits and ("SetForegroundWindow", 42) in faits
+    assert not fenetre.montrer(lambda t: "absente" in t)
